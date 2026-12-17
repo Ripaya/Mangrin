@@ -1,53 +1,42 @@
-# DESIGN_SYSTEM.md — Mangrin Minimal UI Style Guide (`0.0.1-alpha`)
+# DESIGN_SYSTEM.md — Mangrin UI Goal, Scope & Design Tokens
 
-## Aesthetic Direction: "Editorial Ink & Paper"
-Mangrin is designed to feel like a calm, tactile reading index—inspired by Japanese print catalogs, clean editorial magazines, and minimal e-ink/paper interfaces.
+## UI Goal & Scope ("Curved Sleek Minimalism")
+Mangrin's UI is designed around **sleek, modern minimalism and optical symmetry**:
+- **Curved Geometry:** Generous concave/convex curves create a trustworthy, tactile, and modern feel.
+- **Vibrant Yet Pleasant:** High-contrast `#FFFFFF` / `#000000` canvases paired with `#E00001` primary, `#BED050` secondary, and `#98938B` tertiary surfaces so accents feel punchy without visual fatigue.
+- **Bold UI & Frosted Glass:** Bold rounded icons, expressive Nunito typography, and `BackdropFilter` blur layers smooth transitions between floating controls and scrollable content.
+- **Zero-Noise Discipline:** Only intentional elements appear on screen—no redundant labels or decorative clutter.
 
-### Core Principles
-1. **Content First, Chrome Last:** Covers, titles, and chapter progress lead every row. No bloated gradients or glassy clutter.
-2. **Hairline Structure:** Use `1px` crisp borders (`outlineVariant`) instead of heavy elevation shadows to separate cards and sections.
-3. **One-Tap Progress:** Incrementing a chapter (`+1`) from the library or updates list must take a single, immediate tap with clear visual feedback.
-4. **Format Clarity:** Distinguish `Manga`, `Manhwa`, `Webtoon`, and `Comic` via restrained, uppercase micro-badges.
+---
 
-## Official Brand Identity Palette (Locked for Phase 2 Brand UI)
-Defined in `BRANDING.md` and applied to launcher iconography & banners (UI code remains on `0.0.1-alpha` editorial baseline until Brand UI phase):
-- **Primary Brand:** `#E00001` (Crimson Lipstick)
-- **Secondary Brand:** `#BED050` (Acid Chartreuse)
-- **Silhouette / Touches:** `#98938B` (Warm Stone)
-- **Light Background:** `#FFFFFF` (Pure White)
-- **Dark Background:** `#000000` (OLED Black)
+## Semantic Color Architecture (`MangrinColors`)
+All UI components consume semantic tokens via `MangrinColors.of(context)` so future palette tweaks require editing one central token block (`lib/core/theme/mangrin_theme.dart`):
 
-## Color Palette (`0.0.1-alpha` Editorial Baseline)
+| Semantic Token | Light Mode | Dark Mode | Role |
+| :--- | :--- | :--- | :--- |
+| `primary` | `#E00001` | `#E00001` | `"mang"` wordmark fill, active nav capsule, primary highlights |
+| `secondary` | `#BED050` | `#BED050` | Animated curly underline under `"grin"`, secondary highlights |
+| `tertiary` | `#98938B` | `#98938B` | Inverted-curve header surface, subtle borders & muted accents |
+| `background` | `#FFFFFF` | `#000000` | Root canvas, frosted glass tint base |
+| `onBackground` | `#000000` | `#FFFFFF` | `"rin"` wordmark letters, search icon, high-contrast foreground |
+| `surfaceElevated` | `#F5F4F2` | `#141413` | Curved cards & elevated tonal containers |
 
-### Light Mode ("Warm Paper")
-- **Canvas Background:** `#FAF9F6`
-- **Surface / Card:** `#FFFFFF`
-- **Surface Subtle / Pill:** `#F1EFEA`
-- **Primary Ink:** `#141413`
-- **Secondary Ink:** `#66645E`
-- **Hairline Border:** `#E4E1DA`
-- **Brand Accent (Vermilion Ink):** `#D9482B` (sparingly used for active status, `+1` action, and primary highlights)
-- **Success / Completed:** `#2B7A54`
+---
 
-### Dark Mode ("Obsidian Ink")
-- **Canvas Background:** `#101010`
-- **Surface / Card:** `#181817`
-- **Surface Subtle / Pill:** `#232321`
-- **Primary Ink:** `#F3F1EC`
-- **Secondary Ink:** `#9E9B93`
-- **Hairline Border:** `#2B2A27`
-- **Brand Accent (Warm Coral):** `#E86144`
-- **Success / Completed:** `#4BA87A`
+## Typography
+- **Primary Font Family:** **Nunito** (bundled locally in `assets/fonts/`: SemiBold `600`, Bold `700`, ExtraBold `800`).
+- **Header Wordmark (`mangrin`):**
+  - `"mang"` in `primary` (`#E00001`), `"rin"` in `onBackground` (`#000000` on light, `#FFFFFF` on dark).
+  - `"grin"` (sharing the `'g'`) underlined by a thin, continuously squiggling `secondary` (`#BED050`) wave.
 
-## Typography & Hierarchy
-- **Display / App Header:** Bold, tight tracking (`-0.5`), sentence case.
-- **Entry Titles:** SemiBold `15sp`, max 2 lines, clean ellipsis.
-- **Metadata / Subtitles:** Regular `12.5sp`, muted secondary ink.
-- **Micro-badges & Counters:** Tabular numerals (`fontFeatures: [FontFeature.tabularFigures()]`) for chapter counts (`Ch. 142 / 200`) so numbers never jitter when tapping `+1`.
+---
 
-## Navigation Architecture
-4-tab bottom navigation bar (`NavigationBar` styled flat with top hairline border):
-1. **Library** — Your tracked list filtered by status (`All`, `Reading`, `Plan`, `Done`, `Hold`) and format.
-2. **Updates** — Quick-check view for ongoing/releasing series and recent reading activity.
-3. **Discover** — Search & browse AniList across Manga, Manhwa, Webtoons, plus a `+ Manual Entry` flow for Western Comics & Indie Webtoons.
-4. **News** — Clean MAL RSS feed reader with category pills and readable article sheet.
+## Structural Shell Components (Implemented)
+1. **Inverted-Curve Collapsing Header (`MangrinSliverHeader`):**
+   - `tertiary` (`#98938B`) background with bottom concave curves (`28dp` radius) that capsule the top of the screen below.
+   - Auto-scales responsively with screen height while staying large and bold, and **collapses completely (`minExtent = 0`)** when scrolling down through content.
+   - Contains strictly two elements: the animated `mangrin` wordmark (top-left) and the bold circular low-opacity Global Search button (top-right).
+2. **Floating Frosted Capsule Nav Bar (`MangrinFloatingNavBar`):**
+   - Three tabs: **`Home`**, **`Stack`**, **`You`**.
+   - Frosted-glass pill (`BackdropFilter` blur + translucent `background` + hairline `tertiary` border).
+   - Inactive tabs display bold icons only; the active tab smoothly morphs its icon into its label inside an animated `primary` capsule.

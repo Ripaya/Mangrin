@@ -24,7 +24,7 @@ Keep these root markdown files updated whenever architecture, design, or milesto
 
 ## Coding & Architecture Rules
 1. **Provider Abstraction:** UI widgets must never call AniList or MAL endpoints directly. All metadata and news must flow through `MetadataRepository` / `NewsRepository` interfaces so we can swap or blend in the future custom Mangrin service cleanly.
-2. **Minimal UI Discipline:** Keep layouts airy, high-contrast, and uncluttered. Prefer 1px hairline borders, clean typographic hierarchy, and purposeful whitespace over heavy shadows or visual noise.
+2. **Minimal Curved UI & Semantic Colors:** UI components must use `MangrinColors.of(context)` (`primary`, `secondary`, `tertiary`, `background`, `onBackground`) rather than hardcoded hex values in widgets, use bundled **Nunito** typography, and keep screens free of unrequested text or clutter. The app shell uses strictly three tabs: `Home`, `Stack`, and `You`.
 3. **Offline-First Local State:** Reading lists, progress increments, and cached metadata/news must persist locally via `SharedPreferences` (JSON serialized) so the user's library works offline.
 4. **Git Discipline:** Commit logically with clear conventional messages (`feat:`, `fix:`, `docs:`, `chore:`, `build:`). Never commit `android/local.properties`, `.dart_tool/`, or `build/`.
 5. **Version Discipline:** Keep `pubspec.yaml` version aligned with `PROGRESS.md` (`0.0.1-alpha+1` for current milestone).

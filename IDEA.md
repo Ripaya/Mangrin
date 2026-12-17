@@ -17,9 +17,13 @@ Most existing trackers are either cluttered, anime-first with manga bolted on, o
    - Live metadata search & discovery powered by **AniList GraphQL**.
    - Live news & update feeds powered by **MAL RSS**.
 
-2. **Phase 2 — Brand Identity & Brand UI (`0.0.2-alpha` - `0.1.0`)**
+2. **Phase 2 — Brand Identity & Sleek Curved UI (`0.0.2-alpha` - `0.1.0`)**
    - **Brand Mark ("Mangrin" = Manga + Grin):** A bold, ~30° tilted anime girl smile with `#E00001` crimson lipstick, `#98938B` anime jawline/nose silhouette touches, and `#BED050` chartreuse manga sparkle/accent on dynamic `#FFFFFF` (light) / `#000000` (dark) backgrounds.
-   - Apply the brand palette and editorial banner into the Flutter app UI (`MangrinTheme`), plus custom collections, release-day reminders, and JSON export/import backup.
+   - **3-Tab Curved UI Architecture:**
+     - **Home:** Personalised feeds, news, updates, and Global Search via the header.
+     - **Stack:** All tracked Manga, Manhwa, Webtoons, and Comics in one management hub.
+     - **You:** Future account management and app settings.
+   - **Visual Language:** Optical symmetry, inverted-curve collapsing header, frosted-glass floating capsule navigation bar, bold icons, and bundled Nunito typography.
 
 3. **Phase 3 — Custom Mangrin Service (`0.2.0+`)**
    - Introduce our own Mangrin backend/personalization service alongside AniList & MAL RSS.

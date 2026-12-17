@@ -1,75 +1,86 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mangrin/data/models/media_format.dart';
-import 'package:mangrin/data/models/media_item.dart';
-import 'package:mangrin/data/models/news_item.dart';
-import 'package:mangrin/data/repositories/library_repository.dart';
-import 'package:mangrin/data/repositories/metadata_repository.dart';
-import 'package:mangrin/data/repositories/news_repository.dart';
-import 'package:mangrin/data/sources/mal_rss_source.dart';
-import 'package:mangrin/data/sources/metadata_source.dart';
+import 'package:mangrin/core/theme/mangrin_theme.dart';
 import 'package:mangrin/main.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
-class _FakeMetadataSource implements MetadataSource {
-  @override
-  String get sourceId => 'fake';
-
-  @override
-  bool get isConfigured => true;
-
-  @override
-  Future<List<MediaItem>> fetchTrending({
-    MediaFormat? formatFilter,
-    int page = 1,
-    int perPage = 24,
-  }) async =>
-      const [];
-
-  @override
-  Future<List<MediaItem>> search(
-    String query, {
-    MediaFormat? formatFilter,
-    int page = 1,
-    int perPage = 24,
-  }) async =>
-      const [];
-}
-
-class _FakeNewsSource implements NewsSource {
-  @override
-  Future<List<NewsItem>> fetchFeed({bool includeFeatured = true}) async =>
-      const [];
-}
+import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('Mangrin renders minimal navigation and loads starter list',
+  testWidgets(
+      'Header renders mangrin wordmark with brand colors, search button, and collapses on scroll',
       (WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final library = LibraryRepository();
-    await library.load();
+    await tester.pumpWidget(const MangrinApp());
+    await tester.pump();
 
-    await tester.pumpWidget(
-      MangrinApp(
-        library: library,
-        metadata: MetadataRepository(primarySource: _FakeMetadataSource()),
-        newsRepository: NewsRepository(source: _FakeNewsSource()),
-      ),
+    // Header has the animated mangrin wordmark and bold search button.
+    final wordmarkFinder = find.byKey(const ValueKey('mangrin_wordmark'));
+    expect(wordmarkFinder, findsOneWidget);
+    expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+
+    // Verify "mang" is primary (#E00001) and "rin" contrasts light background (#000000).
+    final richText = tester.widget<RichText>(
+      find.descendant(of: wordmarkFinder, matching: find.byType(RichText)),
     );
-    await tester.pumpAndSettle();
+    final rootSpan = richText.text as TextSpan;
+    final mangSpan = rootSpan.children![0] as TextSpan;
+    final rinSpan = rootSpan.children![1] as TextSpan;
+    expect(mangSpan.text, 'mang');
+    expect(mangSpan.style?.color, MangrinColors.brandPrimary);
+    expect(rinSpan.text, 'rin');
+    expect(rinSpan.style?.color, MangrinColors.brandDarkBackground);
 
-    expect(find.text('Mangrin'), findsOneWidget);
-    expect(find.text('Your reading index is empty'), findsOneWidget);
+    // Scrolling up (dragging list upward) collapses the header completely.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -450));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
-    await tester.tap(find.text('Load Starter List'));
-    await tester.pumpAndSettle();
+    expect(wordmarkFinder, findsNothing);
+    expect(find.byIcon(Icons.search_rounded), findsNothing);
+  });
 
-    expect(find.text('One Piece'), findsOneWidget);
-    expect(find.text('Ch. 1132'), findsOneWidget);
+  testWidgets(
+      'Floating capsule nav bar shows only active tab label and switches smoothly',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MangrinApp());
+    await tester.pump();
 
-    // Tap the first +1 button (One Piece is the most recently updated entry)
-    await tester.tap(find.text('+1').first);
-    await tester.pumpAndSettle();
+    // Initial state: Home label is visible; Stack and You show icons only.
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Stack'), findsNothing);
+    expect(find.text('You'), findsNothing);
+    expect(find.byIcon(Icons.home_rounded), findsNothing);
+    expect(find.byIcon(Icons.layers_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.person_rounded), findsOneWidget);
 
-    expect(find.text('Ch. 1133'), findsOneWidget);
+    // Switch to Stack.
+    await tester.tap(find.byIcon(Icons.layers_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Home'), findsNothing);
+    expect(find.text('Stack'), findsOneWidget);
+    expect(find.text('You'), findsNothing);
+    expect(find.byIcon(Icons.home_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.layers_rounded), findsNothing);
+    expect(find.byIcon(Icons.person_rounded), findsOneWidget);
+
+    // Switch to You.
+    await tester.tap(find.byIcon(Icons.person_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('You'), findsOneWidget);
+    expect(find.text('Stack'), findsNothing);
+    expect(find.byIcon(Icons.layers_rounded), findsOneWidget);
+  });
+
+  testWidgets('Search button opens global search sheet',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MangrinApp());
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.search_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.byType(TextField), findsOneWidget);
   });
 }
