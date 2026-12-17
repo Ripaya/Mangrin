@@ -1,0 +1,268 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/constants/app_constants.dart';
+import '../models/media_format.dart';
+import '../models/media_item.dart';
+import '../models/publishing_status.dart';
+import '../models/reading_status.dart';
+import '../models/tracked_entry.dart';
+
+/// Local-first reading tracker repository persisted via SharedPreferences.
+class LibraryRepository extends ChangeNotifier {
+  LibraryRepository({this._prefs});
+
+  SharedPreferences? _prefs;
+  List<TrackedEntry> _entries = [];
+  ThemeMode _themeMode = ThemeMode.system;
+  bool _isLoaded = false;
+
+  List<TrackedEntry> get entries => List.unmodifiable(_entries);
+  ThemeMode get themeMode => _themeMode;
+  bool get isLoaded => _isLoaded;
+
+  List<TrackedEntry> get releasingEntries => _entries
+      .where(
+        (e) =>
+            e.media.publishingStatus == PublishingStatus.releasing &&
+            e.status != ReadingStatus.dropped &&
+            e.status != ReadingStatus.completed,
+      )
+      .toList();
+
+  List<String> get allCustomTags {
+    final set = <String>{};
+    for (final entry in _entries) {
+      set.addAll(entry.customTags);
+    }
+    final list = set.toList()..sort();
+    return list;
+  }
+
+  Future<void> load() async {
+    _prefs ??= await SharedPreferences.getInstance();
+    final rawLibrary = _prefs!.getString(AppConstants.libraryStorageKey);
+    if (rawLibrary != null && rawLibrary.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawLibrary) as List<dynamic>;
+        _entries = decoded
+            .map((e) => TrackedEntry.fromJson(e as Map<String, dynamic>))
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      } catch (_) {
+        _entries = [];
+      }
+    }
+
+    final rawTheme = _prefs!.getString(AppConstants.themeStorageKey);
+    _themeMode = switch (rawTheme) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+
+    _isLoaded = true;
+    notifyListeners();
+  }
+
+  TrackedEntry? entryFor(String mediaId) {
+    for (final entry in _entries) {
+      if (entry.id == mediaId) return entry;
+    }
+    return null;
+  }
+
+  bool isTracked(String mediaId) => entryFor(mediaId) != null;
+
+  int countForStatus(ReadingStatus? status) {
+    if (status == null) return _entries.length;
+    return _entries.where((e) => e.status == status).length;
+  }
+
+  Future<void> cycleThemeMode(Brightness platformBrightness) async {
+    final isCurrentlyDark = _themeMode == ThemeMode.dark ||
+        (_themeMode == ThemeMode.system &&
+            platformBrightness == Brightness.dark);
+    _themeMode = isCurrentlyDark ? ThemeMode.light : ThemeMode.dark;
+    notifyListeners();
+    await _persistTheme();
+  }
+
+  Future<TrackedEntry> trackMedia(
+    MediaItem media, {
+    ReadingStatus status = ReadingStatus.reading,
+    int chaptersRead = 0,
+    List<String> customTags = const [],
+  }) async {
+    final existing = entryFor(media.id);
+    if (existing != null) return existing;
+
+    final entry = TrackedEntry(
+      media: media,
+      status: status,
+      chaptersRead: chaptersRead,
+      updatedAt: DateTime.now(),
+      customTags: customTags,
+    );
+    _entries = [entry, ..._entries];
+    notifyListeners();
+    await _persistLibrary();
+    return entry;
+  }
+
+  Future<void> upsertEntry(TrackedEntry entry) async {
+    final updated = entry.copyWith(updatedAt: DateTime.now());
+    final index = _entries.indexWhere((e) => e.id == updated.id);
+    if (index >= 0) {
+      final copy = [..._entries];
+      copy[index] = updated;
+      _entries = copy;
+    } else {
+      _entries = [updated, ..._entries];
+    }
+    _entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    notifyListeners();
+    await _persistLibrary();
+  }
+
+  Future<TrackedEntry?> incrementChapter(String mediaId, {int delta = 1}) async {
+    final existing = entryFor(mediaId);
+    if (existing == null) return null;
+
+    var nextChapter = (existing.chaptersRead + delta).clamp(0, 99999);
+    final total = existing.media.totalChapters;
+    if (total != null && total > 0 && nextChapter > total) {
+      nextChapter = total;
+    }
+
+    var nextStatus = existing.status;
+    if (nextStatus == ReadingStatus.planToRead && nextChapter > 0) {
+      nextStatus = ReadingStatus.reading;
+    }
+    if (total != null &&
+        total > 0 &&
+        nextChapter >= total &&
+        existing.media.publishingStatus == PublishingStatus.finished) {
+      nextStatus = ReadingStatus.completed;
+    }
+
+    final updated = existing.copyWith(
+      chaptersRead: nextChapter,
+      status: nextStatus,
+      updatedAt: DateTime.now(),
+    );
+    await upsertEntry(updated);
+    return updated;
+  }
+
+  Future<void> removeEntry(String mediaId) async {
+    _entries = _entries.where((e) => e.id != mediaId).toList();
+    notifyListeners();
+    await _persistLibrary();
+  }
+
+  /// Adds a curated multi-format starter set (Manga, Manhwa, Webtoon, Comic)
+  /// when the user wants to preview the tracker immediately.
+  Future<void> seedStarterSamples() async {
+    final now = DateTime.now();
+    final samples = <TrackedEntry>[
+      TrackedEntry(
+        media: const MediaItem(
+          id: 'anilist:30013',
+          source: 'anilist',
+          title: 'One Piece',
+          subtitle: 'ONE PIECE',
+          format: MediaFormat.manga,
+          publishingStatus: PublishingStatus.releasing,
+          genres: ['Action', 'Adventure', 'Fantasy'],
+          averageScore: 9.1,
+          siteUrl: 'https://anilist.co/manga/30013',
+        ),
+        status: ReadingStatus.reading,
+        chaptersRead: 1132,
+        rating: 9.5,
+        customTags: const ['Weekly'],
+        updatedAt: now.subtract(const Duration(hours: 2)),
+      ),
+      TrackedEntry(
+        media: const MediaItem(
+          id: 'anilist:105398',
+          source: 'anilist',
+          title: 'Solo Leveling',
+          subtitle: 'Na Honjaman Level Up',
+          format: MediaFormat.manhwa,
+          publishingStatus: PublishingStatus.finished,
+          totalChapters: 200,
+          genres: ['Action', 'Adventure', 'Fantasy'],
+          averageScore: 8.6,
+          siteUrl: 'https://anilist.co/manga/105398',
+        ),
+        status: ReadingStatus.completed,
+        chaptersRead: 200,
+        rating: 8.5,
+        customTags: const ['Action'],
+        updatedAt: now.subtract(const Duration(days: 1)),
+      ),
+      TrackedEntry(
+        media: const MediaItem(
+          id: 'manual:sample-lore-olympus',
+          source: 'manual',
+          title: 'Lore Olympus',
+          subtitle: 'Rachel Smythe',
+          format: MediaFormat.webtoon,
+          publishingStatus: PublishingStatus.finished,
+          totalChapters: 280,
+          genres: ['Romance', 'Drama'],
+        ),
+        status: ReadingStatus.onHold,
+        chaptersRead: 145,
+        notes: 'Webtoon Originals edition',
+        customTags: const ['Sunday'],
+        updatedAt: now.subtract(const Duration(days: 2)),
+      ),
+      TrackedEntry(
+        media: const MediaItem(
+          id: 'manual:sample-invincible',
+          source: 'manual',
+          title: 'Invincible',
+          subtitle: 'Image Comics',
+          format: MediaFormat.comic,
+          publishingStatus: PublishingStatus.finished,
+          totalChapters: 144,
+          genres: ['Superhero', 'Sci-Fi'],
+        ),
+        status: ReadingStatus.planToRead,
+        chaptersRead: 0,
+        customTags: const ['Backlog'],
+        updatedAt: now.subtract(const Duration(days: 3)),
+      ),
+    ];
+
+    for (final sample in samples.reversed) {
+      if (!isTracked(sample.id)) {
+        _entries = [sample, ..._entries];
+      }
+    }
+    _entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    notifyListeners();
+    await _persistLibrary();
+  }
+
+  Future<void> _persistLibrary() async {
+    _prefs ??= await SharedPreferences.getInstance();
+    final encoded = jsonEncode(_entries.map((e) => e.toJson()).toList());
+    await _prefs!.setString(AppConstants.libraryStorageKey, encoded);
+  }
+
+  Future<void> _persistTheme() async {
+    _prefs ??= await SharedPreferences.getInstance();
+    final key = switch (_themeMode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+    await _prefs!.setString(AppConstants.themeStorageKey, key);
+  }
+}

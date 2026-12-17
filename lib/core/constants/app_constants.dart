@@ -1,0 +1,16 @@
+/// Application-wide constants for Mangrin `0.0.1-alpha`.
+class AppConstants {
+  const AppConstants._();
+
+  static const String appName = 'Mangrin';
+  static const String appVersion = '0.0.1-alpha';
+  static const String userAgent = 'Mangrin/0.0.1-alpha (Android; Flutter)';
+
+  static const String anilistGraphqlUrl = 'https://graphql.anilist.co';
+  static const String malNewsRssUrl = 'https://myanimelist.net/rss/news.xml';
+  static const String malFeaturedRssUrl =
+      'https://myanimelist.net/rss/featured.xml';
+
+  static const String libraryStorageKey = 'mangrin_library_v1';
+  static const String themeStorageKey = 'mangrin_theme_mode_v1';
+}
