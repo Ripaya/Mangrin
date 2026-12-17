@@ -16,13 +16,16 @@
   3. **Discover** (AniList search & trending + manual comic/webtoon entry)
   4. **News** (MAL RSS reader with clean article preview & external link launch)
 - [x] Verify static analysis (`flutter analyze` — 0 issues) and compile release APK locally (`build/app/outputs/flutter-apk/app-release.apk`)
-- [ ] Run Flutter widget test suite on a host/device with `libvk_swiftshader.so` (Termux `flutter_tester` lacks `libvk_swiftshader.so`)
+- [x] Run full Flutter test suite (`flutter test` — 7/7 tests passing natively on Termux after installing `swiftshader`)
 - [x] Trigger Termux install prompt via `termux-open` / `termux-notification`
 
 ---
 
-### Next Up: Milestone 2 (`0.0.2-alpha` — Brand UI Polish)
-- [ ] Custom Mangrin app icon, splash identity, and typography polish
+### Milestone 2: Brand Identity & Brand UI (`0.0.2-alpha`)
+- [x] Lock official Mangrin brand identity (`BRANDING.md`): `#E00001` primary, `#BED050` secondary, `#98938B` silhouette touches, `#FFFFFF` / `#000000` light/dark backgrounds
+- [x] Design ~30° tilted anime smile icon (safe-zone sized for Android adaptive masks) + matching editorial light/dark banners (`assets/branding/`)
+- [x] Configure dynamic light/dark Android adaptive launcher icon (`res/values/colors.xml`, `res/values-night/colors.xml`, `drawable/ic_launcher_foreground.xml`, `mipmap-anydpi-v26/`)
+- [ ] Apply brand color palette (`#E00001`, `#BED050`, `#98938B`, `#FFFFFF`, `#000000`) and banner into the Flutter app UI (`MangrinTheme` & screens)
 - [ ] Custom user lists/collections beyond standard reading statuses
 - [ ] Library JSON export / import backup
 - [ ] Detail sheet enhancements (chapter milestones, reading history log)

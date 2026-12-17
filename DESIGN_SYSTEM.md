@@ -9,7 +9,15 @@ Mangrin is designed to feel like a calm, tactile reading index—inspired by Jap
 3. **One-Tap Progress:** Incrementing a chapter (`+1`) from the library or updates list must take a single, immediate tap with clear visual feedback.
 4. **Format Clarity:** Distinguish `Manga`, `Manhwa`, `Webtoon`, and `Comic` via restrained, uppercase micro-badges.
 
-## Color Palette
+## Official Brand Identity Palette (Locked for Phase 2 Brand UI)
+Defined in `BRANDING.md` and applied to launcher iconography & banners (UI code remains on `0.0.1-alpha` editorial baseline until Brand UI phase):
+- **Primary Brand:** `#E00001` (Crimson Lipstick)
+- **Secondary Brand:** `#BED050` (Acid Chartreuse)
+- **Silhouette / Touches:** `#98938B` (Warm Stone)
+- **Light Background:** `#FFFFFF` (Pure White)
+- **Dark Background:** `#000000` (OLED Black)
+
+## Color Palette (`0.0.1-alpha` Editorial Baseline)
 
 ### Light Mode ("Warm Paper")
 - **Canvas Background:** `#FAF9F6`

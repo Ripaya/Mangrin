@@ -20,6 +20,7 @@ Keep these root markdown files updated whenever architecture, design, or milesto
 - `PROGRESS.md` — Current version status, completed tasks, blockers, and next milestones.
 - `ARCHITECTURE.md` — Data flow, provider interfaces, local persistence, and migration path to custom backend.
 - `DESIGN_SYSTEM.md` — Minimal editorial design tokens, typography, color palette, and component rules.
+- `BRANDING.md` — Brand mark anatomy, official hex tokens, adaptive icon safe-zone rules, and banner specs.
 
 ## Coding & Architecture Rules
 1. **Provider Abstraction:** UI widgets must never call AniList or MAL endpoints directly. All metadata and news must flow through `MetadataRepository` / `NewsRepository` interfaces so we can swap or blend in the future custom Mangrin service cleanly.
@@ -27,12 +28,16 @@ Keep these root markdown files updated whenever architecture, design, or milesto
 3. **Offline-First Local State:** Reading lists, progress increments, and cached metadata/news must persist locally via `SharedPreferences` (JSON serialized) so the user's library works offline.
 4. **Git Discipline:** Commit logically with clear conventional messages (`feat:`, `fix:`, `docs:`, `chore:`, `build:`). Never commit `android/local.properties`, `.dart_tool/`, or `build/`.
 5. **Version Discipline:** Keep `pubspec.yaml` version aligned with `PROGRESS.md` (`0.0.1-alpha+1` for current milestone).
+6. **Brand Identity Palette:** Use `#E00001` (Primary Crimson), `#BED050` (Secondary Chartreuse), `#98938B` (Warm Stone silhouette/touches), `#FFFFFF` (Light bg), and `#000000` (Dark bg) for all brand assets and upcoming Brand UI updates (see `BRANDING.md`).
 
 ## Termux Local Build Environment (`aarch64`)
 - Flutter SDK: `$PREFIX/opt/flutter` (via TermuxVoid `flutter` package).
 - Android SDK: `$PREFIX/opt/android-sdk` (configured via `flutter config --android-sdk "$PREFIX/opt/android-sdk"`).
 - Android NDK: `$PREFIX/opt/android-ndk`.
 - Android CMake: `$PREFIX/opt/android-cmake/4.1.2`.
+- **Testing & Graphics Dependencies:**
+  - `pkg install swiftshader` provides `libvk_swiftshader.so` so `flutter test` (`flutter_tester`) executes natively on Termux.
+  - `pkg install librsvg` provides `rsvg-convert` for rendering SVG brand icons/banners to PNGs.
 - **Important Termux Gradle Rules:**
   - `android/gradle.properties` must include `android.aapt2FromMavenOverride=/data/data/com.termux/files/usr/opt/android-sdk/build-tools/37.0.0/aapt2` (matching installed build-tools).
   - `android/app/build.gradle.kts` must specify matching `buildToolsVersion` and `ndkVersion`.
