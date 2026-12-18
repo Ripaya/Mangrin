@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_constants.dart';
 import '../models/media_item.dart';
 import '../models/reading_status.dart';
+import '../models/tracked_entry.dart';
 import '../repositories/library_repository.dart';
 import 'request_engine.dart';
 
@@ -260,8 +261,13 @@ class AniListAuthService extends ChangeNotifier {
             name
             entries {
               status
-              score
+              score(format: POINT_10_DECIMAL)
               progress
+              repeat
+              notes
+              hiddenFromStatusLists
+              startedAt { year month day }
+              completedAt { year month day }
               media {
                 id
                 title { romaji english native }
@@ -319,18 +325,195 @@ class AniListAuthService extends ChangeNotifier {
         final status = _mapAniListStatus(rawEntry['status'] as String?);
         final progress = (rawEntry['progress'] as int?) ?? 0;
         final score = (rawEntry['score'] as num?)?.toDouble();
+        final repeat = (rawEntry['repeat'] as int?) ?? 0;
+        final notes = (rawEntry['notes'] as String?) ?? '';
+        final hidden = (rawEntry['hiddenFromStatusLists'] as bool?) ?? false;
+        final startDate = _parseFuzzyDate(rawEntry['startedAt']);
+        final endDate = _parseFuzzyDate(rawEntry['completedAt']);
+
         final tracked = await library.trackMedia(
           media,
           status: status,
           chaptersRead: progress,
         );
-        if (score != null && score > 0) {
-          await library.upsertEntry(tracked.copyWith(rating: score));
-        }
+        final aniState = TrackerServiceState(
+          service: 'AniList',
+          status: status,
+          chaptersRead: progress,
+          rating: score != null && score > 0 ? score : null,
+          rereads: repeat,
+          startDate: startDate,
+          endDate: endDate,
+          notes: notes,
+          isHidden: hidden,
+        );
+        await library.upsertEntry(
+          tracked.copyWith(
+            status: status,
+            chaptersRead: progress,
+            rating: score != null && score > 0 ? score : null,
+            rereads: repeat,
+            startDate: startDate,
+            endDate: endDate,
+            notes: notes,
+            isHidden: hidden,
+            trackerStates: {
+              ...tracked.trackerStates,
+              'AniList': aniState,
+            },
+          ),
+        );
         imported++;
       }
     }
     return imported;
+  }
+
+  /// Fetches a single tracked entry's state from AniList.
+  Future<TrackerServiceState?> fetchMediaListEntry(int anilistMediaId) async {
+    if (!isLoggedIn || _viewerId == null) return null;
+    const query = '''
+      query(\$userId: Int, \$mediaId: Int) {
+        MediaList(userId: \$userId, mediaId: \$mediaId) {
+          status
+          score(format: POINT_10_DECIMAL)
+          progress
+          repeat
+          notes
+          hiddenFromStatusLists
+          startedAt { year month day }
+          completedAt { year month day }
+        }
+      }
+    ''';
+    final response = await _engine.executeHttp(
+      () => _client
+          .post(
+            Uri.parse(AppConstants.anilistGraphqlUrl),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $_accessToken',
+            },
+            body: jsonEncode({
+              'query': query,
+              'variables': {'userId': _viewerId, 'mediaId': anilistMediaId},
+            }),
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) return null;
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final raw = decoded['data']?['MediaList'] as Map<String, dynamic>?;
+    if (raw == null) return null;
+    final score = (raw['score'] as num?)?.toDouble();
+    return TrackerServiceState(
+      service: 'AniList',
+      status: _mapAniListStatus(raw['status'] as String?),
+      chaptersRead: (raw['progress'] as int?) ?? 0,
+      rating: score != null && score > 0 ? score : null,
+      rereads: (raw['repeat'] as int?) ?? 0,
+      startDate: _parseFuzzyDate(raw['startedAt']),
+      endDate: _parseFuzzyDate(raw['completedAt']),
+      notes: (raw['notes'] as String?) ?? '',
+      isHidden: (raw['hiddenFromStatusLists'] as bool?) ?? false,
+    );
+  }
+
+  /// Pushes reading progress, status, score, dates, re-reads, notes, and
+  /// hidden flag to AniList using `SaveMediaListEntry`.
+  Future<bool> saveMediaListEntry({
+    required int anilistMediaId,
+    required ReadingStatus status,
+    required int progress,
+    double? score,
+    int repeat = 0,
+    DateTime? startedAt,
+    DateTime? completedAt,
+    String notes = '',
+    bool hiddenFromStatusLists = false,
+  }) async {
+    if (!isLoggedIn) return false;
+    const mutation = '''
+      mutation(
+        \$mediaId: Int,
+        \$status: MediaListStatus,
+        \$progress: Int,
+        \$score: Float,
+        \$repeat: Int,
+        \$notes: String,
+        \$hiddenFromStatusLists: Boolean,
+        \$startedAt: FuzzyDateInput,
+        \$completedAt: FuzzyDateInput
+      ) {
+        SaveMediaListEntry(
+          mediaId: \$mediaId,
+          status: \$status,
+          progress: \$progress,
+          score: \$score,
+          repeat: \$repeat,
+          notes: \$notes,
+          hiddenFromStatusLists: \$hiddenFromStatusLists,
+          startedAt: \$startedAt,
+          completedAt: \$completedAt
+        ) {
+          id
+        }
+      }
+    ''';
+
+    final variables = <String, dynamic>{
+      'mediaId': anilistMediaId,
+      'status': _toAniListStatus(status, rereads: repeat),
+      'progress': progress,
+      'repeat': repeat,
+      'notes': notes,
+      'hiddenFromStatusLists': hiddenFromStatusLists,
+      if (score != null && score > 0) 'score': score,
+      if (startedAt != null) 'startedAt': _toFuzzyDate(startedAt),
+      if (completedAt != null) 'completedAt': _toFuzzyDate(completedAt),
+    };
+
+    final response = await _engine.executeHttp(
+      () => _client
+          .post(
+            Uri.parse(AppConstants.anilistGraphqlUrl),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $_accessToken',
+            },
+            body: jsonEncode({'query': mutation, 'variables': variables}),
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
+    return response.statusCode >= 200 && response.statusCode < 300;
+  }
+
+  DateTime? _parseFuzzyDate(dynamic raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final y = raw['year'] as int?;
+    if (y == null || y <= 0) return null;
+    final m = (raw['month'] as int?) ?? 1;
+    final d = (raw['day'] as int?) ?? 1;
+    return DateTime(y, m.clamp(1, 12), d.clamp(1, 28));
+  }
+
+  Map<String, int> _toFuzzyDate(DateTime dt) => {
+        'year': dt.year,
+        'month': dt.month,
+        'day': dt.day,
+      };
+
+  String _toAniListStatus(ReadingStatus status, {int rereads = 0}) {
+    if (status == ReadingStatus.reading && rereads > 0) return 'REPEATING';
+    return switch (status) {
+      ReadingStatus.reading => 'CURRENT',
+      ReadingStatus.planToRead => 'PLANNING',
+      ReadingStatus.completed => 'COMPLETED',
+      ReadingStatus.onHold => 'PAUSED',
+      ReadingStatus.dropped => 'DROPPED',
+    };
   }
 
   ReadingStatus _mapAniListStatus(String? raw) {

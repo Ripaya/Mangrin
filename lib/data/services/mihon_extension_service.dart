@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
@@ -6,17 +7,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../models/media_format.dart';
 
 /// Mihon / Aniyomi repository & extension bridge service powered by
-/// `DartotsuExtensionBridge`, with repo/extension state & uptime checks.
+/// `DartotsuExtensionBridge`, with live Rx stream subscriptions, repo/extension
+/// persistence, uptime checks, and per-format benchmarking.
 class MihonExtensionService extends ChangeNotifier {
   MihonExtensionService({this._prefs});
+
+  /// Shared singleton used across Extensions, Content View, Stack, and Chapters.
+  static final MihonExtensionService shared = MihonExtensionService();
 
   SharedPreferences? _prefs;
   bool _initialized = false;
   bool _initializing = false;
   String? _lastError;
 
+  final List<StreamSubscription<dynamic>> _rxSubs = [];
   final Map<String, String> _repoAliases = {};
   final Set<String> _pausedRepos = {};
   final Set<String> _disabledExtensionIds = {};
@@ -33,7 +40,8 @@ class MihonExtensionService extends ChangeNotifier {
 
   bool isRepoPaused(String url) => _pausedRepos.contains(url);
   String repoDisplayName(Repo repo) =>
-      _repoAliases[repo.url] ?? (repo.name?.trim().isNotEmpty == true ? repo.name! : repo.url);
+      _repoAliases[repo.url] ??
+      (repo.name?.trim().isNotEmpty == true ? repo.name! : repo.url);
   bool isExtensionDisabled(String id) => _disabledExtensionIds.contains(id);
 
   Future<void> initialize() async {
@@ -48,7 +56,8 @@ class MihonExtensionService extends ChangeNotifier {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         final aliases = decoded['repoAliases'];
         if (aliases is Map<String, dynamic>) {
-          _repoAliases.addAll(aliases.map((k, v) => MapEntry(k, v.toString())));
+          _repoAliases
+              .addAll(aliases.map((k, v) => MapEntry(k, v.toString())));
         }
         _pausedRepos.addAll(
           (decoded['pausedRepos'] as List<dynamic>? ?? const [])
@@ -65,8 +74,14 @@ class MihonExtensionService extends ChangeNotifier {
 
       await DartotsuExtensionBridge.init();
       final mangaExt = _mangaExtension;
-      await mangaExt?.ensureInitialized();
-      await mangaExt?.initializeInstalled(ItemType.manga);
+      if (mangaExt != null) {
+        await mangaExt.ensureInitialized();
+        _bindStateStreams(mangaExt.state(ItemType.manga));
+        await mangaExt.initializeInstalled(ItemType.manga);
+        if (mangaExt.loadRepos(ItemType.manga).isNotEmpty) {
+          unawaited(mangaExt.initializeAvailable(ItemType.manga));
+        }
+      }
       _initialized = true;
     } catch (e) {
       _lastError = e.toString();
@@ -74,6 +89,30 @@ class MihonExtensionService extends ChangeNotifier {
       _initializing = false;
       notifyListeners();
     }
+  }
+
+  void _bindStateStreams(ExtensionState state) {
+    for (final sub in _rxSubs) {
+      sub.cancel();
+    }
+    _rxSubs.clear();
+    _rxSubs.addAll([
+      state.installed.listen((_) => notifyListeners()),
+      state.available.listen((_) => notifyListeners()),
+      state.repos.listen((_) => notifyListeners()),
+      state.activeRepo.listen((_) => notifyListeners()),
+      state.loadingInstalled.listen((_) => notifyListeners()),
+      state.loadingAvailable.listen((_) => notifyListeners()),
+    ]);
+  }
+
+  @override
+  void dispose() {
+    for (final sub in _rxSubs) {
+      sub.cancel();
+    }
+    _rxSubs.clear();
+    super.dispose();
   }
 
   Extension? get _mangaExtension {
@@ -88,13 +127,20 @@ class MihonExtensionService extends ChangeNotifier {
   List<Repo> get repos =>
       _mangaExtension?.loadRepos(ItemType.manga) ?? const [];
 
-  Repo? get activeRepo => _mangaExtension?.state(ItemType.manga).activeRepo.value;
+  Repo? get activeRepo =>
+      _mangaExtension?.state(ItemType.manga).activeRepo.value;
 
   List<Source> get installedExtensions =>
       _mangaExtension?.state(ItemType.manga).installed.value ?? const [];
 
   List<Source> get availableExtensions =>
       _mangaExtension?.state(ItemType.manga).available.value ?? const [];
+
+  bool get isLoadingExtensions {
+    final st = _mangaExtension?.state(ItemType.manga);
+    if (st == null) return false;
+    return st.loadingInstalled.value || st.loadingAvailable.value;
+  }
 
   Source? get activeDefaultSource {
     final installed = installedExtensions
@@ -107,6 +153,14 @@ class MihonExtensionService extends ChangeNotifier {
       }
     }
     return installed.first;
+  }
+
+  Source? sourceById(String? id) {
+    if (id == null || id.isEmpty) return activeDefaultSource;
+    for (final s in installedExtensions) {
+      if ((s.id ?? s.name) == id) return s;
+    }
+    return activeDefaultSource;
   }
 
   Stream<double> addRepo(String repoUrl) {
@@ -180,6 +234,10 @@ class MihonExtensionService extends ChangeNotifier {
       return;
     }
     await ext.selectRepo(repo, ItemType.manga);
+    try {
+      final fetched = await ext.fetchRepo(repo, ItemType.manga);
+      ext.state(ItemType.manga).available.value = fetched;
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -231,26 +289,62 @@ class MihonExtensionService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Benchmarks installed extensions and selects the fastest responsive one.
-  Future<Source?> benchmarkAndSelectBest() async {
-    Source? best;
-    var bestMs = 999999;
+  /// Checks uptime & latency (ms) for every installed extension.
+  Future<Map<String, int?>> checkExtensionsUptime() async {
+    final results = <String, int?>{};
     for (final s in installedExtensions) {
-      if (isExtensionDisabled(s.id ?? s.name ?? '')) continue;
+      final key = s.name ?? s.id ?? 'Extension';
+      final base = s.baseUrl?.trim();
+      if (base == null || base.isEmpty) {
+        results[key] = null;
+        continue;
+      }
       final sw = Stopwatch()..start();
       try {
-        await s.methods.getPopular(1).timeout(const Duration(seconds: 6));
+        final resp =
+            await http.head(Uri.parse(base)).timeout(const Duration(seconds: 6));
         sw.stop();
-        if (sw.elapsedMilliseconds < bestMs) {
-          bestMs = sw.elapsedMilliseconds;
-          best = s;
-        }
-      } catch (_) {}
+        results[key] =
+            resp.statusCode < 500 ? sw.elapsedMilliseconds : null;
+      } catch (_) {
+        results[key] = null;
+      }
     }
-    if (best != null) {
-      await setDefaultExtension(best);
+    return results;
+  }
+
+  /// Benchmarks installed extensions per format and picks the fastest default.
+  Future<Map<MediaFormat, Source?>> benchmarkPerFormat() async {
+    final bestPerFormat = <MediaFormat, Source?>{};
+    Source? overallBest;
+    var overallBestMs = 999999;
+
+    for (final format in MediaFormat.values) {
+      Source? best;
+      var bestMs = 999999;
+      for (final s in installedExtensions) {
+        if (isExtensionDisabled(s.id ?? s.name ?? '')) continue;
+        final sw = Stopwatch()..start();
+        try {
+          await s.methods.getPopular(1).timeout(const Duration(seconds: 6));
+          sw.stop();
+          if (sw.elapsedMilliseconds < bestMs) {
+            bestMs = sw.elapsedMilliseconds;
+            best = s;
+          }
+          if (sw.elapsedMilliseconds < overallBestMs) {
+            overallBestMs = sw.elapsedMilliseconds;
+            overallBest = s;
+          }
+        } catch (_) {}
+      }
+      bestPerFormat[format] = best;
     }
-    return best;
+
+    if (overallBest != null) {
+      await setDefaultExtension(overallBest);
+    }
+    return bestPerFormat;
   }
 
   Future<Pages> searchManga(

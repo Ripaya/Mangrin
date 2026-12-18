@@ -210,7 +210,7 @@ class _YouTabViewState extends State<YouTabView> {
 
   late final AniListAuthService _anilistAuth =
       widget.anilistAuth ?? AniListAuthService();
-  final MihonExtensionService _extensionService = MihonExtensionService();
+  final MihonExtensionService _extensionService = MihonExtensionService.shared;
 
   List<_YouSearchItem> _deepSearchIndex() {
     void openAccounts() => AccountsScreen.open(

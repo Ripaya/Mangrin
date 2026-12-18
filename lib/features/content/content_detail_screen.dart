@@ -60,7 +60,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   double _pullUpProgress = 0.0;
   bool _fetchingChapters = false;
   bool _chaptersError = false;
-  final MihonExtensionService _extService = MihonExtensionService();
+  final MihonExtensionService _extService = MihonExtensionService.shared;
 
   Future<void> _triggerLoadChapters() async {
     if (_fetchingChapters) return;
@@ -70,7 +70,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     });
     try {
       await _extService.initialize();
-      final source = _extService.activeDefaultSource;
+      final tracked = widget.library.entryFor(widget.media.id);
+      final source = _extService.sourceById(tracked?.sourceExtensionId);
       if (source == null) {
         throw StateError('No extension source installed');
       }
@@ -85,6 +86,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         throw StateError('No chapters returned');
       }
       if (!mounted) return;
+      final scope = MangrinShellScope.maybeOf(context);
       setState(() {
         _fetchingChapters = false;
         _pullUpProgress = 0.0;
@@ -95,6 +97,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         library: widget.library,
         chapters: chapters,
         source: source,
+        prefs: scope?.prefs,
       );
     } catch (_) {
       if (!mounted) return;
@@ -188,11 +191,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   void _handleStackAction(TrackedEntry? tracked) {
+    final scope = MangrinShellScope.maybeOf(context);
     if (tracked == null) {
       StackCategorySheet.show(
         context,
         media: widget.media,
         library: widget.library,
+        anilistAuth: scope?.anilistAuth,
       );
       return;
     }
@@ -202,6 +207,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       entry: tracked,
       library: widget.library,
       showOpenDetailButton: false,
+      prefs: scope?.prefs,
+      anilistAuth: scope?.anilistAuth,
+      extensions: scope?.extensions ?? _extService,
     );
   }
 

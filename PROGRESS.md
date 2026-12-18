@@ -1,30 +1,43 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.0.2-alpha` (`0.0.2-alpha+2`)
+## Current Version: `0.0.4-alpha` (`0.0.4-alpha+4`)
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
 - [x] Configure Termux local Flutter + Android SDK/NDK/CMake build pipeline + `swiftshader` (`flutter test`) + `librsvg`
 - [x] Initialize Git repository and Flutter project (`com.mangrin.mangrin`)
-- [x] Implement Local Library Store (`SharedPreferences` JSON persistence, status tracking, `+1` chapter increment, notes, score, format & custom tags)
-- [x] Implement AniList GraphQL client (`AniListSource` with `bannerImage`, Top 50, & sorted feeds) & MAL RSS parser (`MalRssSource`)
+- [x] Implement Local Library Store (`SharedPreferences` JSON persistence, status tracking, notes, score, format & custom tags)
+- [x] Implement AniList GraphQL client (`AniListSource`) & MAL RSS parser (`MalRssSource`)
 
 ---
 
 ### Milestone 2: Brand Identity & Complete 3-Tab UI (`0.0.2-alpha`)
 - [x] Lock official Mangrin brand identity (`BRANDING.md`): `#E00001` primary, `#BED050` secondary, `#98938B` tertiary/silhouette, `#FFFFFF` / `#000000` light/dark backgrounds
 - [x] Design ~30° tilted anime smile icon + matching editorial light/dark banners (`assets/branding/`) and dynamic Android adaptive launcher icon
-- [x] Define UI scope & semantic `MangrinColors` token system (`primary`, `secondary`, `tertiary`, `background`, `onBackground`) + bundled **Nunito** font (`assets/fonts/`)
-- [x] Persistent disk-cached `MetadataRepository` & `NewsRepository` + `IndexedStack` shell preservation for smooth offline/tab transitions
-- [x] Expandable header search (`HeaderSearchController`) with opaque background-color search button, arrow submit, Filter & Sort chips, and preserved active state across collapse
+- [x] Define UI scope & semantic `MangrinColors` token system + bundled **Nunito** font (`assets/fonts/`)
+- [x] Persistent disk-cached `MetadataRepository` & `NewsRepository` + `IndexedStack` shell preservation
+- [x] Expandable header search (`HeaderSearchController`) with Filter & Sort chips
 - [x] Static-width floating frosted capsule `MangrinFloatingNavBar` (`Home`, `Stack`, `You` with PFP icon replacement)
-- [x] **Home** tab (`HomeBannerCarousel`, `Updates & News` squircle strip with 36h/50h expiry, `Top 10` & Top 50 `RankingsScreen`, layout-aware `Famous`/`Best`/`New`)
-- [x] **Stack** tab (morphed `Stack` header, fixed `secondary` category capsule, delicate auto-shifting half-pill Filter/Sort dropdown, layout-aware entries, no add button)
-- [x] **You** tab (morphed `You` header, deep search across You/Settings/Data & Security/About, local PFP & name, `Accounts` disabled):
-  - [x] **Settings** screen (morphed `Settings` header, `Theme`, `Preferred format` List/Cards/Grid, reading & feed toggles)
-  - [x] **Data & Security** screen (morphed `Data & Security` header, binary `.mgb` Backup & Restore, `Use password to Unlock`, `Use biometrics to Unlock`, `AppLockScreen` fallback)
-  - [x] **About** screen (morphed `About` header, app icon, long-press-to-copy fields, changelog, developer `Ripaya` & GitHub info)
-- [x] Top-edge frosted blur transition on `ContentDetailScreen`
+- [x] **Home**, **Stack**, and **You** (`Settings`, `Data & Security`, `About`)
+
+---
+
+### Milestone 3: Accounts, AniList Sync & Content View (`0.0.3-alpha`)
+- [x] `RequestEngine` rate-limited HTTP queue + AniList metadata diff updates (`MediaUpdateEvent.diff`) + seen-story discoloration
+- [x] Redesigned `ContentDetailScreen` with morphing marquee header, dominant-color poster, and snapped-in-two `[+/Edit | Read]` pill
+- [x] **Accounts** & **AniList Account** (`flutter_web_auth_2` OAuth via `mangrin://auth/anilist`, Client ID `60588`, Viewer hero, service settings, import, `days:hrs:min` timer, logout)
+- [x] Selective binary `.mgb` backup/restore and `Delete All Data`
+
+---
+
+### Milestone 4: Global/Specific Tracking, Extensions, Chapters & Reader (`0.0.4-alpha`)
+- [x] `Global Tracking` (`Auto-Update (Highest)` / `Priority Update`) & `Specific Tracking` (isolated per-service panels, exception auto-shift to Global, `TrackingSyncService` with AniList `SaveMediaListEntry`)
+- [x] Extended `TrackedEntry` (`startDate`, `endDate`, `rereads`, `isHidden`, `sourceExtensionId`, `trackerStates`) + Hidden Content management in `AccountsScreen`
+- [x] AniList `GenreCollection` & `MediaTagCollection` multi-select filters + clickable Genre/Tag redirects from Content View to Home Search
+- [x] Larger Content View banner/cover with natural `ShaderMask` dissolve, larger Home Top 10 & Rankings #1–#3, `2`/`3`/`4` Grid column presets, circular PFP `FittedBox` fit, and keyboard-locked nav bar
+- [x] **Extensions** screen (`MihonExtensionService.shared` via `DartotsuExtensionBridge`): Repo Store, Extension List (WebView check, sub-extensions, disable/default/delete), per-format benchmark, uptime check, and DoH/privacy toggles
+- [x] **ChaptersScreen** (pull-up circle-arrow trigger from Content View with Retry on failure, filters/sort, 3-dot chapter actions, long-press mass toolbar) & gesture-driven **ReaderScreen**
+- [x] Distributed permission prompts: Notifications on first Story open, Install Packages in Extensions, Storage/Others in Data & Security
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

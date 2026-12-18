@@ -53,4 +53,10 @@ lib/
 ## Navigation Structure (3-Tab Scope)
 1. **Home** — Personalised feeds, news, updates, and Global Search entry point from the header.
 2. **Stack** — Unified personal reading tracker & management hub across Manga, Manhwa, Webtoons, and Comics.
-3. **You** — Future account management and app settings.
+3. **You** — Profile (PFP & name), Accounts & Sync (`AniListAuthService` + `TrackingSyncService`), Extensions (`MihonExtensionService.shared` via `DartotsuExtensionBridge`), Settings, Data & Security (`.mgb` selective backup/restore, lock, permissions, delete all), and About.
+
+## Reading, Extensions & Sync (`0.0.4-alpha`)
+- **Tracking Sync (`TrackingSyncService`):** Reconciles `TrackedEntry` (`status`, `chaptersRead`, `rating`, `rereads`, `startDate`, `endDate`, `notes`, `isHidden`) between `LibraryRepository` and `AniListAuthService` (`SaveMediaListEntry`) using either `Global Tracking` (`Auto-Update (Highest)` / `Priority Update`) or `Specific Tracking` (isolated per-service panels + exception auto-shift).
+- **Extensions (`MihonExtensionService.shared`):** Wraps `DartotsuExtensionBridge` (`ItemType.manga`) with GetX `ExtensionState` stream bindings for live Repo Store, extension installation/management, WebView bot-check launching, uptime checks, and per-format benchmarking.
+- **Chapters & Reader (`ChaptersScreen`, `ReaderScreen`, `ReaderController`):** Reached via pull-up circle-arrow trigger on `ContentDetailScreen` (with Retry on error), supporting chapter filtering/sorting, long-press mass selection, vertical webtoon & LTR/RTL paged modes, double-tap zoom, and edge tap-zones.
+- **Distributed Permissions (`PermissionControlService`):** Notifications prompt on first Story open, Install Packages in Extensions, and Storage/Other permissions in Data & Security.

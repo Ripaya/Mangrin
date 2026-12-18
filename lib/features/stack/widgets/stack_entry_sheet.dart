@@ -9,6 +9,7 @@ import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/anilist_auth_service.dart';
 import '../../../data/services/mihon_extension_service.dart';
+import '../../../data/services/tracking_sync_service.dart';
 import '../../content/content_detail_screen.dart';
 
 /// Frosted curved bottom sheet to manage a tracked Stack entry's status,
@@ -167,7 +168,13 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
         clearSourceExtensionId: _sourceExtId == null,
         trackerStates: _trackerStates,
       );
-      await widget.library.upsertEntry(updated);
+      await TrackingSyncService.saveAndSyncEntry(
+        entry: updated,
+        library: widget.library,
+        prefs: widget.prefs,
+        anilistAuth: widget.anilistAuth,
+        targetService: _selectedTrackerTab,
+      );
     } else {
       final updated = widget.entry.copyWith(
         status: _status,
@@ -186,7 +193,13 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
         customTags: _tags,
         trackerStates: _trackerStates,
       );
-      await widget.library.upsertEntry(updated);
+      await TrackingSyncService.saveAndSyncEntry(
+        entry: updated,
+        library: widget.library,
+        prefs: widget.prefs,
+        anilistAuth: widget.anilistAuth,
+        targetService: 'Local',
+      );
     }
     if (mounted) Navigator.of(context).pop();
   }

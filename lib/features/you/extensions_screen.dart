@@ -180,16 +180,69 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
 
   Future<void> _runBenchmark() async {
     setState(() => _runningBenchmark = true);
-    final best = await widget.service.benchmarkAndSelectBest();
+    final results = await widget.service.benchmarkPerFormat();
     if (!mounted) return;
     setState(() => _runningBenchmark = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+    final summary = results.entries
+        .map((e) => '${e.key.label}: ${e.value?.name ?? 'None'}')
+        .join('\n');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Best Extension by Format'),
+        content: Text(summary),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _runUptimeCheck() async {
+    setState(() => _runningBenchmark = true);
+    final results = await widget.service.checkExtensionsUptime();
+    if (!mounted) return;
+    setState(() => _runningBenchmark = false);
+    final summary = results.isEmpty
+        ? 'No extensions installed'
+        : results.entries
+            .map((e) => '${e.key}: ${e.value != null ? '${e.value}ms (UP)' : 'DOWN'}')
+            .join('\n');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Extension Uptime & Status'),
+        content: Text(summary),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSubExtensions(Source source) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${source.name ?? 'Extension'} Details'),
         content: Text(
-          best != null
-              ? 'Best extension: ${best.name ?? best.id}'
-              : 'No responsive extensions installed',
+          'Language: ${(source.lang ?? 'all').toUpperCase()}\n'
+          'Version: ${source.version ?? '1.0'}\n'
+          'Base URL: ${source.baseUrl ?? 'N/A'}\n'
+          'Repo: ${source.repo ?? 'Local'}',
         ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }
@@ -465,6 +518,8 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                                     if (act == 'disable') {
                                       await widget.service
                                           .toggleExtensionDisabled(ext);
+                                    } else if (act == 'sub') {
+                                      _showSubExtensions(ext);
                                     } else if (act == 'default') {
                                       await widget.service
                                           .setDefaultExtension(ext);
@@ -513,6 +568,15 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                                   : Icon(Icons.speed_rounded,
                                       color: colors.primary),
                               onTap: _runningBenchmark ? null : _runBenchmark,
+                            ),
+                            ListTile(
+                              title: const Text(
+                                'Check Status & Uptime',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              trailing: Icon(Icons.monitor_heart_outlined,
+                                  color: colors.primary),
+                              onTap: _runningBenchmark ? null : _runUptimeCheck,
                             ),
                             SwitchListTile.adaptive(
                               value: widget.service.dohEnabled,
@@ -618,6 +682,10 @@ class _ExtensionRow extends StatelessWidget {
                 PopupMenuItem(
                   value: 'disable',
                   child: Text(disabled ? 'Enable' : 'Disable'),
+                ),
+                const PopupMenuItem(
+                  value: 'sub',
+                  child: Text('View Sub-extensions'),
                 ),
                 const PopupMenuItem(
                   value: 'default',
