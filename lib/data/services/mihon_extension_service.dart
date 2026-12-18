@@ -73,11 +73,15 @@ class MihonExtensionService extends ChangeNotifier {
       }
 
       await DartotsuExtensionBridge.init();
+      // Ensure Android uses Aniyomi/Mihon extension manager for manga APKs & repos.
+      await DartotsuExtensionBridge.extensions
+          .switchManager(ItemType.manga, 'aniyomi');
       final mangaExt = _mangaExtension;
       if (mangaExt != null) {
         await mangaExt.ensureInitialized();
         _bindStateStreams(mangaExt.state(ItemType.manga));
         await mangaExt.initializeInstalled(ItemType.manga);
+        await mangaExt.fetchInstalledMangaExtensions();
         if (mangaExt.loadRepos(ItemType.manga).isNotEmpty) {
           unawaited(mangaExt.initializeAvailable(ItemType.manga));
         }

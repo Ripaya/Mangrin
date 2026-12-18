@@ -75,16 +75,20 @@ class StoryBundle {
         panels.add(StoryPanel.update(updateText: event.message));
       }
 
-      // 2. MAL RSS news items matching this title (expire after 50 hours).
-      final tokens = _titleTokens(media.title, media.subtitle);
+      // 2. MAL RSS news items strictly matching this title (expire after 50 hours).
       final matchedNews = newsFeed.where((n) {
         final pub = n.publishedAt;
         if (pub == null) return false;
         final newsAge = reference.difference(pub);
         if (newsAge > newsExpiry || newsAge.isNegative) return false;
         final hay = '${n.title} ${n.summary}'.toLowerCase();
-        return tokens.any((t) => hay.contains(t));
-      }).toList();
+        return _matchesTitle(hay, media.title, media.subtitle);
+      }).toList()
+        ..sort((a, b) {
+          final da = a.publishedAt ?? DateTime(1970);
+          final db = b.publishedAt ?? DateTime(1970);
+          return db.compareTo(da);
+        });
 
       for (final news in matchedNews.take(4)) {
         panels.add(StoryPanel.news(news: news));
@@ -95,17 +99,69 @@ class StoryBundle {
       }
     }
 
-    bundles.sort((a, b) => b.activityCount.compareTo(a.activityCount));
+    bundles.sort((a, b) {
+      final countCmp = b.activityCount.compareTo(a.activityCount);
+      if (countCmp != 0) return countCmp;
+      return b.entry.updatedAt.compareTo(a.entry.updatedAt);
+    });
     return bundles;
   }
 
-  static List<String> _titleTokens(String title, String? subtitle) {
-    final combined = '$title ${subtitle ?? ''}'.toLowerCase();
-    return combined
-        .split(RegExp(r'[^a-z0-9]+'))
-        .where((w) => w.length >= 4)
+  static const Set<String> _stopWords = {
+    'the',
+    'and',
+    'for',
+    'with',
+    'from',
+    'into',
+    'that',
+    'this',
+    'part',
+    'story',
+    'manga',
+    'manhwa',
+    'webtoon',
+    'novel',
+    'volume',
+    'chapter',
+    'season',
+    'world',
+    'life',
+    'love',
+    'time',
+    'blue',
+    'black',
+    'white',
+    'girl',
+    'boy',
+    'series',
+  };
+
+  static bool _matchesTitle(String hay, String title, String? subtitle) {
+    final candidates = [
+      title.trim().toLowerCase(),
+      if (subtitle != null && subtitle.trim().isNotEmpty)
+        subtitle.trim().toLowerCase(),
+    ];
+    for (final phrase in candidates) {
+      if (phrase.length >= 4 &&
+          RegExp(r'\b' + RegExp.escape(phrase) + r'\b').hasMatch(hay)) {
+        return true;
+      }
+    }
+    final tokens = candidates
+        .expand((c) => c.split(RegExp(r'[^a-z0-9]+')))
+        .where((w) => w.length >= 4 && !_stopWords.contains(w))
         .toSet()
         .toList();
+    if (tokens.isEmpty) return false;
+    var hits = 0;
+    for (final t in tokens) {
+      if (RegExp(r'\b' + RegExp.escape(t) + r'\b').hasMatch(hay)) {
+        hits++;
+      }
+    }
+    return tokens.length == 1 ? hits == 1 : hits >= 2;
   }
 }
 

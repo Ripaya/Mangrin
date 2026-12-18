@@ -101,7 +101,7 @@ class MalRssSource implements NewsSource {
 
       String? imageUrl;
       for (final node in item.childElements) {
-        if (node.name.local == 'thumbnail') {
+        if (node.name.local == 'thumbnail' || node.name.local == 'enclosure') {
           final urlAttr = node.getAttribute('url');
           final candidate = (urlAttr ?? node.innerText).trim();
           if (candidate.isNotEmpty) {
@@ -133,6 +133,14 @@ class MalRssSource implements NewsSource {
       );
     }
 
+    parsed.sort((a, b) {
+      final da = a.publishedAt;
+      final db = b.publishedAt;
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return db.compareTo(da);
+    });
     return parsed;
   }
 
