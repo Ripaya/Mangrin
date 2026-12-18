@@ -166,7 +166,11 @@ class LibraryRepository extends ChangeNotifier {
     await _persistLibrary();
   }
 
-  Future<TrackedEntry?> incrementChapter(String mediaId, {int delta = 1}) async {
+  Future<TrackedEntry?> incrementChapter(
+    String mediaId, {
+    int delta = 1,
+    bool autoComplete = true,
+  }) async {
     final existing = entryFor(mediaId);
     if (existing == null) return null;
 
@@ -180,7 +184,8 @@ class LibraryRepository extends ChangeNotifier {
     if (nextStatus == ReadingStatus.planToRead && nextChapter > 0) {
       nextStatus = ReadingStatus.reading;
     }
-    if (total != null &&
+    if (autoComplete &&
+        total != null &&
         total > 0 &&
         nextChapter >= total &&
         existing.media.publishingStatus == PublishingStatus.finished) {

@@ -33,16 +33,19 @@ lib/
     │       ├── rankings_screen.dart          # Full Top 50 Rankings + morphed header + edge-hold slider
     │       └── expandable_media_section.dart # Inline expandable Famous / Best / New lists
     ├── stack/
-    │   ├── stack_tab_view.dart               # Stack tab (statuses, custom categories, formats, +1)
+    │   ├── stack_tab_view.dart               # Stack tab (secondary category capsule, half-pill filter/sort, +1)
     │   └── widgets/
-    │       ├── stack_entry_sheet.dart        # Frosted curved entry editor
-    │       └── stack_manual_add_sheet.dart   # Manual Comic / Webtoon / Manga entry sheet
+    │       └── stack_entry_sheet.dart        # Frosted curved entry editor
     ├── you/
-    │   ├── you_tab_view.dart                 # You tab (PFP, name, Accounts, Settings, Data & Security, About)
-    │   ├── settings_screen.dart              # Categorised Settings (Theme, Reading, Feed)
+    │   ├── you_tab_view.dart                 # You tab (PFP, name, deep search, Accounts, Settings, Data & Security, About)
+    │   ├── settings_screen.dart              # Categorised Settings (Theme, Preferred format, Reading, Feed)
     │   ├── data_security_screen.dart         # Binary .mgb Backup/Restore & Password/Biometric lock
+    │   ├── about_screen.dart                 # About screen (icon, copyable info, changelog, Ripaya)
     │   └── app_lock_screen.dart              # Fallback unlock retry screen
     └── content/
+        ├── content_detail_screen.dart        # Full Content View screen with top-edge frosted blur
+        ├── media_collection_view.dart        # Reusable List / Cards / Grid renderer
+        └── stack_category_sheet.dart         # Stack category picker modal
         ├── content_detail_screen.dart        # Full Content View screen
         └── stack_category_sheet.dart         # Stack category picker modal
 ```

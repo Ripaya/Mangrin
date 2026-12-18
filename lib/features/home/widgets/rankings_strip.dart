@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/models/media_item.dart';
+import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../content/content_detail_screen.dart';
 import 'rankings_screen.dart';
@@ -13,10 +14,12 @@ class RankingsStrip extends StatelessWidget {
     super.key,
     required this.top50,
     required this.library,
+    this.prefs,
   });
 
   final List<MediaItem> top50;
   final LibraryRepository library;
+  final AppPreferencesRepository? prefs;
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +68,7 @@ class RankingsStrip extends StatelessWidget {
                           context,
                           top50: top50,
                           library: library,
+                          prefs: prefs,
                         ),
                         customBorder: const CircleBorder(),
                         child: SizedBox(
@@ -96,7 +100,6 @@ class RankingsStrip extends StatelessWidget {
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      // Large red ranking digit peeking behind the left edge of the cover
                       Positioned(
                         left: 2,
                         bottom: 4,

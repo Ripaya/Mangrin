@@ -37,6 +37,7 @@ class ContentDetailScreen extends StatelessWidget {
     final heroImage = (media.bannerUrl != null && media.bannerUrl!.isNotEmpty)
         ? media.bannerUrl!
         : media.coverUrl;
+    final topEdgeHeight = MediaQuery.paddingOf(context).top + 28;
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -45,7 +46,9 @@ class ContentDetailScreen extends StatelessWidget {
         builder: (context, _) {
           final tracked = library.entryFor(media.id);
 
-          return CustomScrollView(
+          return Stack(
+            children: [
+              CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
               SliverAppBar(
@@ -317,6 +320,33 @@ class ContentDetailScreen extends StatelessWidget {
                       ),
                     ],
                   ]),
+                ),
+              ),
+            ],
+          ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: topEdgeHeight,
+                child: IgnorePointer(
+                  child: ClipRect(
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              colors.background.withValues(alpha: 0.48),
+                              colors.background.withValues(alpha: 0.0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],

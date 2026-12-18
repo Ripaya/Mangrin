@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,10 +5,11 @@ import '../../core/theme/mangrin_theme.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/app_lock_service.dart';
+import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
-/// Data & Security screen with morphed "Data & Security" header, search,
-/// binary backup/restore (`.mgb`), and password/biometric unlock controls.
+/// Data & Security screen with morphed "Data & Security" header, expandable
+/// search/filter/sort, binary `.mgb` Backup/Restore, and lock controls.
 class DataSecurityScreen extends StatefulWidget {
   const DataSecurityScreen({
     super.key,
@@ -45,63 +44,21 @@ class DataSecurityScreen extends StatefulWidget {
 }
 
 class _DataSecurityScreenState extends State<DataSecurityScreen> {
-  String _searchQuery = '';
+  late final HeaderSearchController _searchController;
 
-  void _openSearch() {
-    final colors = MangrinColors.of(context);
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 20 + bottomInset),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.background.withValues(alpha: 0.90),
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(
-                    color: colors.tertiary.withValues(alpha: 0.30),
-                  ),
-                ),
-                child: TextField(
-                  autofocus: true,
-                  controller: TextEditingController(text: _searchQuery)
-                    ..selection = TextSelection.collapsed(
-                      offset: _searchQuery.length,
-                    ),
-                  onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search',
-                    prefixIcon:
-                        Icon(Icons.search_rounded, color: colors.primary),
-                    suffixIcon: IconButton(
-                      onPressed: () {
-                        setState(() => _searchQuery = '');
-                        Navigator.of(context).pop();
-                      },
-                      icon: Icon(Icons.close_rounded, color: colors.tertiary),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+  @override
+  void initState() {
+    super.initState();
+    _searchController = HeaderSearchController(
+      filterOptions: const ['All', 'Data', 'Security'],
+      sortOptions: const ['Default', 'A–Z'],
     );
   }
 
-  bool _matches(String label) {
-    final q = _searchQuery.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return label.toLowerCase().contains(q);
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _backupData() async {
@@ -184,60 +141,84 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
     return Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
-        listenable: widget.prefs,
+        listenable: Listenable.merge([widget.prefs, _searchController]),
         builder: (context, _) {
+          final q = _searchController.query.trim().toLowerCase();
+          final filter = _searchController.activeFilter;
+
+          final rows = <({String category, String title, Widget tile})>[
+            (
+              category: 'Data',
+              title: 'Backup Data',
+              tile: _ActionTile(
+                colors: colors,
+                icon: Icons.upload_file_rounded,
+                title: 'Backup Data',
+                onTap: _backupData,
+              ),
+            ),
+            (
+              category: 'Data',
+              title: 'Restore Data',
+              tile: _ActionTile(
+                colors: colors,
+                icon: Icons.download_rounded,
+                title: 'Restore Data',
+                onTap: _restoreData,
+              ),
+            ),
+            (
+              category: 'Security',
+              title: 'Use password to Unlock',
+              tile: _SwitchTile(
+                colors: colors,
+                icon: Icons.lock_outline_rounded,
+                title: 'Use password to Unlock',
+                value: widget.prefs.usePasswordToUnlock,
+                onChanged: _togglePasswordLock,
+              ),
+            ),
+            (
+              category: 'Security',
+              title: 'Use biometrics to Unlock',
+              tile: _SwitchTile(
+                colors: colors,
+                icon: Icons.fingerprint_rounded,
+                title: 'Use biometrics to Unlock',
+                value: widget.prefs.useBiometricsToUnlock,
+                enabled: widget.prefs.usePasswordToUnlock,
+                onChanged: _toggleBiometricsLock,
+              ),
+            ),
+          ].where((r) {
+            if (filter != null && filter != 'All' && r.category != filter) {
+              return false;
+            }
+            if (q.isEmpty) return true;
+            return r.title.toLowerCase().contains(q) ||
+                r.category.toLowerCase().contains(q);
+          }).toList();
+
+          if (_searchController.activeSort == 'A–Z') {
+            rows.sort((a, b) => a.title.compareTo(b.title));
+          }
+
           return CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
               MangrinSliverHeader(
+                searchController: _searchController,
                 primaryPrefix: 'Data &',
                 contrastSuffix: ' Security',
                 underlineFromPrefix: 'Data ',
                 wordmarkKey: const ValueKey('data_security_wordmark'),
-                onSearchTap: _openSearch,
               ),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    if (_matches('Backup Data')) ...[
-                      _ActionTile(
-                        colors: colors,
-                        icon: Icons.upload_file_rounded,
-                        title: 'Backup Data',
-                        onTap: _backupData,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_matches('Restore Data')) ...[
-                      _ActionTile(
-                        colors: colors,
-                        icon: Icons.download_rounded,
-                        title: 'Restore Data',
-                        onTap: _restoreData,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_matches('Use password to Unlock')) ...[
-                      _SwitchTile(
-                        colors: colors,
-                        icon: Icons.lock_outline_rounded,
-                        title: 'Use password to Unlock',
-                        value: widget.prefs.usePasswordToUnlock,
-                        onChanged: _togglePasswordLock,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_matches('Use biometrics to Unlock'))
-                      _SwitchTile(
-                        colors: colors,
-                        icon: Icons.fingerprint_rounded,
-                        title: 'Use biometrics to Unlock',
-                        value: widget.prefs.useBiometricsToUnlock,
-                        enabled: widget.prefs.usePasswordToUnlock,
-                        onChanged: _toggleBiometricsLock,
-                      ),
-                  ]),
+                sliver: SliverList.separated(
+                  itemCount: rows.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemBuilder: (context, i) => rows[i].tile,
                 ),
               ),
             ],

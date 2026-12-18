@@ -65,6 +65,10 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  assets:
+    - assets/branding/mangrin_icon_light.png
+    - assets/branding/mangrin_icon_dark.png
+
   fonts:
     - family: Nunito
       fonts:

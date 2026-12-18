@@ -7,12 +7,14 @@ import '../../core/theme/mangrin_theme.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/app_lock_service.dart';
+import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
+import 'about_screen.dart';
 import 'data_security_screen.dart';
 import 'settings_screen.dart';
 
-/// You tab featuring morphed "You" header, local PFP & display name, and
-/// Accounts (disabled), Settings, Data & Security, and About (disabled).
+/// You tab featuring morphed "You" header, deep search across You & sub-screens,
+/// local PFP & display name, Accounts (disabled), Settings, Data & Security, and About.
 class YouTabView extends StatefulWidget {
   const YouTabView({
     super.key,
@@ -30,57 +32,21 @@ class YouTabView extends StatefulWidget {
 }
 
 class _YouTabViewState extends State<YouTabView> {
-  String _searchQuery = '';
+  late final HeaderSearchController _searchController;
 
-  void _openYouSearch() {
-    final colors = MangrinColors.of(context);
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 20 + bottomInset),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.background.withValues(alpha: 0.90),
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(
-                    color: colors.tertiary.withValues(alpha: 0.30),
-                  ),
-                ),
-                child: TextField(
-                  autofocus: true,
-                  controller: TextEditingController(text: _searchQuery)
-                    ..selection = TextSelection.collapsed(
-                      offset: _searchQuery.length,
-                    ),
-                  onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search',
-                    prefixIcon:
-                        Icon(Icons.search_rounded, color: colors.primary),
-                    suffixIcon: IconButton(
-                      onPressed: () {
-                        setState(() => _searchQuery = '');
-                        Navigator.of(context).pop();
-                      },
-                      icon: Icon(Icons.close_rounded, color: colors.tertiary),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+  @override
+  void initState() {
+    super.initState();
+    _searchController = HeaderSearchController(
+      filterOptions: const ['All', 'Settings', 'Data & Security', 'About'],
+      sortOptions: const ['Default', 'A–Z'],
     );
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   void _openPfpOptions() {
@@ -133,8 +99,8 @@ class _YouTabViewState extends State<YouTabView> {
                   ),
                   if (hasPfp)
                     ListTile(
-                      leading:
-                          Icon(Icons.delete_outline_rounded, color: colors.primary),
+                      leading: Icon(Icons.delete_outline_rounded,
+                          color: colors.primary),
                       title: Text(
                         'Remove Photo',
                         style: TextStyle(
@@ -234,10 +200,108 @@ class _YouTabViewState extends State<YouTabView> {
     }
   }
 
-  bool _matches(String label) {
-    final q = _searchQuery.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return label.toLowerCase().contains(q);
+  List<_YouSearchItem> _deepSearchIndex() {
+    void openSettings() => SettingsScreen.open(context, prefs: widget.prefs);
+    void openDataSecurity() => DataSecurityScreen.open(
+          context,
+          prefs: widget.prefs,
+          library: widget.library,
+          authenticator: widget.authenticator,
+        );
+    void openAbout() => AboutScreen.open(context);
+
+    return [
+      _YouSearchItem(
+        title: 'Settings',
+        section: 'Settings',
+        icon: Icons.tune_rounded,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'Theme',
+        section: 'Settings',
+        icon: Icons.tune_rounded,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'Preferred format',
+        section: 'Settings',
+        icon: Icons.tune_rounded,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'Auto-complete on finish',
+        section: 'Settings',
+        icon: Icons.tune_rounded,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'Default format',
+        section: 'Settings',
+        icon: Icons.tune_rounded,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'Auto-expire updates',
+        section: 'Settings',
+        icon: Icons.tune_rounded,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'MAL RSS news',
+        section: 'Settings',
+        icon: Icons.tune_rounded,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'Data & Security',
+        section: 'Data & Security',
+        icon: Icons.shield_outlined,
+        onTap: openDataSecurity,
+      ),
+      _YouSearchItem(
+        title: 'Backup Data',
+        section: 'Data & Security',
+        icon: Icons.upload_file_rounded,
+        onTap: openDataSecurity,
+      ),
+      _YouSearchItem(
+        title: 'Restore Data',
+        section: 'Data & Security',
+        icon: Icons.download_rounded,
+        onTap: openDataSecurity,
+      ),
+      _YouSearchItem(
+        title: 'Use password to Unlock',
+        section: 'Data & Security',
+        icon: Icons.lock_outline_rounded,
+        onTap: openDataSecurity,
+      ),
+      _YouSearchItem(
+        title: 'Use biometrics to Unlock',
+        section: 'Data & Security',
+        icon: Icons.fingerprint_rounded,
+        onTap: openDataSecurity,
+      ),
+      _YouSearchItem(
+        title: 'About',
+        section: 'About',
+        icon: Icons.info_outline_rounded,
+        onTap: openAbout,
+      ),
+      _YouSearchItem(
+        title: 'Changelog',
+        section: 'About',
+        icon: Icons.info_outline_rounded,
+        onTap: openAbout,
+      ),
+      _YouSearchItem(
+        title: 'Ripaya (Developer & GitHub)',
+        section: 'About',
+        icon: Icons.info_outline_rounded,
+        onTap: openAbout,
+      ),
+    ];
   }
 
   @override
@@ -245,9 +309,29 @@ class _YouTabViewState extends State<YouTabView> {
     final colors = MangrinColors.of(context);
 
     return ListenableBuilder(
-      listenable: widget.prefs,
+      listenable: Listenable.merge([widget.prefs, _searchController]),
       builder: (context, _) {
         final pfp = widget.prefs.pfpBytes;
+        final searchMode = _searchController.isActive;
+        final q = _searchController.query.trim().toLowerCase();
+        final filter = _searchController.activeFilter;
+
+        final searchResults = searchMode
+            ? _deepSearchIndex().where((item) {
+                if (filter != null &&
+                    filter != 'All' &&
+                    item.section != filter) {
+                  return false;
+                }
+                if (q.isEmpty) return true;
+                return item.title.toLowerCase().contains(q) ||
+                    item.section.toLowerCase().contains(q);
+              }).toList()
+            : const <_YouSearchItem>[];
+
+        if (_searchController.activeSort == 'A–Z') {
+          searchResults.sort((a, b) => a.title.compareTo(b.title));
+        }
 
         return CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(
@@ -255,101 +339,114 @@ class _YouTabViewState extends State<YouTabView> {
           ),
           slivers: [
             MangrinSliverHeader(
+              searchController: _searchController,
               primaryPrefix: 'Yo',
               contrastSuffix: 'u',
               underlineFromPrefix: 'Yo',
               wordmarkKey: const ValueKey('you_wordmark'),
-              onSearchTap: _openYouSearch,
             ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 112),
               sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  if (_searchQuery.trim().isEmpty) ...[
-                    Center(
-                      child: GestureDetector(
-                        onTap: _openPfpOptions,
-                        child: Container(
-                          width: 108,
-                          height: 108,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: colors.surfaceElevated,
-                            border: Border.all(
-                              color: colors.tertiary.withValues(alpha: 0.45),
-                              width: 2,
+                delegate: SliverChildListDelegate(
+                  searchMode
+                      ? searchResults
+                          .map(
+                            (r) => Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _YouMenuButton(
+                                colors: colors,
+                                icon: r.icon,
+                                title: r.title,
+                                trailingLabel: r.section,
+                                enabled: true,
+                                onTap: r.onTap,
+                              ),
+                            ),
+                          )
+                          .toList()
+                      : [
+                          Center(
+                            child: GestureDetector(
+                              onTap: _openPfpOptions,
+                              child: Container(
+                                width: 108,
+                                height: 108,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: colors.surfaceElevated,
+                                  border: Border.all(
+                                    color:
+                                        colors.tertiary.withValues(alpha: 0.45),
+                                    width: 2,
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: pfp != null
+                                    ? Image.memory(pfp, fit: BoxFit.cover)
+                                    : Icon(
+                                        Icons.person_rounded,
+                                        size: 48,
+                                        color: colors.tertiary,
+                                      ),
+                              ),
                             ),
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          child: pfp != null
-                              ? Image.memory(pfp, fit: BoxFit.cover)
-                              : Icon(
-                                  Icons.person_rounded,
-                                  size: 48,
-                                  color: colors.tertiary,
+                          const SizedBox(height: 12),
+                          Center(
+                            child: GestureDetector(
+                              onTap: _editName,
+                              child: Text(
+                                widget.prefs.displayName,
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.onBackground,
                                 ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Center(
-                      child: GestureDetector(
-                        onTap: _editName,
-                        child: Text(
-                          widget.prefs.displayName,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: colors.onBackground,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 26),
-                  ],
-                  if (_matches('Accounts')) ...[
-                    _YouMenuButton(
-                      colors: colors,
-                      icon: Icons.manage_accounts_rounded,
-                      title: 'Accounts',
-                      enabled: false,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (_matches('Settings')) ...[
-                    _YouMenuButton(
-                      colors: colors,
-                      icon: Icons.tune_rounded,
-                      title: 'Settings',
-                      enabled: true,
-                      onTap: () =>
-                          SettingsScreen.open(context, prefs: widget.prefs),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (_matches('Data & Security')) ...[
-                    _YouMenuButton(
-                      colors: colors,
-                      icon: Icons.shield_outlined,
-                      title: 'Data & Security',
-                      enabled: true,
-                      onTap: () => DataSecurityScreen.open(
-                        context,
-                        prefs: widget.prefs,
-                        library: widget.library,
-                        authenticator: widget.authenticator,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (_matches('About'))
-                    _YouMenuButton(
-                      colors: colors,
-                      icon: Icons.info_outline_rounded,
-                      title: 'About',
-                      enabled: false,
-                    ),
-                ]),
+                          const SizedBox(height: 26),
+                          _YouMenuButton(
+                            colors: colors,
+                            icon: Icons.manage_accounts_rounded,
+                            title: 'Accounts',
+                            enabled: false,
+                          ),
+                          const SizedBox(height: 12),
+                          _YouMenuButton(
+                            colors: colors,
+                            icon: Icons.tune_rounded,
+                            title: 'Settings',
+                            enabled: true,
+                            onTap: () => SettingsScreen.open(
+                              context,
+                              prefs: widget.prefs,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _YouMenuButton(
+                            colors: colors,
+                            icon: Icons.shield_outlined,
+                            title: 'Data & Security',
+                            enabled: true,
+                            onTap: () => DataSecurityScreen.open(
+                              context,
+                              prefs: widget.prefs,
+                              library: widget.library,
+                              authenticator: widget.authenticator,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _YouMenuButton(
+                            colors: colors,
+                            icon: Icons.info_outline_rounded,
+                            title: 'About',
+                            enabled: true,
+                            onTap: () => AboutScreen.open(context),
+                          ),
+                        ],
+                ),
               ),
             ),
           ],
@@ -359,12 +456,27 @@ class _YouTabViewState extends State<YouTabView> {
   }
 }
 
+class _YouSearchItem {
+  const _YouSearchItem({
+    required this.title,
+    required this.section,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String title;
+  final String section;
+  final IconData icon;
+  final VoidCallback onTap;
+}
+
 class _YouMenuButton extends StatelessWidget {
   const _YouMenuButton({
     required this.colors,
     required this.icon,
     required this.title,
     required this.enabled,
+    this.trailingLabel,
     this.onTap,
   });
 
@@ -372,6 +484,7 @@ class _YouMenuButton extends StatelessWidget {
   final IconData icon;
   final String title;
   final bool enabled;
+  final String? trailingLabel;
   final VoidCallback? onTap;
 
   @override
@@ -404,6 +517,17 @@ class _YouMenuButton extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (trailingLabel != null) ...[
+                  Text(
+                    trailingLabel!,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: colors.tertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 Icon(
                   enabled
                       ? Icons.chevron_right_rounded

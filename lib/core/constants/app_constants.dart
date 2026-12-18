@@ -16,4 +16,6 @@ class AppConstants {
   static const String themeStorageKey = 'mangrin_theme_mode_v1';
   static const String profileStorageKey = 'mangrin_profile_v1';
   static const String settingsStorageKey = 'mangrin_settings_v1';
+  static const String homeCacheStorageKey = 'mangrin_home_cache_v1';
+  static const String newsCacheStorageKey = 'mangrin_news_cache_v1';
 }

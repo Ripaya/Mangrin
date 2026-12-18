@@ -17,8 +17,11 @@ enum MangrinTab {
   final IconData icon;
 }
 
-/// Floating frosted-glass capsule navigation bar where the active tab smoothly
-/// morphs from its bold icon into its label inside an accent capsule.
+/// Static-width floating frosted-glass capsule navigation bar.
+///
+/// Each tab occupies an identical fixed slot so the outer pill never changes
+/// dimensions when switching tabs; only the inner `primary` indicator glides
+/// smoothly and morphs the active icon into its label.
 class MangrinFloatingNavBar extends StatelessWidget {
   const MangrinFloatingNavBar({
     super.key,
@@ -31,51 +34,80 @@ class MangrinFloatingNavBar extends StatelessWidget {
   final ValueChanged<MangrinTab> onTabSelected;
   final Uint8List? youPfpBytes;
 
+  static const double _slotWidth = 90;
+  static const double _slotHeight = 46;
+  static const double _innerPadding = 6;
+
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    // +2 accounts for the 1px left/right border inside BoxDecoration.
+    final totalWidth =
+        _slotWidth * MangrinTab.values.length + _innerPadding * 2 + 2;
+    final activeIndex = MangrinTab.values.indexOf(currentTab);
 
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.only(bottom: 14),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            boxShadow: [
-              BoxShadow(
-                color: colors.onBackground.withValues(alpha: 0.12),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
+      child: Container(
+        width: totalWidth,
+        height: _slotHeight + _innerPadding * 2,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: [
+            BoxShadow(
+              color: colors.onBackground.withValues(alpha: 0.12),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            child: Container(
+              padding: const EdgeInsets.all(_innerPadding),
+              decoration: BoxDecoration(
+                color: colors.background.withValues(alpha: 0.76),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: colors.tertiary.withValues(alpha: 0.28),
+                  width: 1,
+                ),
               ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: colors.background.withValues(alpha: 0.74),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: colors.tertiary.withValues(alpha: 0.28),
-                    width: 1,
+              child: Stack(
+                children: [
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    left: activeIndex * _slotWidth,
+                    top: 0,
+                    bottom: 0,
+                    width: _slotWidth,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.primary,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: MangrinTab.values.map((tab) {
-                    return _FloatingNavItem(
-                      tab: tab,
-                      selected: tab == currentTab,
-                      onTap: () => onTabSelected(tab),
-                      pfpBytes: tab == MangrinTab.you ? youPfpBytes : null,
-                    );
-                  }).toList(),
-                ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: MangrinTab.values.map((tab) {
+                      return SizedBox(
+                        width: _slotWidth,
+                        height: _slotHeight,
+                        child: _FloatingNavItem(
+                          tab: tab,
+                          selected: tab == currentTab,
+                          onTap: () => onTabSelected(tab),
+                          pfpBytes: tab == MangrinTab.you ? youPfpBytes : null,
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
               ),
             ),
           ),
@@ -109,64 +141,53 @@ class _FloatingNavItem extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-          height: 46,
-          padding: EdgeInsets.symmetric(horizontal: selected ? 24 : 18),
-          decoration: BoxDecoration(
-            color: selected ? colors.primary : Colors.transparent,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Center(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) {
-                return FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.82, end: 1.0)
-                        .animate(animation),
-                    child: child,
-                  ),
-                );
-              },
-              child: selected
-                  ? Text(
-                      tab.label,
-                      key: ValueKey('label_${tab.name}'),
-                      style: const TextStyle(
-                        fontFamily: MangrinTheme.fontFamily,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : pfpBytes != null
-                      ? Container(
-                          key: ValueKey('pfp_${tab.name}'),
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: colors.tertiary.withValues(alpha: 0.5),
-                              width: 1.5,
-                            ),
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.82, end: 1.0).animate(animation),
+                  child: child,
+                ),
+              );
+            },
+            child: selected
+                ? Text(
+                    tab.label,
+                    key: ValueKey('label_${tab.name}'),
+                    style: const TextStyle(
+                      fontFamily: MangrinTheme.fontFamily,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
+                      color: Colors.white,
+                    ),
+                  )
+                : pfpBytes != null
+                    ? Container(
+                        key: ValueKey('pfp_${tab.name}'),
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: colors.tertiary.withValues(alpha: 0.5),
+                            width: 1.5,
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Image.memory(pfpBytes!, fit: BoxFit.cover),
-                        )
-                      : Icon(
-                          tab.icon,
-                          key: ValueKey('icon_${tab.name}'),
-                          size: 24,
-                          color: colors.onBackground.withValues(alpha: 0.72),
                         ),
-            ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Image.memory(pfpBytes!, fit: BoxFit.cover),
+                      )
+                    : Icon(
+                        tab.icon,
+                        key: ValueKey('icon_${tab.name}'),
+                        size: 24,
+                        color: colors.onBackground.withValues(alpha: 0.72),
+                      ),
           ),
         ),
       ),

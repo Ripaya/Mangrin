@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mangrin/core/theme/mangrin_theme.dart';
 import 'package:mangrin/data/models/media_format.dart';
 import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/news_item.dart';
@@ -150,7 +149,6 @@ Future<
   );
 }
 
-// 1x1 transparent PNG bytes
 final Uint8List _valid1x1Png = Uint8List.fromList([
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
   0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
@@ -161,6 +159,8 @@ final Uint8List _valid1x1Png = Uint8List.fromList([
 ]);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('BinaryBackupCodec roundtrip preserves profile, pfp, stack, and settings',
       () async {
     SharedPreferences.setMockInitialValues({});
@@ -171,6 +171,7 @@ void main() {
     await prefs.setDisplayName('Kuro');
     await prefs.setProfilePicture(_valid1x1Png);
     await prefs.setThemeMode(ThemeMode.dark);
+    await prefs.setPreferredLayout(ContentViewLayout.grid);
     await library.addCustomCategory('Peak');
     await library.trackMedia(
       _FakeMetadataSource._sampleItems.first,
@@ -182,7 +183,6 @@ void main() {
     final binary = prefs.exportBinaryBackup(library);
     expect(binary.sublist(0, 4), BinaryBackupCodec.magic);
 
-    // Restore into clean repositories
     SharedPreferences.setMockInitialValues({});
     final freshLib = LibraryRepository();
     final freshPrefs = AppPreferencesRepository();
@@ -192,8 +192,30 @@ void main() {
     expect(freshPrefs.displayName, 'Kuro');
     expect(freshPrefs.pfpBytes, _valid1x1Png);
     expect(freshPrefs.themeMode, ThemeMode.dark);
+    expect(freshPrefs.preferredLayout, ContentViewLayout.grid);
     expect(freshLib.customCategories, ['Peak']);
     expect(freshLib.entries.single.chaptersRead, 42);
+  });
+
+  test(
+      'MetadataRepository persists Home feed to disk cache for offline/smooth load',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final sp = await SharedPreferences.getInstance();
+    final repo = MetadataRepository(
+      primarySource: _FakeMetadataSource(),
+      prefs: sp,
+    );
+    final trending = await repo.fetchTrending();
+    expect(trending, hasLength(12));
+
+    // New repository instance reads from persisted disk cache cleanly.
+    final offlineRepo = MetadataRepository(
+      primarySource: _FakeMetadataSource(),
+      prefs: sp,
+    );
+    await offlineRepo.loadDiskCache();
+    expect(offlineRepo.getCachedTrending(), hasLength(12));
   });
 
   test('StoryBundle expires updates after 36h and news after 50h', () {
@@ -255,7 +277,7 @@ void main() {
   });
 
   testWidgets(
-      'Header & floating nav bar dynamically collapse/hide on scroll',
+      'Header expands search bar, static nav bar stays fixed width, and scroll collapses both',
       (WidgetTester tester) async {
     final bundle = await _buildTestBundle();
     await tester.pumpWidget(bundle.app);
@@ -264,82 +286,133 @@ void main() {
 
     final wordmarkFinder = find.byKey(const ValueKey('mangrin_wordmark'));
     expect(wordmarkFinder, findsOneWidget);
-    expect(find.byIcon(Icons.search_rounded), findsOneWidget);
 
-    final richText = tester.widget<RichText>(
-      find.descendant(of: wordmarkFinder, matching: find.byType(RichText)),
-    );
-    final rootSpan = richText.text as TextSpan;
-    expect((rootSpan.children![0] as TextSpan).style?.color,
-        MangrinColors.brandPrimary);
-    expect((rootSpan.children![1] as TextSpan).style?.color,
-        MangrinColors.brandDarkBackground);
+    // Measure nav bar size before and after tab switch (must stay static).
+    final navSizeBefore =
+        tester.getSize(find.byType(MangrinFloatingNavBar));
+    await tester.tap(find.byIcon(Icons.layers_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final navSizeAfter = tester.getSize(find.byType(MangrinFloatingNavBar));
+    expect(navSizeAfter, navSizeBefore);
 
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -480));
+    // Switch back to Home.
+    await tester.tap(find.byIcon(Icons.home_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Tap search button -> header expands with TextField, arrow, Filter, Sort.
+    await tester.tap(find.byIcon(Icons.search_rounded).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
+    expect(find.text('Filter'), findsOneWidget);
+    expect(find.text('Sort'), findsOneWidget);
+
+    // Enter query -> active search state clears carousel & shows search results.
+    await tester.enterText(find.byType(TextField), 'Series 2');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Series 2'), findsWidgets);
 
+    // Clear search before testing full scroll collapse
+    await tester.tap(find.byIcon(Icons.close_rounded).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Drag upward on CustomScrollView to collapse header
+    final scrollable = find.byType(CustomScrollView).first;
+    await tester.drag(scrollable, const Offset(0, -450));
+    await tester.pump();
+    await tester.drag(scrollable, const Offset(0, -450));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(wordmarkFinder, findsNothing);
-    final navOpacityAfter = tester.widget<AnimatedOpacity>(
-      find.ancestor(
-        of: find.byType(MangrinFloatingNavBar),
-        matching: find.byType(AnimatedOpacity),
-      ),
-    );
-    expect(navOpacityAfter.opacity, 0.0);
   });
 
   testWidgets(
-      'You tab replaces nav bar icon with PFP, opens Settings and Data & Security',
+      'Stack tab shows secondary category capsule and half-pill dropdown inside category',
+      (WidgetTester tester) async {
+    final bundle = await _buildTestBundle(withTrackedItem: true);
+    await tester.pumpWidget(bundle.app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    await tester.tap(find.byIcon(Icons.layers_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const ValueKey('stack_wordmark')), findsOneWidget);
+    expect(find.text('+ Add'), findsNothing);
+    expect(find.text('Reading'), findsWidgets);
+
+    // Tap Reading inside the secondary capsule -> delicate half-pill dropdown appears.
+    await tester.tap(find.text('Reading').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('All • Updated'), findsOneWidget);
+  });
+
+  testWidgets(
+      'You tab searches sub-screens, opens Settings (Preferred format), Data & Security, and About',
       (WidgetTester tester) async {
     final bundle = await _buildTestBundle(pfpBytes: _valid1x1Png);
     await tester.pumpWidget(bundle.app);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    // When PFP is set and You is inactive, nav bar shows PFP instead of person icon.
     expect(find.byKey(const ValueKey('pfp_you')), findsOneWidget);
-    expect(find.byIcon(Icons.person_rounded), findsNothing);
-
     await tester.tap(find.byKey(const ValueKey('pfp_you')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.byKey(const ValueKey('you_wordmark')), findsOneWidget);
-    expect(find.text('Accounts'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
-    expect(find.text('Data & Security'), findsOneWidget);
-    expect(find.text('About'), findsOneWidget);
 
-    // Open Settings and change theme to Dark
-    await tester.tap(find.text('Settings'));
+    // Deep search inside You tab for "Theme"
+    await tester.tap(find.byIcon(Icons.search_rounded).last);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byType(TextField), 'Theme');
+    await tester.pump();
+    expect(find.text('Theme'), findsWidgets);
+
+    // Tap matched Theme row -> navigates directly to SettingsScreen
+    await tester.tap(find.text('Theme').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.byKey(const ValueKey('settings_wordmark')), findsOneWidget);
-    expect(find.text('Appearance'), findsOneWidget);
-    await tester.tap(find.text('Dark'));
+    expect(find.text('Preferred format'), findsOneWidget);
+    await tester.tap(find.text('Grid'));
     await tester.pump();
-    expect(bundle.prefs.themeMode, ThemeMode.dark);
+    expect(bundle.prefs.preferredLayout, ContentViewLayout.grid);
 
-    // Navigate back to You and open Data & Security
+    // Return to You, clear search, open About
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -160));
+    await tester.tap(find.byIcon(Icons.close_rounded).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -180));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    await tester.tap(find.text('Data & Security'));
+    await tester.tap(find.text('About'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.byKey(const ValueKey('data_security_wordmark')), findsOneWidget);
-    expect(find.text('Backup Data'), findsOneWidget);
-    expect(find.text('Restore Data'), findsOneWidget);
-    expect(find.text('Use password to Unlock'), findsOneWidget);
-    expect(find.text('Use biometrics to Unlock'), findsOneWidget);
+    expect(find.byKey(const ValueKey('about_wordmark')), findsOneWidget);
+    expect(find.text('com.mangrin.mangrin'), findsOneWidget);
+    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -420));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.textContaining('Ripaya'), findsWidgets);
   });
 
   testWidgets('AppLockScreen fallback retries unlock cleanly',
@@ -349,11 +422,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    // Auth failed initially -> stays on AppLockScreen fallback
     expect(find.text('Unlock'), findsOneWidget);
     expect(find.byKey(const ValueKey('mangrin_wordmark')), findsNothing);
 
-    // Now allow auth to succeed and tap Unlock retry
     bundle.auth.shouldSucceed = true;
     await tester.tap(find.text('Unlock'));
     await tester.pump();

@@ -10,6 +10,23 @@ import '../models/tracked_entry.dart';
 import '../services/binary_backup_codec.dart';
 import 'library_repository.dart';
 
+/// Preferred presentation layout for unstyled content collections.
+enum ContentViewLayout {
+  list('List'),
+  cards('Cards'),
+  grid('Grid');
+
+  const ContentViewLayout(this.label);
+  final String label;
+
+  static ContentViewLayout fromKey(String? key) {
+    return ContentViewLayout.values.firstWhere(
+      (v) => v.name == key,
+      orElse: () => ContentViewLayout.list,
+    );
+  }
+}
+
 /// Persists user profile (PFP, display name, credentials), app settings, and
 /// device-lock security preferences, plus binary backup/restore snapshots.
 class AppPreferencesRepository extends ChangeNotifier {
@@ -22,6 +39,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   Map<String, dynamic> _credentials = {};
 
   ThemeMode _themeMode = ThemeMode.system;
+  ContentViewLayout _preferredLayout = ContentViewLayout.list;
   bool _autoCompleteOnFinish = true;
   MediaFormat _defaultFormat = MediaFormat.manga;
   bool _autoExpireUpdates = true;
@@ -36,6 +54,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   Map<String, dynamic> get credentials => Map.unmodifiable(_credentials);
 
   ThemeMode get themeMode => _themeMode;
+  ContentViewLayout get preferredLayout => _preferredLayout;
   bool get autoCompleteOnFinish => _autoCompleteOnFinish;
   MediaFormat get defaultFormat => _defaultFormat;
   bool get autoExpireUpdates => _autoExpireUpdates;
@@ -87,6 +106,12 @@ class AppPreferencesRepository extends ChangeNotifier {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setPreferredLayout(ContentViewLayout layout) async {
+    _preferredLayout = layout;
     notifyListeners();
     await _persistSettings();
   }
@@ -201,6 +226,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   Map<String, dynamic> _settingsToJson() {
     return {
       'themeMode': _themeMode.name,
+      'preferredLayout': _preferredLayout.name,
       'autoCompleteOnFinish': _autoCompleteOnFinish,
       'defaultFormat': _defaultFormat.name,
       'autoExpireUpdates': _autoExpireUpdates,
@@ -212,6 +238,8 @@ class AppPreferencesRepository extends ChangeNotifier {
 
   void _applySettingsJson(Map<String, dynamic> json) {
     _themeMode = _parseThemeMode(json['themeMode'] as String?);
+    _preferredLayout =
+        ContentViewLayout.fromKey(json['preferredLayout'] as String?);
     _autoCompleteOnFinish = json['autoCompleteOnFinish'] as bool? ?? true;
     _defaultFormat = MediaFormat.fromKey(json['defaultFormat'] as String?);
     _autoExpireUpdates = json['autoExpireUpdates'] as bool? ?? true;
