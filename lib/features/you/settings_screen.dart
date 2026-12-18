@@ -145,6 +145,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         );
                       }).toList(),
                     ),
+                    if (widget.prefs.preferredLayout ==
+                        ContentViewLayout.grid) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        'Grid size',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.tertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [2, 3, 4].map((cols) {
+                          final isLast = cols == 4;
+                          return Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(right: isLast ? 0 : 8),
+                              child: _SegmentChip(
+                                label: '$cols cols',
+                                selected: widget.prefs.gridColumns == cols,
+                                onTap: () => widget.prefs.setGridColumns(cols),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -222,6 +250,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         );
                       }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Reader mode',
+              card: _SettingCard(
+                colors: colors,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Reader mode',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: colors.onBackground,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: const [
+                        ('webtoonVertical', 'Webtoon'),
+                        ('pagedLeftToRight', 'LTR'),
+                        ('pagedRightToLeft', 'RTL'),
+                      ].map((mode) {
+                        final isLast = mode.$1 == 'pagedRightToLeft';
+                        return Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(right: isLast ? 0 : 8),
+                            child: _SegmentChip(
+                              label: mode.$2,
+                              selected:
+                                  widget.prefs.readerDefaultMode == mode.$1,
+                              onTap: () =>
+                                  widget.prefs.setReaderDefaultMode(mode.$1),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Keep screen on',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Keep screen on',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.readerKeepScreenOn,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setReaderKeepScreenOn,
                     ),
                   ],
                 ),

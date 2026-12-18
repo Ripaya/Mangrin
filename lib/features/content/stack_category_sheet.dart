@@ -6,29 +6,38 @@ import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/anilist_auth_service.dart';
 
-/// Curved modal sheet asking which Stack status and/or custom category a title belongs to.
+/// Curved modal sheet asking which Stack status and/or custom category a title belongs to,
+/// along with only the tracking methods currently available.
 class StackCategorySheet extends StatefulWidget {
   const StackCategorySheet({
     super.key,
     required this.media,
     required this.library,
+    this.anilistAuth,
   });
 
   final MediaItem media;
   final LibraryRepository library;
+  final AniListAuthService? anilistAuth;
 
   static Future<ReadingStatus?> show(
     BuildContext context, {
     required MediaItem media,
     required LibraryRepository library,
+    AniListAuthService? anilistAuth,
   }) {
     return showModalBottomSheet<ReadingStatus>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       useSafeArea: true,
-      builder: (_) => StackCategorySheet(media: media, library: library),
+      builder: (_) => StackCategorySheet(
+        media: media,
+        library: library,
+        anilistAuth: anilistAuth,
+      ),
     );
   }
 
@@ -286,7 +295,10 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: ['Local', 'AniList'].map((tracker) {
+                        children: [
+                          'Local',
+                          if (widget.anilistAuth?.isLoggedIn == true) 'AniList',
+                        ].map((tracker) {
                           final active = _selectedTracker == tracker;
                           return ChoiceChip(
                             label: Text(tracker),

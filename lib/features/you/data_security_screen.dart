@@ -7,6 +7,7 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
+import '../../data/services/permission_control_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
@@ -51,18 +52,21 @@ class DataSecurityScreen extends StatefulWidget {
 
 class _DataSecurityScreenState extends State<DataSecurityScreen> {
   late final HeaderSearchController _searchController;
+  final PermissionControlService _permissions = PermissionControlService();
 
   @override
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Data', 'Security'],
+      filterOptions: const ['All', 'Data', 'Security', 'Permissions'],
       sortOptions: const ['Default', 'A–Z'],
     );
+    _permissions.refreshStatuses();
   }
 
   @override
   void dispose() {
+    _permissions.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -280,7 +284,8 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
     return Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
-        listenable: Listenable.merge([widget.prefs, _searchController]),
+        listenable:
+            Listenable.merge([widget.prefs, _searchController, _permissions]),
         builder: (context, _) {
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter;
@@ -339,6 +344,24 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
                 onTap: _deleteAllData,
               ),
             ),
+            for (final perm in MangrinPermissionType.values)
+              (
+                category: 'Permissions',
+                title: perm.label,
+                tile: _SwitchTile(
+                  colors: colors,
+                  icon: switch (perm) {
+                    MangrinPermissionType.notifications =>
+                      Icons.notifications_outlined,
+                    MangrinPermissionType.installPackages =>
+                      Icons.extension_outlined,
+                    MangrinPermissionType.storage => Icons.folder_open_rounded,
+                  },
+                  title: perm.label,
+                  value: _permissions.isGranted(perm),
+                  onChanged: (_) => _permissions.request(perm),
+                ),
+              ),
           ].where((r) {
             if (filter != null && filter != 'All' && r.category != filter) {
               return false;

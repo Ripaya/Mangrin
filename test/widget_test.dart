@@ -413,6 +413,31 @@ void main() {
     expect(auth.viewerName, isNull);
   });
 
+  test('Specific Tracking auto-shifts to Global when all services are excepted',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = AppPreferencesRepository();
+    await prefs.load();
+
+    await prefs.setTrackingMode(TrackingMode.specific);
+    expect(prefs.trackingMode, TrackingMode.specific);
+
+    await prefs.toggleSpecificException(
+      'Local',
+      availableServices: const ['Local', 'AniList'],
+    );
+    expect(prefs.trackingMode, TrackingMode.specific);
+    expect(prefs.specificExceptions, contains('Local'));
+
+    // Adding the last remaining available service auto-shifts to Global and clears exceptions.
+    await prefs.toggleSpecificException(
+      'AniList',
+      availableServices: const ['Local', 'AniList'],
+    );
+    expect(prefs.trackingMode, TrackingMode.global);
+    expect(prefs.specificExceptions, isEmpty);
+  });
+
   testWidgets(
       'You tab searches sub-screens, opens Settings (Preferred format), Data & Security, and About',
       (WidgetTester tester) async {

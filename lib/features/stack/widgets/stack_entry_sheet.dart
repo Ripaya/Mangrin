@@ -5,32 +5,55 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/models/reading_status.dart';
 import '../../../data/models/tracked_entry.dart';
+import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
+import '../../../data/services/anilist_auth_service.dart';
+import '../../../data/services/mihon_extension_service.dart';
 import '../../content/content_detail_screen.dart';
 
 /// Frosted curved bottom sheet to manage a tracked Stack entry's status,
-/// chapters, rating, custom categories, and notes.
+/// chapters, rating, dates, re-reads, hide flag, source extension, and
+/// Global vs Specific tracker panels.
 class StackEntrySheet extends StatefulWidget {
   const StackEntrySheet({
     super.key,
     required this.entry,
     required this.library,
+    this.showOpenDetailButton = true,
+    this.prefs,
+    this.anilistAuth,
+    this.extensions,
   });
 
   final TrackedEntry entry;
   final LibraryRepository library;
+  final bool showOpenDetailButton;
+  final AppPreferencesRepository? prefs;
+  final AniListAuthService? anilistAuth;
+  final MihonExtensionService? extensions;
 
   static Future<void> show(
     BuildContext context, {
     required TrackedEntry entry,
     required LibraryRepository library,
+    bool showOpenDetailButton = true,
+    AppPreferencesRepository? prefs,
+    AniListAuthService? anilistAuth,
+    MihonExtensionService? extensions,
   }) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => StackEntrySheet(entry: entry, library: library),
+      builder: (_) => StackEntrySheet(
+        entry: entry,
+        library: library,
+        showOpenDetailButton: showOpenDetailButton,
+        prefs: prefs,
+        anilistAuth: anilistAuth,
+        extensions: extensions,
+      ),
     );
   }
 
@@ -42,6 +65,13 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
   late ReadingStatus _status;
   late int _chaptersRead;
   late double? _rating;
+  late int _rereads;
+  late DateTime? _startDate;
+  late DateTime? _endDate;
+  late bool _isHidden;
+  late String? _sourceExtId;
+  late Map<String, TrackerServiceState> _trackerStates;
+  String _selectedTrackerTab = 'Local';
   late List<String> _tags;
   late final TextEditingController _chapterController;
   late final TextEditingController _notesController;
@@ -53,6 +83,12 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
     _status = widget.entry.status;
     _chaptersRead = widget.entry.chaptersRead;
     _rating = widget.entry.rating;
+    _rereads = widget.entry.rereads;
+    _startDate = widget.entry.startDate;
+    _endDate = widget.entry.endDate;
+    _isHidden = widget.entry.isHidden;
+    _sourceExtId = widget.entry.sourceExtensionId;
+    _trackerStates = Map.of(widget.entry.trackerStates);
     _tags = [...widget.entry.customTags];
     _chapterController = TextEditingController(text: '$_chaptersRead');
     _notesController = TextEditingController(text: widget.entry.notes);
@@ -88,18 +124,70 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
     _newCatController.clear();
   }
 
+  Future<void> _pickDate({required bool isStart}) async {
+    final initial =
+        (isStart ? _startDate : _endDate) ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1990),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (isStart) {
+        _startDate = picked;
+      } else {
+        _endDate = picked;
+      }
+    });
+  }
+
   Future<void> _save() async {
     final parsed =
         int.tryParse(_chapterController.text.trim()) ?? _chaptersRead;
-    final updated = widget.entry.copyWith(
-      status: _status,
-      chaptersRead: parsed.clamp(0, 99999),
-      rating: _rating,
-      clearRating: _rating == null,
-      notes: _notesController.text.trim(),
-      customTags: _tags,
-    );
-    await widget.library.upsertEntry(updated);
+    final clampedChapters = parsed.clamp(0, 99999);
+
+    final isSpecific =
+        widget.prefs?.trackingMode == TrackingMode.specific;
+    if (isSpecific && _selectedTrackerTab != 'Local') {
+      _trackerStates[_selectedTrackerTab] = TrackerServiceState(
+        service: _selectedTrackerTab,
+        status: _status,
+        chaptersRead: clampedChapters,
+        rating: _rating,
+        rereads: _rereads,
+        startDate: _startDate,
+        endDate: _endDate,
+        notes: _notesController.text.trim(),
+        isHidden: _isHidden,
+      );
+      final updated = widget.entry.copyWith(
+        sourceExtensionId: _sourceExtId,
+        clearSourceExtensionId: _sourceExtId == null,
+        trackerStates: _trackerStates,
+      );
+      await widget.library.upsertEntry(updated);
+    } else {
+      final updated = widget.entry.copyWith(
+        status: _status,
+        chaptersRead: clampedChapters,
+        rating: _rating,
+        clearRating: _rating == null,
+        rereads: _rereads,
+        startDate: _startDate,
+        clearStartDate: _startDate == null,
+        endDate: _endDate,
+        clearEndDate: _endDate == null,
+        isHidden: _isHidden,
+        sourceExtensionId: _sourceExtId,
+        clearSourceExtensionId: _sourceExtId == null,
+        notes: _notesController.text.trim(),
+        customTags: _tags,
+        trackerStates: _trackerStates,
+      );
+      await widget.library.upsertEntry(updated);
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -164,20 +252,21 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
                           ),
                         ),
                       ),
-                      IconButton(
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          ContentDetailScreen.open(
-                            context,
-                            media: media,
-                            library: widget.library,
-                          );
-                        },
-                        icon: Icon(
-                          Icons.open_in_new_rounded,
-                          color: colors.primary,
+                      if (widget.showOpenDetailButton)
+                        IconButton(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            ContentDetailScreen.open(
+                              context,
+                              media: media,
+                              library: widget.library,
+                            );
+                          },
+                          icon: Icon(
+                            Icons.open_in_new_rounded,
+                            color: colors.primary,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -349,6 +438,156 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  // Specific Tracking: isolated panels for non-exception services
+                  if (widget.prefs?.trackingMode == TrackingMode.specific) ...[
+                    Builder(
+                      builder: (context) {
+                        final exceptions =
+                            widget.prefs?.specificExceptions ?? const {};
+                        final panels = <String>[
+                          if (!exceptions.contains('Local')) 'Local',
+                          if (widget.anilistAuth?.isLoggedIn == true &&
+                              !exceptions.contains('AniList'))
+                            'AniList',
+                        ];
+                        if (panels.length > 1) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Wrap(
+                              spacing: 8,
+                              children: panels.map((svc) {
+                                final active = _selectedTrackerTab == svc;
+                                return ChoiceChip(
+                                  label: Text(svc),
+                                  selected: active,
+                                  selectedColor:
+                                      colors.secondary.withValues(alpha: 0.35),
+                                  onSelected: (_) {
+                                    setState(() {
+                                      _selectedTrackerTab = svc;
+                                      final st = _trackerStates[svc];
+                                      if (st != null) {
+                                        _status = st.status;
+                                        _chaptersRead = st.chaptersRead;
+                                        _chapterController.text =
+                                            '${st.chaptersRead}';
+                                        _rating = st.rating;
+                                        _rereads = st.rereads;
+                                        _startDate = st.startDate;
+                                        _endDate = st.endDate;
+                                        _isHidden = st.isHidden;
+                                      }
+                                    });
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          );
+                        }
+                        return const SizedBox.shrink();
+                      },
+                    ),
+                  ],
+                  // Start & End dates, Re-reads, Hide toggle
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickDate(isStart: true),
+                          icon: const Icon(Icons.event_rounded, size: 16),
+                          label: Text(
+                            _startDate == null
+                                ? 'Start Date'
+                                : _startDate!.toIso8601String().split('T').first,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickDate(isStart: false),
+                          icon: const Icon(Icons.event_available_rounded,
+                              size: 16),
+                          label: Text(
+                            _endDate == null
+                                ? 'End Date'
+                                : _endDate!.toIso8601String().split('T').first,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(
+                        'Re-reads',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: colors.tertiary,
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton.filledTonal(
+                        onPressed: _rereads > 0
+                            ? () => setState(() => _rereads--)
+                            : null,
+                        icon: const Icon(Icons.remove_rounded, size: 18),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          '$_rereads',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: colors.onBackground,
+                          ),
+                        ),
+                      ),
+                      IconButton.filledTonal(
+                        onPressed: () => setState(() => _rereads++),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: _isHidden,
+                    activeThumbColor: colors.primary,
+                    title: const Text(
+                      'Hide in Stack & Services',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    ),
+                    onChanged: (v) => setState(() => _isHidden = v),
+                  ),
+                  if ((widget.extensions?.installedExtensions.isNotEmpty ??
+                      false)) ...[
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<String?>(
+                      initialValue: _sourceExtId,
+                      decoration: const InputDecoration(
+                        labelText: 'Source Extension',
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Default Extension'),
+                        ),
+                        ...widget.extensions!.installedExtensions.map(
+                          (s) => DropdownMenuItem<String?>(
+                            value: s.id ?? s.name,
+                            child: Text(s.name ?? s.id ?? 'Extension'),
+                          ),
+                        ),
+                      ],
+                      onChanged: (val) => setState(() => _sourceExtId = val),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextField(
                     controller: _notesController,

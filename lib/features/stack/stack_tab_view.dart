@@ -248,7 +248,7 @@ class _StackTabViewState extends State<StackTabView> {
       builder: (context, _) {
         final searchMode = _searchController.isActive;
         final items = _applyFiltersAndSort(
-          widget.library.entries,
+          widget.library.entries.where((e) => !e.isHidden).toList(),
           searchMode: searchMode,
         );
         final categories = widget.library.allCustomTags;
@@ -439,6 +439,7 @@ class _StackTabViewState extends State<StackTabView> {
                 sliver: TrackedCollectionView(
                   entries: items,
                   layout: widget.prefs.preferredLayout,
+                  gridColumns: widget.prefs.gridColumns,
                   onTapEntry: (entry) => ContentDetailScreen.open(
                     context,
                     media: entry.media,

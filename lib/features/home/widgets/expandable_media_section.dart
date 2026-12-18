@@ -17,6 +17,7 @@ class ExpandableMediaSection extends StatefulWidget {
     required this.library,
     required this.layout,
     this.initialCount = 4,
+    this.gridColumns = 3,
   });
 
   final String title;
@@ -24,6 +25,7 @@ class ExpandableMediaSection extends StatefulWidget {
   final LibraryRepository library;
   final ContentViewLayout layout;
   final int initialCount;
+  final int gridColumns;
 
   @override
   State<ExpandableMediaSection> createState() => _ExpandableMediaSectionState();
@@ -64,6 +66,7 @@ class _ExpandableMediaSectionState extends State<ExpandableMediaSection> {
             child: MediaCollectionView(
               items: visibleItems,
               layout: widget.layout,
+              gridColumns: widget.gridColumns,
               onTapItem: (item) => ContentDetailScreen.open(
                 context,
                 media: item,

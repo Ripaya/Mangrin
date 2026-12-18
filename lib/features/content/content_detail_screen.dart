@@ -10,6 +10,9 @@ import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/mihon_extension_service.dart';
+import '../reader/chapters_screen.dart';
+import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_image.dart';
 import '../stack/widgets/stack_entry_sheet.dart';
@@ -53,6 +56,55 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool _showFloatingPill = true;
   bool _staffExpanded = false;
   bool _descExpanded = false;
+
+  double _pullUpProgress = 0.0;
+  bool _fetchingChapters = false;
+  bool _chaptersError = false;
+  final MihonExtensionService _extService = MihonExtensionService();
+
+  Future<void> _triggerLoadChapters() async {
+    if (_fetchingChapters) return;
+    setState(() {
+      _fetchingChapters = true;
+      _chaptersError = false;
+    });
+    try {
+      await _extService.initialize();
+      final source = _extService.activeDefaultSource;
+      if (source == null) {
+        throw StateError('No extension source installed');
+      }
+      final searchRes = await _extService.searchManga(source, widget.media.title);
+      if (searchRes.list.isEmpty) {
+        throw StateError('Title not found in extension');
+      }
+      final detail =
+          await _extService.getMangaDetail(source, searchRes.list.first);
+      final chapters = detail.episodes ?? const [];
+      if (chapters.isEmpty) {
+        throw StateError('No chapters returned');
+      }
+      if (!mounted) return;
+      setState(() {
+        _fetchingChapters = false;
+        _pullUpProgress = 0.0;
+      });
+      await ChaptersScreen.open(
+        context,
+        media: widget.media,
+        library: widget.library,
+        chapters: chapters,
+        source: source,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _fetchingChapters = false;
+        _chaptersError = true;
+        _pullUpProgress = 0.0;
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -149,6 +201,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       context,
       entry: tracked,
       library: widget.library,
+      showOpenDetailButton: false,
     );
   }
 
@@ -183,7 +236,27 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
           return Stack(
             children: [
-              CustomScrollView(
+              NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification.metrics.axis == Axis.vertical &&
+                      notification.metrics.maxScrollExtent > 0) {
+                    final over = notification.metrics.pixels -
+                        notification.metrics.maxScrollExtent;
+                    if (over > 0) {
+                      final next = (over / 88.0).clamp(0.0, 1.0);
+                      if ((next - _pullUpProgress).abs() > 0.03) {
+                        setState(() => _pullUpProgress = next);
+                      }
+                      if (next >= 0.96 && !_fetchingChapters) {
+                        _triggerLoadChapters();
+                      }
+                    } else if (_pullUpProgress > 0) {
+                      setState(() => _pullUpProgress = 0.0);
+                    }
+                  }
+                  return false;
+                },
+                child: CustomScrollView(
                 controller: _scrollController,
                 physics: const BouncingScrollPhysics(),
                 slivers: [
@@ -377,7 +450,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             ),
                           ],
                         ),
-                        // Tags & Genres
+                        // Tags & Genres (tapping redirects to Home Search with filter applied)
                         if (media.genres.isNotEmpty ||
                             media.tags.isNotEmpty) ...[
                           const SizedBox(height: 20),
@@ -390,6 +463,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                   label: g,
                                   bg: colors.surfaceElevated,
                                   fg: colors.onBackground,
+                                  onTap: () {
+                                    final scope =
+                                        MangrinShellScope.maybeOf(context);
+                                    if (scope != null) {
+                                      scope.onOpenHomeFilter(genre: g);
+                                      Navigator.of(context).pop();
+                                    }
+                                  },
                                 ),
                               ),
                               ...media.tags.take(8).map(
@@ -399,6 +480,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                         alpha: 0.14,
                                       ),
                                       fg: colors.tertiary,
+                                      onTap: () {
+                                        final scope =
+                                            MangrinShellScope.maybeOf(context);
+                                        if (scope != null) {
+                                          scope.onOpenHomeFilter(tag: t);
+                                          Navigator.of(context).pop();
+                                        }
+                                      },
                                     ),
                                   ),
                             ],
@@ -501,11 +590,73 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             },
                           ),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 22),
+                        // Pull-up circle-arrow trigger for Chapters View (becomes Retry on error)
+                        Center(
+                          child: GestureDetector(
+                            onTap: _triggerLoadChapters,
+                            child: Column(
+                              children: [
+                                SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      if (_fetchingChapters)
+                                        CircularProgressIndicator(
+                                          strokeWidth: 2.8,
+                                          color: colors.primary,
+                                        )
+                                      else
+                                        CircularProgressIndicator(
+                                          value: _chaptersError
+                                              ? 1.0
+                                              : _pullUpProgress,
+                                          strokeWidth: 2.8,
+                                          backgroundColor: colors.tertiary
+                                              .withValues(alpha: 0.2),
+                                          color: _chaptersError
+                                              ? colors.primary
+                                              : colors.secondary,
+                                        ),
+                                      Icon(
+                                        _chaptersError
+                                            ? Icons.refresh_rounded
+                                            : Icons.arrow_upward_rounded,
+                                        size: 20,
+                                        color: _chaptersError
+                                            ? colors.primary
+                                            : colors.onBackground,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _fetchingChapters
+                                      ? 'Loading chapters...'
+                                      : _chaptersError
+                                          ? 'Retry chapters'
+                                          : 'Pull up for chapters',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: _chaptersError
+                                        ? colors.primary
+                                        : colors.tertiary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
                       ]),
                     ),
                   ),
                 ],
+              ),
               ),
 
               // Floating opaque back button when header is hidden
@@ -610,14 +761,14 @@ class _PosterAndCoverHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final bannerHeight = topPad + 190;
+    final bannerHeight = topPad + 245;
 
     return SizedBox(
-      height: bannerHeight + 110,
+      height: bannerHeight + 132,
       child: Stack(
         alignment: Alignment.topCenter,
         children: [
-          // Poster / Banner OR Dominant Color Backdrop (blur strictly clipped to bottom seam)
+          // Poster / Banner OR Dominant Color Backdrop with natural feathered dissolve
           ClipRect(
             child: SizedBox(
               height: bannerHeight,
@@ -625,27 +776,64 @@ class _PosterAndCoverHero extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (hasBanner)
-                    MangrinNetworkImage(
-                      url: media.bannerUrl,
-                      fit: BoxFit.cover,
-                      fallbackColor: dominantColor,
-                    )
-                  else
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            dominantColor,
-                            Color.lerp(
-                                    dominantColor, colors.background, 0.45) ??
-                                dominantColor,
-                          ],
+                  ShaderMask(
+                    shaderCallback: (rect) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.0, 0.52, 0.88, 1.0],
+                      colors: [
+                        Colors.white,
+                        Colors.white,
+                        Color(0x44FFFFFF),
+                        Colors.transparent,
+                      ],
+                    ).createShader(rect),
+                    blendMode: BlendMode.dstIn,
+                    child: hasBanner
+                        ? MangrinNetworkImage(
+                            url: media.bannerUrl,
+                            fit: BoxFit.cover,
+                            fallbackColor: dominantColor,
+                          )
+                        : DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  dominantColor,
+                                  Color.lerp(dominantColor, colors.background,
+                                          0.45) ??
+                                      dominantColor,
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                  // Soft natural radial/vertical ambient glow behind cover (not glassy)
+                  Positioned(
+                    left: -30,
+                    right: -30,
+                    bottom: -16,
+                    height: 110,
+                    child: IgnorePointer(
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 24),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                dominantColor.withValues(alpha: 0.22),
+                                colors.background.withValues(alpha: 0.0),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
+                  ),
                   // Subtle top scrim for back button readability
                   Positioned(
                     top: 0,
@@ -658,36 +846,9 @@ class _PosterAndCoverHero extends StatelessWidget {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Colors.black.withValues(alpha: 0.28),
+                            Colors.black.withValues(alpha: 0.26),
                             Colors.transparent,
                           ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Mesh-styled blur & smooth gradient ONLY on bottom transition band
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: 112,
-                    child: ClipRect(
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0.0, 0.45, 0.82, 1.0],
-                              colors: [
-                                Colors.transparent,
-                                dominantColor.withValues(alpha: 0.20),
-                                colors.background.withValues(alpha: 0.84),
-                                colors.background,
-                              ],
-                            ),
-                          ),
                         ),
                       ),
                     ),
@@ -697,12 +858,12 @@ class _PosterAndCoverHero extends StatelessWidget {
             ),
           ),
 
-          // Centered Cover positioned downward from banner
+          // Larger Centered Cover positioned downward from banner
           Positioned(
-            top: bannerHeight - 78,
+            top: bannerHeight - 96,
             child: Container(
-              width: 126,
-              height: 182,
+              width: 156,
+              height: 226,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(22),
                 boxShadow: [
@@ -988,16 +1149,18 @@ class _BadgeChip extends StatelessWidget {
     required this.bg,
     required this.fg,
     this.icon,
+    this.onTap,
   });
 
   final String label;
   final Color bg;
   final Color fg;
   final IconData? icon;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final child = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: bg,
@@ -1020,6 +1183,12 @@ class _BadgeChip extends StatelessWidget {
           ),
         ],
       ),
+    );
+    if (onTap == null) return child;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: child,
     );
   }
 }

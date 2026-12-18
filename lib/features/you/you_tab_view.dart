@@ -8,12 +8,14 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
+import '../../data/services/mihon_extension_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
 import 'about_screen.dart';
 import 'accounts_screen.dart';
 import 'data_security_screen.dart';
+import 'extensions_screen.dart';
 import 'settings_screen.dart';
 
 /// You tab featuring morphed "You" header, deep search across You & sub-screens,
@@ -208,6 +210,7 @@ class _YouTabViewState extends State<YouTabView> {
 
   late final AniListAuthService _anilistAuth =
       widget.anilistAuth ?? AniListAuthService();
+  final MihonExtensionService _extensionService = MihonExtensionService();
 
   List<_YouSearchItem> _deepSearchIndex() {
     void openAccounts() => AccountsScreen.open(
@@ -215,6 +218,10 @@ class _YouTabViewState extends State<YouTabView> {
           prefs: widget.prefs,
           library: widget.library,
           anilistAuth: _anilistAuth,
+        );
+    void openExtensions() => ExtensionsScreen.open(
+          context,
+          service: _extensionService,
         );
     void openSettings() => SettingsScreen.open(context, prefs: widget.prefs);
     void openDataSecurity() => DataSecurityScreen.open(
@@ -244,6 +251,12 @@ class _YouTabViewState extends State<YouTabView> {
         section: 'Accounts',
         icon: Icons.low_priority_rounded,
         onTap: openAccounts,
+      ),
+      _YouSearchItem(
+        title: 'Extensions & Repos',
+        section: 'Extensions',
+        icon: Icons.extension_outlined,
+        onTap: openExtensions,
       ),
       _YouSearchItem(
         title: 'Settings',
@@ -462,7 +475,11 @@ class _YouTabViewState extends State<YouTabView> {
                             colors: colors,
                             icon: Icons.extension_outlined,
                             title: 'Extensions',
-                            enabled: false,
+                            enabled: true,
+                            onTap: () => ExtensionsScreen.open(
+                              context,
+                              service: _extensionService,
+                            ),
                           ),
                           const SizedBox(height: 12),
                           _YouMenuButton(

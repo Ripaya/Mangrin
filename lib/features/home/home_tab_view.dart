@@ -32,12 +32,14 @@ class HomeTabView extends StatefulWidget {
     required this.metadata,
     required this.newsRepository,
     this.prefs,
+    this.externalSearchController,
   });
 
   final LibraryRepository library;
   final AppPreferencesRepository? prefs;
   final MetadataRepository metadata;
   final NewsRepository newsRepository;
+  final HeaderSearchController? externalSearchController;
 
   @override
   State<HomeTabView> createState() => _HomeTabViewState();
@@ -82,9 +84,20 @@ class _HomeTabViewState extends State<HomeTabView> {
   @override
   void initState() {
     super.initState();
-    _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Manga', 'Manhwa', 'Webtoon', 'Novel'],
-      sortOptions: const ['Default', 'Trending', 'Score', 'Popular', 'Newest'],
+    _searchController = widget.externalSearchController ??
+        HeaderSearchController(
+          filterOptions: const ['All', 'Manga', 'Manhwa', 'Webtoon', 'Novel'],
+          sortOptions: const [
+            'Default',
+            'Trending',
+            'Score',
+            'Popular',
+            'Newest'
+          ],
+        );
+    _searchController.setAvailableGenresAndTags(
+      genres: widget.metadata.genres,
+      tags: widget.metadata.tags,
     );
     _searchController.addListener(_onSearchStateChanged);
     _bootstrapAndLoad();
@@ -94,7 +107,9 @@ class _HomeTabViewState extends State<HomeTabView> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.removeListener(_onSearchStateChanged);
-    _searchController.dispose();
+    if (widget.externalSearchController == null) {
+      _searchController.dispose();
+    }
     super.dispose();
   }
 
@@ -132,14 +147,20 @@ class _HomeTabViewState extends State<HomeTabView> {
 
     final query = _searchController.query.trim();
     final formatFilter = _formatFromFilter(_searchController.activeFilter);
+    final selectedGenres = _searchController.selectedGenres.toList();
+    final selectedTags = _searchController.selectedTags.toList();
     final sortOption = _searchController.activeSort;
 
     try {
       List<MediaItem> results;
-      if (query.isNotEmpty) {
+      if (query.isNotEmpty ||
+          selectedGenres.isNotEmpty ||
+          selectedTags.isNotEmpty) {
         results = await widget.metadata.search(
           query,
           formatFilter: formatFilter,
+          genres: selectedGenres,
+          tags: selectedTags,
         );
       } else {
         final sortList = switch (sortOption) {
@@ -192,6 +213,14 @@ class _HomeTabViewState extends State<HomeTabView> {
     await Future.wait([
       widget.metadata.loadDiskCache(),
       widget.newsRepository.loadDiskCache(),
+      widget.metadata.loadGenresAndTags().then((_) {
+        if (mounted) {
+          _searchController.setAvailableGenresAndTags(
+            genres: widget.metadata.genres,
+            tags: widget.metadata.tags,
+          );
+        }
+      }),
     ]);
 
     // Populate immediately from disk cache if available (zero flicker / offline ready).
@@ -326,6 +355,7 @@ class _HomeTabViewState extends State<HomeTabView> {
       builder: (context, _) {
         final searchMode = _searchController.isActive;
         final layout = widget.prefs?.preferredLayout ?? ContentViewLayout.list;
+        final gridColumns = widget.prefs?.gridColumns ?? 3;
         final enableNews = widget.prefs?.enableMalNews ?? true;
         final expireUpdates = widget.prefs?.autoExpireUpdates ?? true;
 
@@ -356,6 +386,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                       child: MediaCollectionView(
                         items: _searchResults,
                         layout: layout,
+                        gridColumns: gridColumns,
                         onTapItem: (item) => ContentDetailScreen.open(
                           context,
                           media: item,
@@ -437,6 +468,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                       items: _famous,
                       library: widget.library,
                       layout: layout,
+                      gridColumns: gridColumns,
                     ),
                     const SizedBox(height: 18),
                     ExpandableMediaSection(
@@ -444,6 +476,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                       items: _best,
                       library: widget.library,
                       layout: layout,
+                      gridColumns: gridColumns,
                     ),
                     const SizedBox(height: 18),
                     ExpandableMediaSection(
@@ -451,6 +484,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                       items: _newItems,
                       library: widget.library,
                       layout: layout,
+                      gridColumns: gridColumns,
                     ),
                     const SizedBox(height: 112),
                   ]),

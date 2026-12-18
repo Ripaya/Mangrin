@@ -10,6 +10,8 @@ import '../../data/services/app_lock_service.dart';
 import '../home/home_tab_view.dart';
 import '../stack/stack_tab_view.dart';
 import '../you/you_tab_view.dart';
+import 'mangrin_shell_scope.dart';
+import 'widgets/header_search_controller.dart';
 import 'widgets/mangrin_floating_nav_bar.dart';
 
 /// Root 3-tab shell (`Home`, `Stack`, `You`) keeping all tab state alive via
@@ -41,6 +43,24 @@ class _MangrinShellState extends State<MangrinShell> {
   bool _navVisible = true;
   late final AniListAuthService _anilistAuth =
       widget.anilistAuth ?? AniListAuthService();
+  final HeaderSearchController _homeSearchController = HeaderSearchController(
+    filterOptions: const ['All', 'Manga', 'Manhwa', 'Webtoon', 'Novel'],
+    sortOptions: const ['Default', 'Trending', 'Score', 'Popular', 'Newest'],
+  );
+
+  @override
+  void dispose() {
+    _homeSearchController.dispose();
+    super.dispose();
+  }
+
+  void _openHomeWithFilter({String? genre, String? tag}) {
+    _homeSearchController.applyGenreOrTag(genre: genre, tag: tag);
+    setState(() {
+      _currentTab = MangrinTab.home;
+      _navVisible = true;
+    });
+  }
 
   bool _handleScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0 ||
@@ -64,65 +84,106 @@ class _MangrinShellState extends State<MangrinShell> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final showNav = _navVisible && !keyboardOpen;
 
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: NotificationListener<ScrollNotification>(
-        onNotification: _handleScrollNotification,
-        child: Stack(
-          children: [
-            IndexedStack(
-              index: _currentTab.index,
-              children: [
-                HomeTabView(
-                  library: widget.library,
-                  prefs: widget.prefs,
-                  metadata: widget.metadata,
-                  newsRepository: widget.newsRepository,
-                ),
-                StackTabView(
-                  library: widget.library,
-                  prefs: widget.prefs,
-                ),
-                YouTabView(
-                  prefs: widget.prefs,
-                  library: widget.library,
-                  authenticator: widget.authenticator,
-                  anilistAuth: _anilistAuth,
-                ),
-              ],
-            ),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: IgnorePointer(
-                ignoring: !_navVisible,
-                child: AnimatedSlide(
-                  offset: _navVisible ? Offset.zero : const Offset(0, 1.6),
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedOpacity(
-                    opacity: _navVisible ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 180),
-                    child: ListenableBuilder(
-                      listenable: widget.prefs,
-                      builder: (context, _) => MangrinFloatingNavBar(
-                        currentTab: _currentTab,
-                        youPfpBytes: widget.prefs.pfpBytes,
-                        onTabSelected: (tab) {
-                          if (tab == _currentTab) return;
-                          setState(() {
-                            _currentTab = tab;
-                            _navVisible = true;
-                          });
-                        },
+    return MangrinShellScope(
+      onOpenHomeFilter: _openHomeWithFilter,
+      child: Scaffold(
+        backgroundColor: colors.background,
+        resizeToAvoidBottomInset: false,
+        body: NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: Stack(
+            children: [
+              IndexedStack(
+                index: _currentTab.index,
+                children: [
+                  _SmoothTabSlot(
+                    active: _currentTab == MangrinTab.home,
+                    child: HomeTabView(
+                      library: widget.library,
+                      prefs: widget.prefs,
+                      metadata: widget.metadata,
+                      newsRepository: widget.newsRepository,
+                      externalSearchController: _homeSearchController,
+                    ),
+                  ),
+                  _SmoothTabSlot(
+                    active: _currentTab == MangrinTab.stack,
+                    child: StackTabView(
+                      library: widget.library,
+                      prefs: widget.prefs,
+                    ),
+                  ),
+                  _SmoothTabSlot(
+                    active: _currentTab == MangrinTab.you,
+                    child: YouTabView(
+                      prefs: widget.prefs,
+                      library: widget.library,
+                      authenticator: widget.authenticator,
+                      anilistAuth: _anilistAuth,
+                    ),
+                  ),
+                ],
+              ),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: IgnorePointer(
+                  ignoring: !showNav,
+                  child: AnimatedSlide(
+                    offset: showNav ? Offset.zero : const Offset(0, 1.6),
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: showNav ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      child: ListenableBuilder(
+                        listenable: widget.prefs,
+                        builder: (context, _) => MangrinFloatingNavBar(
+                          currentTab: _currentTab,
+                          youPfpBytes: widget.prefs.pfpBytes,
+                          onTabSelected: (tab) {
+                            if (tab == _currentTab) return;
+                            setState(() {
+                              _currentTab = tab;
+                              _navVisible = true;
+                            });
+                          },
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _SmoothTabSlot extends StatelessWidget {
+  const _SmoothTabSlot({
+    required this.active,
+    required this.child,
+  });
+
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedOpacity(
+      opacity: active ? 1.0 : 0.0,
+      duration: MangrinSpecs.fastAnim,
+      curve: Curves.easeOutCubic,
+      child: AnimatedScale(
+        scale: active ? 1.0 : 0.985,
+        duration: MangrinSpecs.fastAnim,
+        curve: Curves.easeOutCubic,
+        child: child,
       ),
     );
   }

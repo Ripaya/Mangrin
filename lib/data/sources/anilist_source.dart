@@ -74,6 +74,8 @@ class AniListSource implements MetadataSource {
       \$search: String,
       \$country: CountryCode,
       \$formatIn: [MediaFormat],
+      \$genreIn: [String],
+      \$tagIn: [String],
       \$sort: [MediaSort]
     ) {
       Page(page: \$page, perPage: \$perPage) {
@@ -82,6 +84,8 @@ class AniListSource implements MetadataSource {
           search: \$search,
           countryOfOrigin: \$country,
           format_in: \$formatIn,
+          genre_in: \$genreIn,
+          tag_in: \$tagIn,
           sort: \$sort,
           isAdult: false
         ) {
@@ -90,6 +94,50 @@ class AniListSource implements MetadataSource {
       }
     }
   ''';
+
+  /// Fetches official non-adult Genres and Tags from AniList.
+  Future<({List<String> genres, List<String> tags})> fetchGenresAndTags() async {
+    const gq = '''
+      query {
+        GenreCollection
+        MediaTagCollection {
+          name
+          isAdult
+        }
+      }
+    ''';
+    final encodedBody = jsonEncode({'query': gq});
+    final response = await _engine.executeHttp(
+      dedupeKey: 'anilist:genres_tags',
+      () => _client
+          .post(
+            Uri.parse(AppConstants.anilistGraphqlUrl),
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'User-Agent': AppConstants.userAgent,
+            },
+            body: encodedBody,
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw AniListException('AniList HTTP ${response.statusCode}');
+    }
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final data = decoded['data'] as Map<String, dynamic>? ?? const {};
+    final genres = (data['GenreCollection'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty && e.toLowerCase() != 'hentai')
+        .toList();
+    final tags = (data['MediaTagCollection'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .where((t) => t['isAdult'] != true)
+        .map((t) => (t['name'] as String? ?? '').trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return (genres: genres, tags: tags);
+  }
 
   @override
   Future<List<MediaItem>> fetchTrending({
@@ -149,12 +197,38 @@ class AniListSource implements MetadataSource {
     );
   }
 
+  Future<List<MediaItem>> searchFiltered(
+    String query, {
+    MediaFormat? formatFilter,
+    List<String> genres = const [],
+    List<String> tags = const [],
+    int page = 1,
+    int perPage = 24,
+  }) {
+    final trimmed = query.trim();
+    return _executeQuery(
+      variables: _buildVariables(
+        page: page,
+        perPage: perPage,
+        search: trimmed.isEmpty ? null : trimmed,
+        formatFilter: formatFilter,
+        genres: genres,
+        tags: tags,
+        sort: trimmed.isEmpty
+            ? const ['TRENDING_DESC', 'POPULARITY_DESC']
+            : const ['SEARCH_MATCH', 'POPULARITY_DESC'],
+      ),
+    );
+  }
+
   Map<String, dynamic> _buildVariables({
     required int page,
     required int perPage,
     required List<String> sort,
     String? search,
     MediaFormat? formatFilter,
+    List<String> genres = const [],
+    List<String> tags = const [],
   }) {
     final vars = <String, dynamic>{
       'page': page,
@@ -164,6 +238,12 @@ class AniListSource implements MetadataSource {
 
     if (search != null && search.isNotEmpty) {
       vars['search'] = search;
+    }
+    if (genres.isNotEmpty) {
+      vars['genreIn'] = genres;
+    }
+    if (tags.isNotEmpty) {
+      vars['tagIn'] = tags;
     }
 
     switch (formatFilter) {

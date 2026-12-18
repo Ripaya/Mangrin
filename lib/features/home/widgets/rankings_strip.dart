@@ -47,7 +47,7 @@ class RankingsStrip extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 182,
+          height: 222,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -97,7 +97,7 @@ class RankingsStrip extends StatelessWidget {
                   library: library,
                 ),
                 child: SizedBox(
-                  width: 144,
+                  width: 172,
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [
@@ -107,7 +107,7 @@ class RankingsStrip extends StatelessWidget {
                         child: Text(
                           '$rank',
                           style: TextStyle(
-                            fontSize: rank >= 10 ? 78 : 92,
+                            fontSize: rank >= 10 ? 92 : 108,
                             fontWeight: FontWeight.w800,
                             height: 0.85,
                             letterSpacing: -4,
@@ -116,7 +116,7 @@ class RankingsStrip extends StatelessWidget {
                         ),
                       ),
                       Positioned(
-                        left: 34,
+                        left: 40,
                         top: 4,
                         right: 4,
                         bottom: 14,

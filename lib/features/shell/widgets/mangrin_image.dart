@@ -148,22 +148,29 @@ class MangrinAvatar extends StatelessWidget {
       );
     }
 
-    return Image.memory(
-      bytes!,
-      width: size,
-      height: size,
-      fit: BoxFit.cover,
-      gaplessPlayback: true,
-      filterQuality: FilterQuality.medium,
-      errorBuilder: (_, _, _) => Container(
+    return ClipOval(
+      child: SizedBox(
         width: size,
         height: size,
-        color: colors.surfaceElevated,
-        alignment: Alignment.center,
-        child: Icon(
-          Icons.person_rounded,
-          size: iconSize,
-          color: colors.tertiary,
+        child: FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: Image.memory(
+            bytes!,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => Container(
+              width: size,
+              height: size,
+              color: colors.surfaceElevated,
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.person_rounded,
+                size: iconSize,
+                color: colors.tertiary,
+              ),
+            ),
+          ),
         ),
       ),
     );

@@ -15,6 +15,7 @@ class MediaCollectionView extends StatelessWidget {
     required this.onTapItem,
     this.ranks,
     this.shrinkWrap = true,
+    this.gridColumns = 3,
   });
 
   final List<MediaItem> items;
@@ -22,6 +23,7 @@ class MediaCollectionView extends StatelessWidget {
   final ValueChanged<MediaItem> onTapItem;
   final List<int>? ranks;
   final bool shrinkWrap;
+  final int gridColumns;
 
   @override
   Widget build(BuildContext context) {
@@ -67,8 +69,8 @@ class MediaCollectionView extends StatelessWidget {
               ? const NeverScrollableScrollPhysics()
               : const BouncingScrollPhysics(),
           padding: EdgeInsets.zero,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: gridColumns.clamp(2, 4),
             mainAxisSpacing: 12,
             crossAxisSpacing: 12,
             childAspectRatio: 0.68,
@@ -95,11 +97,13 @@ class TrackedCollectionView extends StatelessWidget {
     required this.entries,
     required this.layout,
     required this.onTapEntry,
+    this.gridColumns = 3,
   });
 
   final List<TrackedEntry> entries;
   final ContentViewLayout layout;
   final ValueChanged<TrackedEntry> onTapEntry;
+  final int gridColumns;
 
   @override
   Widget build(BuildContext context) {
@@ -128,8 +132,8 @@ class TrackedCollectionView extends StatelessWidget {
 
       case ContentViewLayout.grid:
         return SliverGrid.builder(
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: gridColumns.clamp(2, 4),
             mainAxisSpacing: 12,
             crossAxisSpacing: 12,
             childAspectRatio: 0.68,

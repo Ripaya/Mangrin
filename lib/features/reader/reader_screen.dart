@@ -40,6 +40,8 @@ class ReaderScreen extends StatefulWidget {
 class _ReaderScreenState extends State<ReaderScreen> {
   final PageController _pageController = PageController();
   final ScrollController _verticalController = ScrollController();
+  final TransformationController _transformController =
+      TransformationController();
 
   @override
   void initState() {
@@ -51,7 +53,47 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void dispose() {
     _pageController.dispose();
     _verticalController.dispose();
+    _transformController.dispose();
     super.dispose();
+  }
+
+  void _handleCanvasTapUp(TapUpDetails details, ReaderController ctrl) {
+    final width = MediaQuery.sizeOf(context).width;
+    final x = details.globalPosition.dx;
+    if (ctrl.readerMode != ReaderMode.webtoonVertical && ctrl.pages.isNotEmpty) {
+      final isRtl = ctrl.readerMode == ReaderMode.pagedRightToLeft;
+      if (x < width * 0.28) {
+        final target = isRtl ? ctrl.currentPageIndex + 1 : ctrl.currentPageIndex - 1;
+        if (target >= 0 && target < ctrl.pages.length && _pageController.hasClients) {
+          _pageController.animateToPage(
+            target,
+            duration: MangrinSpecs.fastAnim,
+            curve: Curves.easeOutCubic,
+          );
+          return;
+        }
+      } else if (x > width * 0.72) {
+        final target = isRtl ? ctrl.currentPageIndex - 1 : ctrl.currentPageIndex + 1;
+        if (target >= 0 && target < ctrl.pages.length && _pageController.hasClients) {
+          _pageController.animateToPage(
+            target,
+            duration: MangrinSpecs.fastAnim,
+            curve: Curves.easeOutCubic,
+          );
+          return;
+        }
+      }
+    }
+    ctrl.toggleOverlay();
+  }
+
+  void _handleDoubleTap() {
+    final currentScale = _transformController.value.getMaxScaleOnAxis();
+    if (currentScale > 1.2) {
+      _transformController.value = Matrix4.identity();
+    } else {
+      _transformController.value = Matrix4.diagonal3Values(2.0, 2.0, 1.0);
+    }
   }
 
   BoxFit _boxFitFor(ReaderFitMode mode) {
@@ -78,10 +120,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
           return Stack(
             children: [
-              // Reading Canvas
+              // Reading Canvas (supports edge tap zones & double-tap zoom)
               Positioned.fill(
                 child: GestureDetector(
-                  onTap: ctrl.toggleOverlay,
+                  onTapUp: (details) => _handleCanvasTapUp(details, ctrl),
+                  onDoubleTap: _handleDoubleTap,
                   child: ctrl.loading
                       ? Center(
                           child: CircularProgressIndicator(
@@ -138,6 +181,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       itemCount: ctrl.pages.length,
                                       onPageChanged: ctrl.setPage,
                                       itemBuilder: (_, i) => InteractiveViewer(
+                                        transformationController:
+                                            _transformController,
                                         minScale: 1.0,
                                         maxScale: 3.2,
                                         child: Center(

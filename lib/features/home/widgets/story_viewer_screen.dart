@@ -11,6 +11,7 @@ import '../../../data/models/media_update_event.dart';
 import '../../../data/models/news_item.dart';
 import '../../../data/models/tracked_entry.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
+import '../../../data/services/permission_control_service.dart';
 import '../../shell/widgets/brand_primitives.dart';
 
 /// A single story slide (either an AniList metadata update or a MAL RSS news item).
@@ -176,6 +177,51 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
 
     _progressController.forward(from: 0);
     _markCurrentPanelSeen();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAskNotifications());
+  }
+
+  Future<void> _maybeAskNotifications() async {
+    final prefs = widget.prefs;
+    if (!mounted || prefs == null || prefs.notificationPrompted) return;
+    await prefs.markNotificationPrompted();
+    if (!mounted) return;
+    _setPaused(true);
+    final colors = MangrinColors.of(context);
+    final allow = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colors.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        ),
+        title: Text(
+          'Updates & News Notifications',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: colors.onBackground,
+          ),
+        ),
+        content: const Text(
+          'Allow notifications to receive alerts when tracked series get new chapters or news.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Not Now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: colors.primary),
+            child: const Text('Allow'),
+          ),
+        ],
+      ),
+    );
+    if (allow == true) {
+      await PermissionControlService()
+          .request(MangrinPermissionType.notifications);
+    }
+    if (mounted) _setPaused(false);
   }
 
   void _markCurrentPanelSeen() {

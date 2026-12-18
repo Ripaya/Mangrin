@@ -67,6 +67,149 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
     super.dispose();
   }
 
+  void _openFilterSheet() {
+    final colors = MangrinColors.of(context);
+    final ctrl = widget.searchController;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => TapRegion(
+          groupId: ctrl,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 48, 16, 20),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(28),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                child: Container(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.68,
+                  ),
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                  decoration: BoxDecoration(
+                    color: colors.background.withValues(alpha: 0.94),
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(
+                      color: colors.tertiary.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              'Filter',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
+                            ),
+                            const Spacer(),
+                            if (ctrl.activeFilterCount > 0)
+                              TextButton(
+                                onPressed: () {
+                                  ctrl.clearFiltersOnly();
+                                  setModalState(() {});
+                                },
+                                child: Text(
+                                  'Clear',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.primary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: ctrl.filterOptions.map((opt) {
+                            final isSelected = ctrl.activeFilter == opt ||
+                                (ctrl.activeFilter == null && opt == 'All');
+                            return _FilterPill(
+                              label: opt,
+                              selected: isSelected,
+                              onTap: () {
+                                ctrl.setFilter(opt);
+                                setModalState(() {});
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        if (ctrl.availableGenres.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            'Genres',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: colors.tertiary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: ctrl.availableGenres.map((g) {
+                              final selected = ctrl.selectedGenres.contains(g);
+                              return _FilterPill(
+                                label: g,
+                                selected: selected,
+                                onTap: () {
+                                  ctrl.toggleGenre(g);
+                                  setModalState(() {});
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                        if (ctrl.availableTags.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            'Tags',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: colors.tertiary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: ctrl.availableTags.take(30).map((t) {
+                              final selected = ctrl.selectedTags.contains(t);
+                              return _FilterPill(
+                                label: '#$t',
+                                selected: selected,
+                                onTap: () {
+                                  ctrl.toggleTag(t);
+                                  setModalState(() {});
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openOptionPicker({
     required String title,
     required List<String> options,
@@ -187,14 +330,10 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
             underlineFromPrefix: widget.underlineFromPrefix,
             wordmarkKey: widget.wordmarkKey,
             onSubmitSearch: widget.onSubmitSearch,
-            onOpenFilter: widget.searchController.filterOptions.isEmpty
+            onOpenFilter: widget.searchController.filterOptions.isEmpty &&
+                    widget.searchController.availableGenres.isEmpty
                 ? null
-                : () => _openOptionPicker(
-                      title: 'Filter',
-                      options: widget.searchController.filterOptions,
-                      selected: widget.searchController.activeFilter,
-                      onSelected: widget.searchController.setFilter,
-                    ),
+                : _openFilterSheet,
             onOpenSort: widget.searchController.sortOptions.isEmpty
                 ? null
                 : () => _openOptionPicker(
@@ -408,8 +547,18 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
                             if (onOpenFilter != null)
                               _HeaderControlChip(
                                 icon: Icons.tune_rounded,
-                                label: searchController.activeFilter ?? 'Filter',
-                                active: searchController.activeFilter != null,
+                                label: searchController.activeFilterCount > 1
+                                    ? 'Filter (${searchController.activeFilterCount})'
+                                    : searchController.activeFilter ??
+                                        (searchController
+                                                .selectedGenres.isNotEmpty
+                                            ? searchController
+                                                .selectedGenres.first
+                                            : searchController
+                                                    .selectedTags.isNotEmpty
+                                                ? '#${searchController.selectedTags.first}'
+                                                : 'Filter'),
+                                active: searchController.activeFilterCount > 0,
                                 onTap: onOpenFilter!,
                               ),
                             if (onOpenFilter != null && onOpenSort != null)
@@ -478,6 +627,43 @@ class _OpaqueSearchButton extends StatelessWidget {
               size: 24,
               color: colors.onBackground,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: AnimatedContainer(
+        duration: MangrinSpecs.fastAnim,
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? colors.primary : colors.surfaceElevated,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: selected ? Colors.white : colors.onBackground,
           ),
         ),
       ),

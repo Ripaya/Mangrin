@@ -46,6 +46,36 @@ enum ContentViewLayout {
   }
 }
 
+enum TrackingMode {
+  global('Global Tracking'),
+  specific('Specific Tracking');
+
+  const TrackingMode(this.label);
+  final String label;
+
+  static TrackingMode fromKey(String? key) {
+    return TrackingMode.values.firstWhere(
+      (v) => v.name == key,
+      orElse: () => TrackingMode.global,
+    );
+  }
+}
+
+enum GlobalUpdateStrategy {
+  autoHighest('Auto-Update (Highest)'),
+  priority('Priority Update');
+
+  const GlobalUpdateStrategy(this.label);
+  final String label;
+
+  static GlobalUpdateStrategy fromKey(String? key) {
+    return GlobalUpdateStrategy.values.firstWhere(
+      (v) => v.name == key,
+      orElse: () => GlobalUpdateStrategy.autoHighest,
+    );
+  }
+}
+
 /// Persists user profile (PFP, display name, credentials), app settings, and
 /// device-lock security preferences, plus binary backup/restore snapshots.
 class AppPreferencesRepository extends ChangeNotifier {
@@ -68,6 +98,15 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool _useBiometricsToUnlock = false;
   List<String> _syncPriority = const ['Local', 'AniList'];
   Set<String> _seenStoryKeys = {};
+  int _gridColumns = 3;
+  TrackingMode _trackingMode = TrackingMode.global;
+  GlobalUpdateStrategy _globalStrategy = GlobalUpdateStrategy.autoHighest;
+  String _priorityTrackingSource = 'Local';
+  Set<String> _specificExceptions = {};
+  String _readerDefaultMode = 'webtoonVertical';
+  String _readerDefaultFit = 'fitWidth';
+  bool _readerKeepScreenOn = true;
+  bool _notificationPrompted = false;
   bool _isLoaded = false;
 
   String get displayName => _displayName;
@@ -85,7 +124,93 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get useBiometricsToUnlock => _useBiometricsToUnlock;
   bool get isLockEnabled => _usePasswordToUnlock || _useBiometricsToUnlock;
   List<String> get syncPriority => List.unmodifiable(_syncPriority);
+  int get gridColumns => _gridColumns;
+  TrackingMode get trackingMode => _trackingMode;
+  GlobalUpdateStrategy get globalStrategy => _globalStrategy;
+  String get priorityTrackingSource => _priorityTrackingSource;
+  Set<String> get specificExceptions => Set.unmodifiable(_specificExceptions);
+  String get readerDefaultMode => _readerDefaultMode;
+  String get readerDefaultFit => _readerDefaultFit;
+  bool get readerKeepScreenOn => _readerKeepScreenOn;
+  bool get notificationPrompted => _notificationPrompted;
   bool get isLoaded => _isLoaded;
+
+  Future<void> setGridColumns(int cols) async {
+    final clamped = cols.clamp(2, 4);
+    if (_gridColumns == clamped) return;
+    _gridColumns = clamped;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setTrackingMode(TrackingMode mode) async {
+    _trackingMode = mode;
+    if (mode == TrackingMode.global) {
+      _specificExceptions = {};
+    }
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setGlobalStrategy(GlobalUpdateStrategy strategy) async {
+    _globalStrategy = strategy;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setPriorityTrackingSource(String source) async {
+    _priorityTrackingSource = source;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  /// Toggles an exception service in Specific Tracking.
+  /// If all [availableServices] end up in exceptions, automatically shifts to
+  /// Global Tracking and clears the exceptions list.
+  Future<void> toggleSpecificException(
+    String service, {
+    required List<String> availableServices,
+  }) async {
+    final next = Set<String>.from(_specificExceptions);
+    if (!next.add(service)) {
+      next.remove(service);
+    }
+    final allExcepted = availableServices.isNotEmpty &&
+        availableServices.every(next.contains);
+    if (allExcepted) {
+      _trackingMode = TrackingMode.global;
+      _specificExceptions = {};
+    } else {
+      _specificExceptions = next;
+    }
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setReaderDefaultMode(String mode) async {
+    _readerDefaultMode = mode;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setReaderDefaultFit(String fit) async {
+    _readerDefaultFit = fit;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setReaderKeepScreenOn(bool value) async {
+    _readerKeepScreenOn = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> markNotificationPrompted() async {
+    if (_notificationPrompted) return;
+    _notificationPrompted = true;
+    notifyListeners();
+    await _persistSettings();
+  }
 
   bool isStoryBundleSeen(String mediaId, Iterable<String> panelSignatures) {
     final sigs = panelSignatures.toList();
@@ -318,6 +443,15 @@ class AppPreferencesRepository extends ChangeNotifier {
     _useBiometricsToUnlock = false;
     _syncPriority = const ['Local', 'AniList'];
     _seenStoryKeys = {};
+    _gridColumns = 3;
+    _trackingMode = TrackingMode.global;
+    _globalStrategy = GlobalUpdateStrategy.autoHighest;
+    _priorityTrackingSource = 'Local';
+    _specificExceptions = {};
+    _readerDefaultMode = 'webtoonVertical';
+    _readerDefaultFit = 'fitWidth';
+    _readerKeepScreenOn = true;
+    _notificationPrompted = false;
     await library.replaceAllData(entries: const [], customCategories: const []);
     if (anilistAuth != null) {
       await anilistAuth.logOut();
@@ -353,6 +487,15 @@ class AppPreferencesRepository extends ChangeNotifier {
       'usePasswordToUnlock': _usePasswordToUnlock,
       'useBiometricsToUnlock': _useBiometricsToUnlock,
       'syncPriority': _syncPriority,
+      'gridColumns': _gridColumns,
+      'trackingMode': _trackingMode.name,
+      'globalStrategy': _globalStrategy.name,
+      'priorityTrackingSource': _priorityTrackingSource,
+      'specificExceptions': _specificExceptions.toList(),
+      'readerDefaultMode': _readerDefaultMode,
+      'readerDefaultFit': _readerDefaultFit,
+      'readerKeepScreenOn': _readerKeepScreenOn,
+      'notificationPrompted': _notificationPrompted,
     };
   }
 
@@ -367,6 +510,21 @@ class AppPreferencesRepository extends ChangeNotifier {
     _usePasswordToUnlock = json['usePasswordToUnlock'] as bool? ?? false;
     _useBiometricsToUnlock =
         _usePasswordToUnlock && (json['useBiometricsToUnlock'] as bool? ?? false);
+    _gridColumns = (json['gridColumns'] as int? ?? 3).clamp(2, 4);
+    _trackingMode = TrackingMode.fromKey(json['trackingMode'] as String?);
+    _globalStrategy =
+        GlobalUpdateStrategy.fromKey(json['globalStrategy'] as String?);
+    _priorityTrackingSource =
+        json['priorityTrackingSource'] as String? ?? 'Local';
+    final rawExceptions = json['specificExceptions'];
+    if (rawExceptions is List<dynamic>) {
+      _specificExceptions = rawExceptions.map((e) => e.toString()).toSet();
+    }
+    _readerDefaultMode =
+        json['readerDefaultMode'] as String? ?? 'webtoonVertical';
+    _readerDefaultFit = json['readerDefaultFit'] as String? ?? 'fitWidth';
+    _readerKeepScreenOn = json['readerKeepScreenOn'] as bool? ?? true;
+    _notificationPrompted = json['notificationPrompted'] as bool? ?? false;
     final rawPriority = json['syncPriority'];
     if (rawPriority is List<dynamic> && rawPriority.isNotEmpty) {
       _syncPriority = rawPriority.map((e) => e.toString()).toList();

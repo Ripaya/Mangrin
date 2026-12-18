@@ -107,28 +107,99 @@ class MetadataRepository {
     });
   }
 
+  List<String> _genres = const [
+    'Action',
+    'Adventure',
+    'Comedy',
+    'Drama',
+    'Fantasy',
+    'Horror',
+    'Mystery',
+    'Psychological',
+    'Romance',
+    'Sci-Fi',
+    'Slice of Life',
+    'Sports',
+    'Supernatural',
+    'Thriller',
+  ];
+  List<String> _tags = const [
+    'Isekai',
+    'Reincarnation',
+    'Martial Arts',
+    'School',
+    'Magic',
+    'Revenge',
+    'Time Travel',
+    'Full Color',
+  ];
+
+  List<String> get genres => _genres;
+  List<String> get tags => _tags;
+
+  Future<void> loadGenresAndTags() async {
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      final raw = _prefs!.getString(AppConstants.genresCacheStorageKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final cachedG = (decoded['genres'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .toList();
+        final cachedT = (decoded['tags'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .toList();
+        if (cachedG.isNotEmpty) _genres = cachedG;
+        if (cachedT.isNotEmpty) _tags = cachedT;
+      }
+      if (_anilist is AniListSource) {
+        final fetched = await _anilist.fetchGenresAndTags();
+        if (fetched.genres.isNotEmpty) _genres = fetched.genres;
+        if (fetched.tags.isNotEmpty) _tags = fetched.tags;
+        await _prefs!.setString(
+          AppConstants.genresCacheStorageKey,
+          jsonEncode({'genres': _genres, 'tags': _tags}),
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<List<MediaItem>> search(
     String query, {
     MediaFormat? formatFilter,
+    List<String> genres = const [],
+    List<String> tags = const [],
     bool forceRefresh = false,
   }) async {
     final normalized = query.trim().toLowerCase();
-    if (normalized.isEmpty) {
+    if (normalized.isEmpty && genres.isEmpty && tags.isEmpty) {
       return fetchTrending(
         formatFilter: formatFilter,
         forceRefresh: forceRefresh,
       );
     }
 
-    final key = 'search:${formatFilter?.name ?? 'all'}:$normalized';
+    final key =
+        'search:${formatFilter?.name ?? 'all'}:${genres.join(',')}:${tags.join(',')}:$normalized';
     if (!forceRefresh && _cache.containsKey(key)) {
       return _cache[key]!;
     }
     return _dedupe(key, () async {
-      final items = await _activeSource.search(
-        query,
-        formatFilter: formatFilter,
-      );
+      final source = _activeSource;
+      final List<MediaItem> items;
+      if (source is AniListSource && (genres.isNotEmpty || tags.isNotEmpty)) {
+        items = await source.searchFiltered(
+          query,
+          formatFilter: formatFilter,
+          genres: genres,
+          tags: tags,
+        );
+      } else {
+        items = await source.search(
+          query,
+          formatFilter: formatFilter,
+        );
+      }
       _cache[key] = items;
       return items;
     });

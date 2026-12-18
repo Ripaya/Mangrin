@@ -69,83 +69,13 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
   }
 
   Future<void> _handleLogIn() async {
-    final colors = MangrinColors.of(context);
-    final cidController =
-        TextEditingController(text: widget.anilistAuth.clientId ?? '');
-    final tokenController = TextEditingController();
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: colors.background,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-        ),
-        title: Text(
-          'AniList Log In',
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            color: colors.onBackground,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Redirect URI: mangrin://auth',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: colors.tertiary,
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: cidController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'AniList Client ID',
-                  hintText: 'From anilist.co/settings/developer',
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: tokenController,
-                decoration: const InputDecoration(
-                  labelText: 'Or Paste Access Token directly',
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final token = tokenController.text.trim();
-              final cid = cidController.text.trim();
-              Navigator.of(ctx).pop();
-              final ok = token.isNotEmpty
-                  ? await widget.anilistAuth.logInWithToken(token)
-                  : await widget.anilistAuth.logIn(clientId: cid);
-              if (!mounted) return;
-              if (!ok && widget.anilistAuth.lastError != null) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(widget.anilistAuth.lastError!)),
-                );
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: colors.primary),
-            child: const Text('Continue'),
-          ),
-        ],
-      ),
-    );
+    final ok = await widget.anilistAuth.logIn();
+    if (!mounted) return;
+    if (!ok && widget.anilistAuth.lastError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.anilistAuth.lastError!)),
+      );
+    }
   }
 
   Future<void> _handleImport() async {

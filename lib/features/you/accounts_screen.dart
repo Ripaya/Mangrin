@@ -208,6 +208,13 @@ class _AccountsScreenState extends State<AccountsScreen> {
                   .toList()
               : const <({String title, VoidCallback onTap})>[];
 
+          final availableServices = <String>[
+            'Local',
+            if (widget.anilistAuth.isLoggedIn) 'AniList',
+          ];
+          final hiddenEntries =
+              widget.library.entries.where((e) => e.isHidden).toList();
+
           return CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
@@ -352,6 +359,183 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                 ),
                               ),
                               if (i < widget.prefs.syncPriority.length - 1)
+                                Divider(
+                                  height: 1,
+                                  color:
+                                      colors.tertiary.withValues(alpha: 0.14),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (!searchMode ||
+                        'global specific tracking mode auto priority exception'
+                            .contains(q)) ...[
+                      const SizedBox(height: 20),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6, bottom: 8),
+                        child: Text(
+                          'Tracking Mode',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: colors.tertiary,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceElevated,
+                          borderRadius:
+                              BorderRadius.circular(MangrinSpecs.cardRadius),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: TrackingMode.values.map((m) {
+                                final selected = widget.prefs.trackingMode == m;
+                                return ChoiceChip(
+                                  label: Text(m.label),
+                                  selected: selected,
+                                  selectedColor:
+                                      colors.primary.withValues(alpha: 0.20),
+                                  onSelected: (_) =>
+                                      widget.prefs.setTrackingMode(m),
+                                );
+                              }).toList(),
+                            ),
+                            const SizedBox(height: 12),
+                            if (widget.prefs.trackingMode ==
+                                TrackingMode.global) ...[
+                              Text(
+                                'Global Update Strategy',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.tertiary,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: GlobalUpdateStrategy.values.map((s) {
+                                  final selected =
+                                      widget.prefs.globalStrategy == s;
+                                  return ChoiceChip(
+                                    label: Text(s.label),
+                                    selected: selected,
+                                    selectedColor: colors.secondary
+                                        .withValues(alpha: 0.35),
+                                    onSelected: (_) =>
+                                        widget.prefs.setGlobalStrategy(s),
+                                  );
+                                }).toList(),
+                              ),
+                              if (widget.prefs.globalStrategy ==
+                                  GlobalUpdateStrategy.priority) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  children: availableServices.map((svc) {
+                                    final selected =
+                                        widget.prefs.priorityTrackingSource ==
+                                            svc;
+                                    return ChoiceChip(
+                                      label: Text(svc),
+                                      selected: selected,
+                                      onSelected: (_) => widget.prefs
+                                          .setPriorityTrackingSource(svc),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ] else ...[
+                              Text(
+                                'Exception Services',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.tertiary,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: availableServices.map((svc) {
+                                  final excepted = widget.prefs.specificExceptions
+                                      .contains(svc);
+                                  return FilterChip(
+                                    label: Text(svc),
+                                    selected: excepted,
+                                    selectedColor: colors.secondary
+                                        .withValues(alpha: 0.35),
+                                    onSelected: (_) =>
+                                        widget.prefs.toggleSpecificException(
+                                      svc,
+                                      availableServices: availableServices,
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (hiddenEntries.isNotEmpty) ...[
+                      const SizedBox(height: 20),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6, bottom: 8),
+                        child: Text(
+                          'Hidden Content (${hiddenEntries.length})',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: colors.tertiary,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: colors.surfaceElevated,
+                          borderRadius:
+                              BorderRadius.circular(MangrinSpecs.cardRadius),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < hiddenEntries.length; i++) ...[
+                              ListTile(
+                                title: Text(
+                                  hiddenEntries[i].media.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.onBackground,
+                                  ),
+                                ),
+                                trailing: TextButton(
+                                  onPressed: () => widget.library.upsertEntry(
+                                    hiddenEntries[i].copyWith(isHidden: false),
+                                  ),
+                                  child: Text(
+                                    'Unhide',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (i < hiddenEntries.length - 1)
                                 Divider(
                                   height: 1,
                                   color:

@@ -197,7 +197,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                       child: Padding(
                         padding: const EdgeInsets.only(top: 10, bottom: 18),
                         child: SizedBox(
-                          height: 264,
+                          height: 304,
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -210,8 +210,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
                               return _Top3Card(
                                 rank: entry.rank,
                                 item: entry.item,
-                                width: isFirst ? 176 : 148,
-                                height: isFirst ? 256 : 226,
+                                width: isFirst ? 210 : 168,
+                                height: isFirst ? 296 : 244,
                                 onTap: () => ContentDetailScreen.open(
                                   context,
                                   media: entry.item,
@@ -230,6 +230,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         items: rest.map((e) => e.item).toList(),
                         ranks: rest.map((e) => e.rank).toList(),
                         layout: layout,
+                        gridColumns: widget.prefs?.gridColumns ?? 3,
                         onTapItem: (item) => ContentDetailScreen.open(
                           context,
                           media: item,
