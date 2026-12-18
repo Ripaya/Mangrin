@@ -125,17 +125,27 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      AnimatedBrandWordmark(
-                        key: wordmarkKey,
-                        primaryPrefix: primaryPrefix,
-                        contrastSuffix: contrastSuffix,
-                        underlineFromPrefix: underlineFromPrefix,
-                        fontSize: (screenWidth * 0.098).clamp(34.0, 44.0),
-                        primaryColor: colors.primary,
-                        contrastColor: colors.onBackground,
-                        underlineColor: colors.secondary,
-                        fontFamily: MangrinTheme.fontFamily,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: AnimatedBrandWordmark(
+                              key: wordmarkKey,
+                              primaryPrefix: primaryPrefix,
+                              contrastSuffix: contrastSuffix,
+                              underlineFromPrefix: underlineFromPrefix,
+                              fontSize: (screenWidth * 0.098).clamp(34.0, 44.0),
+                              primaryColor: colors.primary,
+                              contrastColor: colors.onBackground,
+                              underlineColor: colors.secondary,
+                              fontFamily: MangrinTheme.fontFamily,
+                            ),
+                          ),
+                        ),
                       ),
+                      const SizedBox(width: 12),
                       _SleekSearchButton(onTap: onSearchTap),
                     ],
                   ),

@@ -49,6 +49,7 @@ class StoryBundle {
   static List<StoryBundle> buildFrom({
     required List<TrackedEntry> stackEntries,
     required List<NewsItem> newsFeed,
+    bool expireUpdates = true,
     DateTime? now,
   }) {
     final reference = now ?? DateTime.now();
@@ -58,9 +59,10 @@ class StoryBundle {
       final panels = <StoryPanel>[];
       final media = entry.media;
 
-      // 1. AniList-sourced updates first (expire after 36 hours).
+      // 1. AniList-sourced updates first (expire after 36 hours when enabled).
       final updateAge = reference.difference(entry.updatedAt);
-      if (updateAge <= updateExpiry && !updateAge.isNegative) {
+      if (!expireUpdates ||
+          (updateAge <= updateExpiry && !updateAge.isNegative)) {
         if (media.publishingStatus == PublishingStatus.releasing) {
           panels.add(
             StoryPanel.update(

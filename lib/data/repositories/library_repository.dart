@@ -202,6 +202,21 @@ class LibraryRepository extends ChangeNotifier {
     await _persistLibrary();
   }
 
+  Future<void> replaceAllData({
+    required List<TrackedEntry> entries,
+    required List<String> customCategories,
+  }) async {
+    _entries = [...entries]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    _customCategories = [...customCategories.toSet()]..sort();
+    notifyListeners();
+    await _persistLibrary();
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setStringList(
+      AppConstants.customCategoriesKey,
+      _customCategories,
+    );
+  }
+
   /// Adds a curated multi-format starter set (Manga, Manhwa, Webtoon, Comic)
   /// when the user wants to preview the tracker immediately.
   Future<void> seedStarterSamples() async {

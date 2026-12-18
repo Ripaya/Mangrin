@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/news_item.dart';
+import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
@@ -25,9 +26,11 @@ class HomeTabView extends StatefulWidget {
     required this.metadata,
     required this.newsRepository,
     required this.onSearchTap,
+    this.prefs,
   });
 
   final LibraryRepository library;
+  final AppPreferencesRepository? prefs;
   final MetadataRepository metadata;
   final NewsRepository newsRepository;
   final VoidCallback onSearchTap;
@@ -172,11 +175,18 @@ class _HomeTabViewState extends State<HomeTabView> {
                   library: widget.library,
                 ),
                 ListenableBuilder(
-                  listenable: widget.library,
+                  listenable: Listenable.merge([
+                    widget.library,
+                    ?widget.prefs,
+                  ]),
                   builder: (context, _) {
+                    final enableNews = widget.prefs?.enableMalNews ?? true;
+                    final expireUpdates =
+                        widget.prefs?.autoExpireUpdates ?? true;
                     final bundles = StoryBundle.buildFrom(
                       stackEntries: widget.library.entries,
-                      newsFeed: _newsFeed,
+                      newsFeed: enableNews ? _newsFeed : const [],
+                      expireUpdates: expireUpdates,
                     );
                     return Padding(
                       padding: const EdgeInsets.only(top: 22),

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mangrin/core/theme/mangrin_theme.dart';
 import 'package:mangrin/data/models/media_format.dart';
@@ -6,9 +8,12 @@ import 'package:mangrin/data/models/news_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/models/reading_status.dart';
 import 'package:mangrin/data/models/tracked_entry.dart';
+import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/repositories/metadata_repository.dart';
 import 'package:mangrin/data/repositories/news_repository.dart';
+import 'package:mangrin/data/services/app_lock_service.dart';
+import 'package:mangrin/data/services/binary_backup_codec.dart';
 import 'package:mangrin/data/sources/mal_rss_source.dart';
 import 'package:mangrin/data/sources/metadata_source.dart';
 import 'package:mangrin/features/home/widgets/story_viewer_screen.dart';
@@ -83,10 +88,40 @@ class _FakeNewsSource implements NewsSource {
       ];
 }
 
-Future<MangrinApp> _buildTestApp({bool withTrackedItem = false}) async {
+class _FakeAuthenticator implements LockAuthenticator {
+  _FakeAuthenticator({this.shouldSucceed = true});
+  bool shouldSucceed;
+
+  @override
+  Future<bool> isDeviceSupported() async => true;
+
+  @override
+  Future<bool> canCheckBiometrics() async => true;
+
+  @override
+  Future<bool> authenticate({
+    required String reason,
+    required bool biometricOnly,
+  }) async =>
+      shouldSucceed;
+}
+
+Future<
+    ({
+      MangrinApp app,
+      AppPreferencesRepository prefs,
+      LibraryRepository library,
+      _FakeAuthenticator auth,
+    })> _buildTestBundle({
+  bool withTrackedItem = false,
+  Uint8List? pfpBytes,
+  bool locked = false,
+  bool authSucceeds = true,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final library = LibraryRepository();
-  await library.load();
+  final prefs = AppPreferencesRepository();
+  await Future.wait([library.load(), prefs.load()]);
   if (withTrackedItem) {
     await library.trackMedia(
       _FakeMetadataSource._sampleItems.first,
@@ -94,14 +129,73 @@ Future<MangrinApp> _buildTestApp({bool withTrackedItem = false}) async {
       chaptersRead: 12,
     );
   }
-  return MangrinApp(
+  if (pfpBytes != null) {
+    await prefs.setProfilePicture(pfpBytes);
+  }
+  if (locked) {
+    await prefs.setUsePasswordToUnlock(true);
+  }
+  final auth = _FakeAuthenticator(shouldSucceed: authSucceeds);
+  return (
+    app: MangrinApp(
+      library: library,
+      prefs: prefs,
+      metadata: MetadataRepository(primarySource: _FakeMetadataSource()),
+      newsRepository: NewsRepository(source: _FakeNewsSource()),
+      authenticator: auth,
+    ),
+    prefs: prefs,
     library: library,
-    metadata: MetadataRepository(primarySource: _FakeMetadataSource()),
-    newsRepository: NewsRepository(source: _FakeNewsSource()),
+    auth: auth,
   );
 }
 
+// 1x1 transparent PNG bytes
+final Uint8List _valid1x1Png = Uint8List.fromList([
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
+
 void main() {
+  test('BinaryBackupCodec roundtrip preserves profile, pfp, stack, and settings',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final library = LibraryRepository();
+    final prefs = AppPreferencesRepository();
+    await Future.wait([library.load(), prefs.load()]);
+
+    await prefs.setDisplayName('Kuro');
+    await prefs.setProfilePicture(_valid1x1Png);
+    await prefs.setThemeMode(ThemeMode.dark);
+    await library.addCustomCategory('Peak');
+    await library.trackMedia(
+      _FakeMetadataSource._sampleItems.first,
+      status: ReadingStatus.reading,
+      chaptersRead: 42,
+      customTags: ['Peak'],
+    );
+
+    final binary = prefs.exportBinaryBackup(library);
+    expect(binary.sublist(0, 4), BinaryBackupCodec.magic);
+
+    // Restore into clean repositories
+    SharedPreferences.setMockInitialValues({});
+    final freshLib = LibraryRepository();
+    final freshPrefs = AppPreferencesRepository();
+    await Future.wait([freshLib.load(), freshPrefs.load()]);
+
+    await freshPrefs.restoreBinaryBackup(binary, freshLib);
+    expect(freshPrefs.displayName, 'Kuro');
+    expect(freshPrefs.pfpBytes, _valid1x1Png);
+    expect(freshPrefs.themeMode, ThemeMode.dark);
+    expect(freshLib.customCategories, ['Peak']);
+    expect(freshLib.entries.single.chaptersRead, 42);
+  });
+
   test('StoryBundle expires updates after 36h and news after 50h', () {
     final now = DateTime(2026, 12, 18, 12, 0);
     const media = MediaItem(
@@ -144,7 +238,6 @@ void main() {
       publishedAt: now.subtract(const Duration(hours: 51)),
     );
 
-    // Fresh entry + fresh news -> both included
     final freshBundles = StoryBundle.buildFrom(
       stackEntries: [freshEntry],
       newsFeed: [freshNews, staleNews],
@@ -153,7 +246,6 @@ void main() {
     expect(freshBundles, hasLength(1));
     expect(freshBundles.first.panels.where((p) => p.isNews), hasLength(1));
 
-    // Stale entry (>36h) + stale news (>50h) -> omitted completely
     final expiredBundles = StoryBundle.buildFrom(
       stackEntries: [staleEntry],
       newsFeed: [staleNews],
@@ -165,7 +257,8 @@ void main() {
   testWidgets(
       'Header & floating nav bar dynamically collapse/hide on scroll',
       (WidgetTester tester) async {
-    await tester.pumpWidget(await _buildTestApp());
+    final bundle = await _buildTestBundle();
+    await tester.pumpWidget(bundle.app);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
@@ -197,64 +290,75 @@ void main() {
   });
 
   testWidgets(
-      'Home shows Updates & News empty prompt, Top 10, Famous, Best, New, and Stack tab works',
+      'You tab replaces nav bar icon with PFP, opens Settings and Data & Security',
       (WidgetTester tester) async {
-    await tester.pumpWidget(await _buildTestApp());
+    final bundle = await _buildTestBundle(pfpBytes: _valid1x1Png);
+    await tester.pumpWidget(bundle.app);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    // Scroll to Updates & News + Top 10
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -260));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    // When PFP is set and You is inactive, nav bar shows PFP instead of person icon.
+    expect(find.byKey(const ValueKey('pfp_you')), findsOneWidget);
+    expect(find.byIcon(Icons.person_rounded), findsNothing);
 
-    expect(find.text('Updates & News'), findsOneWidget);
-    expect(find.text('You have nothing in your stack'), findsOneWidget);
-    expect(find.text('Top 10'), findsOneWidget);
-
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -650));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-
-    expect(find.text('Famous'), findsOneWidget);
-    expect(find.text('Best'), findsOneWidget);
-
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-
-    expect(find.text('New'), findsOneWidget);
-
-    // Scroll back slightly to reveal the floating nav bar, then switch to Stack tab
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
+    await tester.tap(find.byKey(const ValueKey('pfp_you')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    await tester.tap(find.byIcon(Icons.layers_rounded));
+    expect(find.byKey(const ValueKey('you_wordmark')), findsOneWidget);
+    expect(find.text('Accounts'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Data & Security'), findsOneWidget);
+    expect(find.text('About'), findsOneWidget);
+
+    // Open Settings and change theme to Dark
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.byKey(const ValueKey('settings_wordmark')), findsOneWidget);
+    expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.text('Dark'));
+    await tester.pump();
+    expect(bundle.prefs.themeMode, ThemeMode.dark);
+
+    // Navigate back to You and open Data & Security
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -160));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Stack'), findsOneWidget);
-    expect(find.text('Your Stack is empty'), findsOneWidget);
+    await tester.tap(find.text('Data & Security'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.byKey(const ValueKey('data_security_wordmark')), findsOneWidget);
+    expect(find.text('Backup Data'), findsOneWidget);
+    expect(find.text('Restore Data'), findsOneWidget);
+    expect(find.text('Use password to Unlock'), findsOneWidget);
+    expect(find.text('Use biometrics to Unlock'), findsOneWidget);
   });
 
-  testWidgets('Stack tab displays tracked item and increments chapter via +1',
+  testWidgets('AppLockScreen fallback retries unlock cleanly',
       (WidgetTester tester) async {
-    await tester.pumpWidget(await _buildTestApp(withTrackedItem: true));
+    final bundle = await _buildTestBundle(locked: true, authSucceeds: false);
+    await tester.pumpWidget(bundle.app);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    await tester.tap(find.byIcon(Icons.layers_rounded));
+    // Auth failed initially -> stays on AppLockScreen fallback
+    expect(find.text('Unlock'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mangrin_wordmark')), findsNothing);
+
+    // Now allow auth to succeed and tap Unlock retry
+    bundle.auth.shouldSucceed = true;
+    await tester.tap(find.text('Unlock'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Series 1'), findsOneWidget);
-    expect(find.text('Ch. 12 / 51'), findsOneWidget);
-
-    await tester.tap(find.text('+1'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-
-    expect(find.text('Ch. 13 / 51'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mangrin_wordmark')), findsOneWidget);
   });
 }

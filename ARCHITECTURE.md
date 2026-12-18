@@ -13,15 +13,16 @@ lib/
 │   └── utils/                    # HTML cleaner, date formatting, XML helpers
 ├── data/
 │   ├── models/                   # MediaItem, TrackedEntry, NewsItem, enums
-│   ├── repositories/             # LibraryRepository, MetadataRepository, NewsRepository
+│   ├── repositories/             # LibraryRepository, AppPreferencesRepository, MetadataRepository, NewsRepository
+│   ├── services/                 # BinaryBackupCodec (.mgb), AppLockService (local_auth)
 │   └── sources/                  # AniListSource, MalRssSource, MangrinCustomSource
 └── features/
     ├── shell/
     │   ├── mangrin_shell.dart                # 3-tab Home / Stack / You shell, scroll-hiding nav bar & Global Search
     │   └── widgets/
     │       ├── brand_primitives.dart         # InvertedCapsulePainter, SquiggleWavePainter, AnimatedBrandWordmark
-    │       ├── mangrin_header.dart           # Inverted-curve collapsing header
-    │       └── mangrin_floating_nav_bar.dart # Frosted-glass capsule nav bar
+    │       ├── mangrin_header.dart           # Inverted-curve collapsing header (morphs per screen)
+    │       └── mangrin_floating_nav_bar.dart # Frosted-glass capsule nav bar (supports You PFP)
     ├── home/
     │   ├── home_tab_view.dart                # Home tab orchestrator
     │   └── widgets/
@@ -36,6 +37,11 @@ lib/
     │   └── widgets/
     │       ├── stack_entry_sheet.dart        # Frosted curved entry editor
     │       └── stack_manual_add_sheet.dart   # Manual Comic / Webtoon / Manga entry sheet
+    ├── you/
+    │   ├── you_tab_view.dart                 # You tab (PFP, name, Accounts, Settings, Data & Security, About)
+    │   ├── settings_screen.dart              # Categorised Settings (Theme, Reading, Feed)
+    │   ├── data_security_screen.dart         # Binary .mgb Backup/Restore & Password/Biometric lock
+    │   └── app_lock_screen.dart              # Fallback unlock retry screen
     └── content/
         ├── content_detail_screen.dart        # Full Content View screen
         └── stack_category_sheet.dart         # Stack category picker modal

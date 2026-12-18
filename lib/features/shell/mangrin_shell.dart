@@ -5,14 +5,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_item.dart';
+import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
+import '../../data/services/app_lock_service.dart';
 import '../content/content_detail_screen.dart';
 import '../home/home_tab_view.dart';
 import '../stack/stack_tab_view.dart';
+import '../you/you_tab_view.dart';
 import 'widgets/mangrin_floating_nav_bar.dart';
-import 'widgets/mangrin_header.dart';
 
 /// Root 3-tab shell (`Home`, `Stack`, `You`) with scroll-hiding frosted capsule
 /// nav bar and Universal Search sheet.
@@ -20,13 +22,17 @@ class MangrinShell extends StatefulWidget {
   const MangrinShell({
     super.key,
     required this.library,
+    required this.prefs,
     required this.metadata,
     required this.newsRepository,
+    required this.authenticator,
   });
 
   final LibraryRepository library;
+  final AppPreferencesRepository prefs;
   final MetadataRepository metadata;
   final NewsRepository newsRepository;
+  final LockAuthenticator authenticator;
 
   @override
   State<MangrinShell> createState() => _MangrinShellState();
@@ -74,6 +80,7 @@ class _MangrinShellState extends State<MangrinShell> {
         return HomeTabView(
           key: const ValueKey(MangrinTab.home),
           library: widget.library,
+          prefs: widget.prefs,
           metadata: widget.metadata,
           newsRepository: widget.newsRepository,
           onSearchTap: _openGlobalSearch,
@@ -85,9 +92,11 @@ class _MangrinShellState extends State<MangrinShell> {
           onSearchTap: _openGlobalSearch,
         );
       case MangrinTab.you:
-        return _PlaceholderTabCanvas(
-          key: ValueKey(_currentTab),
-          onSearchTap: _openGlobalSearch,
+        return YouTabView(
+          key: const ValueKey(MangrinTab.you),
+          prefs: widget.prefs,
+          library: widget.library,
+          authenticator: widget.authenticator,
         );
     }
   }
@@ -119,15 +128,19 @@ class _MangrinShellState extends State<MangrinShell> {
                   child: AnimatedOpacity(
                     opacity: _navVisible ? 1.0 : 0.0,
                     duration: const Duration(milliseconds: 180),
-                    child: MangrinFloatingNavBar(
-                      currentTab: _currentTab,
-                      onTabSelected: (tab) {
-                        if (tab == _currentTab) return;
-                        setState(() {
-                          _currentTab = tab;
-                          _navVisible = true;
-                        });
-                      },
+                    child: ListenableBuilder(
+                      listenable: widget.prefs,
+                      builder: (context, _) => MangrinFloatingNavBar(
+                        currentTab: _currentTab,
+                        youPfpBytes: widget.prefs.pfpBytes,
+                        onTabSelected: (tab) {
+                          if (tab == _currentTab) return;
+                          setState(() {
+                            _currentTab = tab;
+                            _navVisible = true;
+                          });
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -308,50 +321,6 @@ class _GlobalSearchSheetState extends State<_GlobalSearchSheet> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Minimal text-free scrollable canvas for Stack and You until their views are built.
-class _PlaceholderTabCanvas extends StatelessWidget {
-  const _PlaceholderTabCanvas({
-    super.key,
-    required this.onSearchTap,
-  });
-
-  final VoidCallback onSearchTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-
-    return CustomScrollView(
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
-      slivers: [
-        MangrinSliverHeader(onSearchTap: onSearchTap),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 110),
-          sliver: SliverList.separated(
-            itemCount: 8,
-            separatorBuilder: (_, _) => const SizedBox(height: 14),
-            itemBuilder: (context, index) {
-              return Container(
-                height: index.isEven ? 112 : 84,
-                decoration: BoxDecoration(
-                  color: colors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: colors.tertiary.withValues(alpha: 0.16),
-                    width: 1,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
     );
   }
 }

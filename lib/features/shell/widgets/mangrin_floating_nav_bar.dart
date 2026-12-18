@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
@@ -23,10 +24,12 @@ class MangrinFloatingNavBar extends StatelessWidget {
     super.key,
     required this.currentTab,
     required this.onTabSelected,
+    this.youPfpBytes,
   });
 
   final MangrinTab currentTab;
   final ValueChanged<MangrinTab> onTabSelected;
+  final Uint8List? youPfpBytes;
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +72,7 @@ class MangrinFloatingNavBar extends StatelessWidget {
                       tab: tab,
                       selected: tab == currentTab,
                       onTap: () => onTabSelected(tab),
+                      pfpBytes: tab == MangrinTab.you ? youPfpBytes : null,
                     );
                   }).toList(),
                 ),
@@ -86,11 +90,13 @@ class _FloatingNavItem extends StatelessWidget {
     required this.tab,
     required this.selected,
     required this.onTap,
+    this.pfpBytes,
   });
 
   final MangrinTab tab;
   final bool selected;
   final VoidCallback onTap;
+  final Uint8List? pfpBytes;
 
   @override
   Widget build(BuildContext context) {
@@ -139,12 +145,27 @@ class _FloatingNavItem extends StatelessWidget {
                         color: Colors.white,
                       ),
                     )
-                  : Icon(
-                      tab.icon,
-                      key: ValueKey('icon_${tab.name}'),
-                      size: 24,
-                      color: colors.onBackground.withValues(alpha: 0.72),
-                    ),
+                  : pfpBytes != null
+                      ? Container(
+                          key: ValueKey('pfp_${tab.name}'),
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: colors.tertiary.withValues(alpha: 0.5),
+                              width: 1.5,
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Image.memory(pfpBytes!, fit: BoxFit.cover),
+                        )
+                      : Icon(
+                          tab.icon,
+                          key: ValueKey('icon_${tab.name}'),
+                          size: 24,
+                          color: colors.onBackground.withValues(alpha: 0.72),
+                        ),
             ),
           ),
         ),

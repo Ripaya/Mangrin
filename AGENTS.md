@@ -4,7 +4,7 @@ This file stores persistent project understandings, rules, architecture invarian
 
 ## Project Identity
 - **Name:** Mangrin
-- **Current Version:** `0.0.1-alpha` (`0.0.1-alpha+1` in `pubspec.yaml`)
+- **Current Version:** `0.0.2-alpha` (`0.0.2-alpha+2` in `pubspec.yaml`)
 - **Platform Target:** Android (Flutter), compiled locally on Termux (`aarch64`).
 - **Scope for `0.0.1-alpha`:**
   - Minimal, functional UI (style-first foundation before heavy brand polish and extra features).

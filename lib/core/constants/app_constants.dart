@@ -3,7 +3,7 @@ class AppConstants {
   const AppConstants._();
 
   static const String appName = 'Mangrin';
-  static const String appVersion = '0.0.1-alpha';
+  static const String appVersion = '0.0.2-alpha';
   static const String userAgent = 'Mangrin/0.0.1-alpha (Android; Flutter)';
 
   static const String anilistGraphqlUrl = 'https://graphql.anilist.co';
@@ -14,4 +14,6 @@ class AppConstants {
   static const String libraryStorageKey = 'mangrin_library_v1';
   static const String customCategoriesKey = 'mangrin_custom_categories_v1';
   static const String themeStorageKey = 'mangrin_theme_mode_v1';
+  static const String profileStorageKey = 'mangrin_profile_v1';
+  static const String settingsStorageKey = 'mangrin_settings_v1';
 }
