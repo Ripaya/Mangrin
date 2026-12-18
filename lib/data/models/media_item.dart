@@ -56,6 +56,8 @@ class MediaItem {
     required this.format,
     required this.publishingStatus,
     this.subtitle,
+    this.idMal,
+    this.synonyms = const [],
     this.totalChapters,
     this.coverUrl,
     this.bannerUrl,
@@ -73,6 +75,8 @@ class MediaItem {
   final String source;
   final String title;
   final String? subtitle;
+  final int? idMal;
+  final List<String> synonyms;
   final MediaFormat format;
   final PublishingStatus publishingStatus;
   final int? totalChapters;
@@ -146,6 +150,11 @@ class MediaItem {
       source: 'anilist',
       title: primary,
       subtitle: secondary,
+      idMal: json['idMal'] as int?,
+      synonyms: (json['synonyms'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
       format: MediaFormat.fromAniList(
         format: json['format'] as String?,
         countryOfOrigin: json['countryOfOrigin'] as String?,
@@ -173,6 +182,10 @@ class MediaItem {
       source: json['source'] as String? ?? 'manual',
       title: json['title'] as String? ?? 'Untitled',
       subtitle: json['subtitle'] as String?,
+      idMal: json['idMal'] as int?,
+      synonyms: (json['synonyms'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
       format: MediaFormat.fromKey(json['format'] as String?),
       publishingStatus:
           PublishingStatus.fromKey(json['publishingStatus'] as String?),
@@ -208,6 +221,8 @@ class MediaItem {
       'source': source,
       'title': title,
       'subtitle': subtitle,
+      'idMal': idMal,
+      'synonyms': synonyms,
       'format': format.name,
       'publishingStatus': publishingStatus.name,
       'totalChapters': totalChapters,
@@ -227,6 +242,8 @@ class MediaItem {
   MediaItem copyWith({
     String? title,
     String? subtitle,
+    int? idMal,
+    List<String>? synonyms,
     MediaFormat? format,
     PublishingStatus? publishingStatus,
     int? totalChapters,
@@ -247,6 +264,8 @@ class MediaItem {
       source: source,
       title: title ?? this.title,
       subtitle: subtitle ?? this.subtitle,
+      idMal: idMal ?? this.idMal,
+      synonyms: synonyms ?? this.synonyms,
       format: format ?? this.format,
       publishingStatus: publishingStatus ?? this.publishingStatus,
       totalChapters:

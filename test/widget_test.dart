@@ -490,7 +490,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.byKey(const ValueKey('about_wordmark')), findsOneWidget);
-    expect(find.text('com.mangrin.mangrin'), findsOneWidget);
+    expect(find.text('manga.grin'), findsOneWidget);
     await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -420));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));

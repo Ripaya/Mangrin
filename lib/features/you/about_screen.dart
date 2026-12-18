@@ -25,7 +25,7 @@ class AboutScreen extends StatefulWidget {
 class _AboutScreenState extends State<AboutScreen> {
   late final HeaderSearchController _searchController;
 
-  static const String _appId = 'com.mangrin.mangrin';
+  static const String _appId = AppConstants.appId;
   static const String _description =
       'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery and MyAnimeList RSS news.';
   static const List<String> _changelogItems = [

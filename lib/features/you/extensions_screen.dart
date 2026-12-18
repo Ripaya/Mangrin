@@ -263,7 +263,9 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter;
           final repos = widget.service.repos;
-          final installed = widget.service.installedExtensions;
+          final installed = _selectedRepo == null
+              ? widget.service.allInstalledExtensions
+              : widget.service.installedExtensions;
           final available = _selectedRepo == null
               ? const <Source>[]
               : widget.service.availableExtensions;
@@ -339,6 +341,38 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                       const SizedBox(height: 16),
                     ],
                     if (showRepos) ...[
+                      Row(
+                        children: [
+                          Text(
+                            'Engine',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: colors.tertiary,
+                            ),
+                          ),
+                          const Spacer(),
+                          SegmentedButton<String>(
+                            segments: const [
+                              ButtonSegment(
+                                value: MihonExtensionService.engineMihon,
+                                label: Text('Mihon'),
+                              ),
+                              ButtonSegment(
+                                value: MihonExtensionService.engineMangayomi,
+                                label: Text('Mangayomi'),
+                              ),
+                            ],
+                            selected: {widget.service.activeEngine},
+                            onSelectionChanged: (sel) async {
+                              if (sel.isEmpty) return;
+                              setState(() => _selectedRepo = null);
+                              await widget.service.switchEngine(sel.first);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
                       Text(
                         'Repo Store',
                         style: TextStyle(
@@ -353,8 +387,10 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                           Expanded(
                             child: TextField(
                               controller: _repoUrlController,
-                              decoration: const InputDecoration(
-                                hintText: 'Paste Mihon index.min.json URL',
+                              decoration: InputDecoration(
+                                hintText: widget.service.isMangayomiEngine
+                                    ? 'Paste Mangayomi index.json URL'
+                                    : 'Paste Mihon index.min.json URL',
                               ),
                               onSubmitted: (_) => _addRepo(),
                             ),
@@ -461,15 +497,30 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                       const SizedBox(height: 18),
                     ],
                     if (showExts) ...[
-                      Text(
-                        _selectedRepo == null
-                            ? 'Installed Extensions (${combinedExtensions.length})'
-                            : 'Extensions (${combinedExtensions.length})',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: colors.tertiary,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _selectedRepo == null
+                                  ? 'Installed Extensions (${combinedExtensions.length})'
+                                  : 'Extensions (${combinedExtensions.length})',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: colors.tertiary,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Scan installed extensions',
+                            icon: Icon(
+                              Icons.refresh_rounded,
+                              color: colors.onBackground,
+                              size: 20,
+                            ),
+                            onPressed: widget.service.refreshInstalled,
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 8),
                       if (combinedExtensions.isEmpty)

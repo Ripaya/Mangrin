@@ -439,7 +439,7 @@ class AniListAuthService extends ChangeNotifier {
         \$mediaId: Int,
         \$status: MediaListStatus,
         \$progress: Int,
-        \$score: Float,
+        \$scoreRaw: Int,
         \$repeat: Int,
         \$notes: String,
         \$hiddenFromStatusLists: Boolean,
@@ -450,7 +450,7 @@ class AniListAuthService extends ChangeNotifier {
           mediaId: \$mediaId,
           status: \$status,
           progress: \$progress,
-          score: \$score,
+          scoreRaw: \$scoreRaw,
           repeat: \$repeat,
           notes: \$notes,
           hiddenFromStatusLists: \$hiddenFromStatusLists,
@@ -469,25 +469,42 @@ class AniListAuthService extends ChangeNotifier {
       'repeat': repeat,
       'notes': notes,
       'hiddenFromStatusLists': hiddenFromStatusLists,
-      if (score != null && score > 0) 'score': score,
+      if (score != null && score > 0)
+        'scoreRaw': (score * 10).round().clamp(0, 100),
       if (startedAt != null) 'startedAt': _toFuzzyDate(startedAt),
       if (completedAt != null) 'completedAt': _toFuzzyDate(completedAt),
     };
 
-    final response = await _engine.executeHttp(
-      () => _client
-          .post(
-            Uri.parse(AppConstants.anilistGraphqlUrl),
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-              'Authorization': 'Bearer $_accessToken',
-            },
-            body: jsonEncode({'query': mutation, 'variables': variables}),
-          )
-          .timeout(const Duration(seconds: 15)),
-    );
-    return response.statusCode >= 200 && response.statusCode < 300;
+    try {
+      final response = await _engine.executeHttp(
+        () => _client
+            .post(
+              Uri.parse(AppConstants.anilistGraphqlUrl),
+              headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'Authorization': 'Bearer $_accessToken',
+              },
+              body: jsonEncode({'query': mutation, 'variables': variables}),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _lastError = 'AniList sync failed (${response.statusCode})';
+        return false;
+      }
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final errors = decoded['errors'] as List<dynamic>?;
+      if (errors != null && errors.isNotEmpty) {
+        _lastError = errors.first['message']?.toString() ?? 'AniList sync error';
+        return false;
+      }
+      _lastError = null;
+      return decoded['data']?['SaveMediaListEntry'] != null;
+    } catch (e) {
+      _lastError = e.toString();
+      return false;
+    }
   }
 
   DateTime? _parseFuzzyDate(dynamic raw) {
@@ -598,6 +615,11 @@ class AniListAuthService extends ChangeNotifier {
     _applyJson(json);
     await _persist();
     notifyListeners();
+    if (isLoggedIn) {
+      try {
+        await fetchViewer();
+      } catch (_) {}
+    }
   }
 
   void _applyJson(Map<String, dynamic> json) {

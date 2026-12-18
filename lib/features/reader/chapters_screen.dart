@@ -76,6 +76,33 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     };
   }
 
+  int _nextUnreadIndex(int chaptersRead) {
+    if (widget.chapters.isEmpty) return 0;
+    final nums = widget.chapters
+        .map((e) => double.tryParse(e.episodeNumber))
+        .toList();
+    final firstNum = nums.first;
+    final lastNum = nums.last;
+    final isNewestFirst =
+        firstNum != null && lastNum != null && firstNum > lastNum;
+
+    if (chaptersRead <= 0) {
+      return isNewestFirst ? widget.chapters.length - 1 : 0;
+    }
+
+    int? bestIdx;
+    double bestNum = double.infinity;
+    for (var i = 0; i < widget.chapters.length; i++) {
+      final n = nums[i];
+      if (n != null && n > chaptersRead && n < bestNum) {
+        bestNum = n;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx != null) return bestIdx;
+    return isNewestFirst ? 0 : widget.chapters.length - 1;
+  }
+
   void _openReader(int index) {
     if (widget.source == null || widget.chapters.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -258,7 +285,11 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     bottomRight: Radius.circular(27),
                                   ),
                                   child: InkWell(
-                                    onTap: () => _openReader(0),
+                                    onTap: () => _openReader(
+                                      _nextUnreadIndex(
+                                        tracked?.chaptersRead ?? 0,
+                                      ),
+                                    ),
                                     child: const Center(
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,

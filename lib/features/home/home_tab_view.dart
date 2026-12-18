@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/constants/app_constants.dart';
 
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
@@ -63,6 +67,7 @@ class _HomeTabViewState extends State<HomeTabView> {
   void _collectMetadataDiffs(List<MediaItem> fetchedItems) {
     if (widget.library.entries.isEmpty || fetchedItems.isEmpty) return;
     final byId = {for (final item in fetchedItems) item.id: item};
+    var added = false;
     for (final entry in widget.library.entries) {
       final latest = byId[entry.media.id];
       if (latest == null) continue;
@@ -73,9 +78,45 @@ class _HomeTabViewState extends State<HomeTabView> {
         );
         if (!exists) {
           _updateEvents.add(d);
+          added = true;
         }
       }
     }
+    if (added) {
+      unawaited(_persistUpdateEvents());
+    }
+  }
+
+  Future<void> _loadPersistedUpdateEvents() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final raw = sp.getString(AppConstants.updateEventsStorageKey);
+      if (raw == null || raw.isEmpty) return;
+      final now = DateTime.now();
+      final list = (jsonDecode(raw) as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .map(MediaUpdateEvent.fromJson)
+          .where((e) => now.difference(e.detectedAt) <= const Duration(hours: 36))
+          .toList();
+      _updateEvents
+        ..clear()
+        ..addAll(list);
+    } catch (_) {}
+  }
+
+  Future<void> _persistUpdateEvents() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final now = DateTime.now();
+      final fresh = _updateEvents
+          .where((e) => now.difference(e.detectedAt) <= const Duration(hours: 36))
+          .map((e) => e.toJson())
+          .toList();
+      await sp.setString(
+        AppConstants.updateEventsStorageKey,
+        jsonEncode(fresh),
+      );
+    } catch (_) {}
   }
 
   bool _searching = false;
@@ -211,6 +252,7 @@ class _HomeTabViewState extends State<HomeTabView> {
 
   Future<void> _bootstrapAndLoad() async {
     await Future.wait([
+      _loadPersistedUpdateEvents(),
       widget.metadata.loadDiskCache(),
       widget.newsRepository.loadDiskCache(),
       widget.metadata.loadGenresAndTags().then((_) {

@@ -26,6 +26,7 @@ class MangrinShell extends StatefulWidget {
     required this.newsRepository,
     required this.authenticator,
     this.anilistAuth,
+    this.filterBridge,
   });
 
   final LibraryRepository library;
@@ -34,6 +35,7 @@ class MangrinShell extends StatefulWidget {
   final NewsRepository newsRepository;
   final LockAuthenticator authenticator;
   final AniListAuthService? anilistAuth;
+  final HomeFilterBridge? filterBridge;
 
   @override
   State<MangrinShell> createState() => _MangrinShellState();
@@ -50,7 +52,24 @@ class _MangrinShellState extends State<MangrinShell> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    widget.filterBridge?.addListener(_onExternalHomeFilter);
+  }
+
+  void _onExternalHomeFilter() {
+    final bridge = widget.filterBridge;
+    if (bridge == null) return;
+    final g = bridge.pendingGenre;
+    final t = bridge.pendingTag;
+    if (g == null && t == null) return;
+    bridge.clearPending();
+    _openHomeWithFilter(genre: g, tag: t);
+  }
+
+  @override
   void dispose() {
+    widget.filterBridge?.removeListener(_onExternalHomeFilter);
     _homeSearchController.dispose();
     super.dispose();
   }

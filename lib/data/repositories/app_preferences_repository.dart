@@ -412,8 +412,16 @@ class AppPreferencesRepository extends ChangeNotifier {
           _credentials = Map.of(creds);
         }
         final ani = bundle['anilistAuth'];
-        if (ani is Map<String, dynamic> && anilistAuth != null) {
-          await anilistAuth.restoreBackupMap(ani);
+        if (ani is Map<String, dynamic>) {
+          if (anilistAuth != null) {
+            await anilistAuth.restoreBackupMap(ani);
+          } else {
+            _prefs ??= await SharedPreferences.getInstance();
+            await _prefs!.setString(
+              AppConstants.anilistAuthStorageKey,
+              jsonEncode(ani),
+            );
+          }
         }
       }
     }

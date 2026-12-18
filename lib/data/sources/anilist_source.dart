@@ -28,6 +28,8 @@ class AniListSource implements MetadataSource {
 
   static const String _mediaFields = '''
     id
+    idMal
+    synonyms
     title {
       romaji
       english

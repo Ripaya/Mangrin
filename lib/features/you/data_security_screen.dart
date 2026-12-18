@@ -8,6 +8,7 @@ import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
 import '../../data/services/permission_control_service.dart';
+import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
@@ -149,12 +150,13 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
   }
 
   Future<void> _backupData() async {
+    final auth = MangrinShellScope.maybeOf(context)?.anilistAuth ?? widget.anilistAuth;
     final selection = await _askSelection('Backup Data');
     if (selection == null || !mounted) return;
     final bytes = widget.prefs.exportBinaryBackup(
       widget.library,
       selection: selection,
-      anilistAuth: widget.anilistAuth,
+      anilistAuth: auth,
     );
     final stamp = DateTime.now().toIso8601String().split('T').first;
     final uri = await FilePicker.saveFile(
@@ -169,6 +171,7 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
   }
 
   Future<void> _restoreData() async {
+    final auth = MangrinShellScope.maybeOf(context)?.anilistAuth ?? widget.anilistAuth;
     final selection = await _askSelection('Restore Data');
     if (selection == null || !mounted) return;
     final files = await FilePicker.pickFiles(
@@ -182,7 +185,7 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
         bytes,
         widget.library,
         selection: selection,
-        anilistAuth: widget.anilistAuth,
+        anilistAuth: auth,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -229,9 +232,10 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    final auth = MangrinShellScope.maybeOf(context)?.anilistAuth ?? widget.anilistAuth;
     await widget.prefs.deleteAllData(
       widget.library,
-      anilistAuth: widget.anilistAuth,
+      anilistAuth: auth,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

@@ -7,6 +7,7 @@ import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
+import '../../data/services/tracking_sync_service.dart';
 
 /// Curved modal sheet asking which Stack status and/or custom category a title belongs to,
 /// along with only the tracking methods currently available.
@@ -62,6 +63,23 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
       await widget.library.upsertEntry(existing.copyWith(status: status));
     } else {
       await widget.library.trackMedia(widget.media, status: status);
+    }
+    final aniId = TrackingSyncService.parseAniListMediaId(widget.media.id);
+    if (_selectedTracker == 'AniList' &&
+        widget.anilistAuth?.isLoggedIn == true &&
+        aniId != null) {
+      final current = widget.library.entryFor(widget.media.id);
+      await widget.anilistAuth!.saveMediaListEntry(
+        anilistMediaId: aniId,
+        status: status,
+        progress: current?.chaptersRead ?? 0,
+        score: current?.rating,
+        repeat: current?.rereads ?? 0,
+        startedAt: current?.startDate,
+        completedAt: current?.endDate,
+        notes: current?.notes ?? '',
+        hiddenFromStatusLists: current?.isHidden ?? false,
+      );
     }
     if (mounted) {
       Navigator.of(context).pop(status);
@@ -138,16 +156,35 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                       ),
                       const SizedBox(height: 14),
                       Text(
+                        'Add to Stack',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: colors.primary,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
                         widget.media.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
                           color: colors.onBackground,
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Category',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.tertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,

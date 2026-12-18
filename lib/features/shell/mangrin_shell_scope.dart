@@ -4,8 +4,25 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/mihon_extension_service.dart';
 
-/// Inherited bridge allowing child screens (such as Content View and Chapters)
-/// to access shared services and redirect to Home search with genres/tags applied.
+/// Shared bridge placed above `MaterialApp` so any pushed route (such as
+/// `ContentDetailScreen`) can jump back to Home Search with a genre/tag applied
+/// and access shared app services.
+class HomeFilterBridge extends ChangeNotifier {
+  String? pendingGenre;
+  String? pendingTag;
+
+  void openHomeFilter({String? genre, String? tag}) {
+    pendingGenre = genre;
+    pendingTag = tag;
+    notifyListeners();
+  }
+
+  void clearPending() {
+    pendingGenre = null;
+    pendingTag = null;
+  }
+}
+
 class MangrinShellScope extends InheritedWidget {
   const MangrinShellScope({
     super.key,

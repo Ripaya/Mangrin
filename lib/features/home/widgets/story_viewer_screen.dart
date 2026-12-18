@@ -75,14 +75,23 @@ class StoryBundle {
         panels.add(StoryPanel.update(updateText: event.message));
       }
 
-      // 2. MAL RSS news items strictly matching this title (expire after 50 hours).
+      // 2. MAL RSS news items strictly matching this title / MAL ID (expire after 50 hours).
       final matchedNews = newsFeed.where((n) {
         final pub = n.publishedAt;
         if (pub == null) return false;
         final newsAge = reference.difference(pub);
         if (newsAge > newsExpiry || newsAge.isNegative) return false;
-        final hay = '${n.title} ${n.summary}'.toLowerCase();
-        return _matchesTitle(hay, media.title, media.subtitle);
+        final hay = '${n.title} ${n.summary} ${n.url}'.toLowerCase();
+        if (media.idMal != null &&
+            RegExp('(?:/manga/|id=)${media.idMal}\\b').hasMatch(hay)) {
+          return true;
+        }
+        return _matchesTitle(
+          hay,
+          media.title,
+          media.subtitle,
+          media.synonyms,
+        );
       }).toList()
         ..sort((a, b) {
           final da = a.publishedAt ?? DateTime(1970);
@@ -137,11 +146,17 @@ class StoryBundle {
     'series',
   };
 
-  static bool _matchesTitle(String hay, String title, String? subtitle) {
+  static bool _matchesTitle(
+    String hay,
+    String title,
+    String? subtitle,
+    List<String> synonyms,
+  ) {
     final candidates = [
       title.trim().toLowerCase(),
       if (subtitle != null && subtitle.trim().isNotEmpty)
         subtitle.trim().toLowerCase(),
+      ...synonyms.map((s) => s.trim().toLowerCase()).where((s) => s.isNotEmpty),
     ];
     for (final phrase in candidates) {
       if (phrase.length >= 4 &&
@@ -161,7 +176,10 @@ class StoryBundle {
         hits++;
       }
     }
-    return tokens.length == 1 ? hits == 1 : hits >= 2;
+    if (tokens.length == 1) {
+      return tokens.first.length >= 5 && hits == 1;
+    }
+    return hits >= 2;
   }
 }
 

@@ -18,10 +18,14 @@ class MihonExtensionService extends ChangeNotifier {
   /// Shared singleton used across Extensions, Content View, Stack, and Chapters.
   static final MihonExtensionService shared = MihonExtensionService();
 
+  static const String engineMihon = 'aniyomi';
+  static const String engineMangayomi = 'mangayomi';
+
   SharedPreferences? _prefs;
   bool _initialized = false;
   bool _initializing = false;
   String? _lastError;
+  String _activeEngine = engineMihon;
 
   final List<StreamSubscription<dynamic>> _rxSubs = [];
   final Map<String, String> _repoAliases = {};
@@ -34,6 +38,8 @@ class MihonExtensionService extends ChangeNotifier {
   bool get isInitialized => _initialized;
   bool get isInitializing => _initializing;
   String? get lastError => _lastError;
+  String get activeEngine => _activeEngine;
+  bool get isMangayomiEngine => _activeEngine == engineMangayomi;
   String? get defaultExtensionId => _defaultExtensionId;
   bool get dohEnabled => _dohEnabled;
   bool get clearCookiesOnExit => _clearCookiesOnExit;
@@ -70,23 +76,23 @@ class MihonExtensionService extends ChangeNotifier {
         _defaultExtensionId = decoded['defaultExtId'] as String?;
         _dohEnabled = decoded['doh'] as bool? ?? true;
         _clearCookiesOnExit = decoded['clearCookies'] as bool? ?? false;
+        final savedEngine = decoded['activeEngine'] as String?;
+        if (savedEngine == engineMihon || savedEngine == engineMangayomi) {
+          _activeEngine = savedEngine!;
+        }
       }
 
       await DartotsuExtensionBridge.init();
-      // Ensure Android uses Aniyomi/Mihon extension manager for manga APKs & repos.
-      await DartotsuExtensionBridge.extensions
-          .switchManager(ItemType.manga, 'aniyomi');
-      final mangaExt = _mangaExtension;
-      if (mangaExt != null) {
-        await mangaExt.ensureInitialized();
-        _bindStateStreams(mangaExt.state(ItemType.manga));
-        await mangaExt.initializeInstalled(ItemType.manga);
-        await mangaExt.fetchInstalledMangaExtensions();
-        if (mangaExt.loadRepos(ItemType.manga).isNotEmpty) {
-          unawaited(mangaExt.initializeAvailable(ItemType.manga));
-        }
-      }
       _initialized = true;
+
+      // Initialize both Mihon (aniyomi) and Mangayomi independently so if one
+      // engine fails (e.g. APK plugin download), the other still runs cleanly.
+      await _initEngine(engineMangayomi);
+      await _initEngine(engineMihon);
+
+      await DartotsuExtensionBridge.extensions
+          .switchManager(ItemType.manga, _activeEngine);
+      _rebindAllEngineStreams();
     } catch (e) {
       _lastError = e.toString();
     } finally {
@@ -95,19 +101,79 @@ class MihonExtensionService extends ChangeNotifier {
     }
   }
 
-  void _bindStateStreams(ExtensionState state) {
+  Future<void> _initEngine(String engineId) async {
+    final ext = _extensionFor(engineId);
+    if (ext == null) return;
+    try {
+      await ext.ensureInitialized();
+    } catch (e) {
+      _lastError ??= e.toString();
+    }
+    try {
+      await ext.initializeInstalled(ItemType.manga);
+    } catch (_) {}
+    try {
+      await ext.fetchInstalledMangaExtensions();
+    } catch (_) {}
+    try {
+      if (ext.loadRepos(ItemType.manga).isNotEmpty) {
+        unawaited(ext.initializeAvailable(ItemType.manga));
+      }
+    } catch (_) {}
+  }
+
+  Extension? _extensionFor(String engineId) {
+    if (!_initialized && !_initializing) return null;
+    try {
+      for (final m in DartotsuExtensionBridge.extensions.managers) {
+        if (m.id == engineId) return m;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void _rebindAllEngineStreams() {
     for (final sub in _rxSubs) {
       sub.cancel();
     }
     _rxSubs.clear();
-    _rxSubs.addAll([
-      state.installed.listen((_) => notifyListeners()),
-      state.available.listen((_) => notifyListeners()),
-      state.repos.listen((_) => notifyListeners()),
-      state.activeRepo.listen((_) => notifyListeners()),
-      state.loadingInstalled.listen((_) => notifyListeners()),
-      state.loadingAvailable.listen((_) => notifyListeners()),
-    ]);
+    for (final engineId in const [engineMihon, engineMangayomi]) {
+      final ext = _extensionFor(engineId);
+      if (ext == null) continue;
+      final state = ext.state(ItemType.manga);
+      _rxSubs.addAll([
+        state.installed.listen((_) => notifyListeners()),
+        state.available.listen((_) => notifyListeners()),
+        state.repos.listen((_) => notifyListeners()),
+        state.activeRepo.listen((_) => notifyListeners()),
+        state.loadingInstalled.listen((_) => notifyListeners()),
+        state.loadingAvailable.listen((_) => notifyListeners()),
+      ]);
+    }
+  }
+
+  Future<void> switchEngine(String engineId) async {
+    if (engineId != engineMihon && engineId != engineMangayomi) return;
+    if (_activeEngine == engineId && _initialized) return;
+    _activeEngine = engineId;
+    await _persistMeta();
+    if (_initialized) {
+      await DartotsuExtensionBridge.extensions
+          .switchManager(ItemType.manga, engineId);
+      await _initEngine(engineId);
+      _rebindAllEngineStreams();
+    }
+    notifyListeners();
+  }
+
+  Future<void> refreshInstalled() async {
+    if (!_initialized) {
+      await initialize();
+      return;
+    }
+    await _initEngine(engineMihon);
+    await _initEngine(engineMangayomi);
+    notifyListeners();
   }
 
   @override
@@ -122,7 +188,8 @@ class MihonExtensionService extends ChangeNotifier {
   Extension? get _mangaExtension {
     if (!_initialized && !_initializing) return null;
     try {
-      return DartotsuExtensionBridge.extensions[ItemType.manga];
+      return _extensionFor(_activeEngine) ??
+          DartotsuExtensionBridge.extensions[ItemType.manga];
     } catch (_) {
       return null;
     }
@@ -137,6 +204,25 @@ class MihonExtensionService extends ChangeNotifier {
   List<Source> get installedExtensions =>
       _mangaExtension?.state(ItemType.manga).installed.value ?? const [];
 
+  /// Combined installed extensions from both Mihon (`aniyomi`) and Mangayomi
+  /// engines so readers & trackers can use either seamlessly.
+  List<Source> get allInstalledExtensions {
+    final seen = <String>{};
+    final merged = <Source>[];
+    final orderedEngines = _activeEngine == engineMihon
+        ? const [engineMihon, engineMangayomi]
+        : const [engineMangayomi, engineMihon];
+    for (final eid in orderedEngines) {
+      final list =
+          _extensionFor(eid)?.state(ItemType.manga).installed.value ?? const [];
+      for (final s in list) {
+        final key = '${s.id ?? s.name ?? ''}_${s.lang ?? ''}';
+        if (seen.add(key)) merged.add(s);
+      }
+    }
+    return merged;
+  }
+
   List<Source> get availableExtensions =>
       _mangaExtension?.state(ItemType.manga).available.value ?? const [];
 
@@ -147,7 +233,7 @@ class MihonExtensionService extends ChangeNotifier {
   }
 
   Source? get activeDefaultSource {
-    final installed = installedExtensions
+    final installed = allInstalledExtensions
         .where((s) => !isExtensionDisabled(s.id ?? s.name ?? ''))
         .toList();
     if (installed.isEmpty) return null;
@@ -161,7 +247,7 @@ class MihonExtensionService extends ChangeNotifier {
 
   Source? sourceById(String? id) {
     if (id == null || id.isEmpty) return activeDefaultSource;
-    for (final s in installedExtensions) {
+    for (final s in allInstalledExtensions) {
       if ((s.id ?? s.name) == id) return s;
     }
     return activeDefaultSource;
@@ -197,14 +283,28 @@ class MihonExtensionService extends ChangeNotifier {
   }
 
   Future<bool> checkRepoHealth(String url) async {
-    try {
-      final resp = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 10));
-      return resp.statusCode >= 200 && resp.statusCode < 300;
-    } catch (_) {
-      return false;
+    final trimmed = url.trim();
+    final candidates = <String>[
+      trimmed,
+      if (!trimmed.endsWith('.json'))
+        '${trimmed.endsWith('/') ? trimmed : '$trimmed/'}index.min.json',
+      if (!trimmed.endsWith('.json'))
+        '${trimmed.endsWith('/') ? trimmed : '$trimmed/'}index.json',
+    ];
+    for (final candidate in candidates) {
+      try {
+        final resp = await http
+            .get(
+              Uri.parse(candidate),
+              headers: const {'User-Agent': AppConstants.userAgent},
+            )
+            .timeout(const Duration(seconds: 10));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          return true;
+        }
+      } catch (_) {}
     }
+    return false;
   }
 
   Future<void> removeRepo(
@@ -372,6 +472,7 @@ class MihonExtensionService extends ChangeNotifier {
     await _prefs!.setString(
       AppConstants.extensionSettingsKey,
       jsonEncode({
+        'activeEngine': _activeEngine,
         'repoAliases': _repoAliases,
         'pausedRepos': _pausedRepos.toList(),
         'disabledExt': _disabledExtensionIds.toList(),

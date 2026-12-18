@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -12,6 +13,8 @@ import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/mihon_extension_service.dart';
 import '../reader/chapters_screen.dart';
+import '../reader/reader_controller.dart';
+import '../reader/reader_screen.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_image.dart';
@@ -62,7 +65,31 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool _chaptersError = false;
   final MihonExtensionService _extService = MihonExtensionService.shared;
 
-  Future<void> _triggerLoadChapters() async {
+  int _nextUnreadChapterIndex(List<DEpisode> chapters, int chaptersRead) {
+    if (chapters.isEmpty) return 0;
+    final nums =
+        chapters.map((e) => double.tryParse(e.episodeNumber)).toList();
+    final firstNum = nums.first;
+    final lastNum = nums.last;
+    final isNewestFirst =
+        firstNum != null && lastNum != null && firstNum > lastNum;
+    if (chaptersRead <= 0) {
+      return isNewestFirst ? chapters.length - 1 : 0;
+    }
+    int? bestIdx;
+    double bestNum = double.infinity;
+    for (var i = 0; i < chapters.length; i++) {
+      final n = nums[i];
+      if (n != null && n > chaptersRead && n < bestNum) {
+        bestNum = n;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx != null) return bestIdx;
+    return isNewestFirst ? 0 : chapters.length - 1;
+  }
+
+  Future<void> _triggerLoadChapters({bool openReaderDirectly = false}) async {
     if (_fetchingChapters) return;
     setState(() {
       _fetchingChapters = true;
@@ -71,19 +98,42 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     try {
       await _extService.initialize();
       final tracked = widget.library.entryFor(widget.media.id);
-      final source = _extService.sourceById(tracked?.sourceExtensionId);
-      if (source == null) {
+      final preferred = _extService.sourceById(tracked?.sourceExtensionId);
+      final candidates = <Source>[
+        ?preferred,
+        for (final s in _extService.allInstalledExtensions)
+          if (!_extService.isExtensionDisabled(s.id ?? s.name ?? '') &&
+              (preferred == null ||
+                  (s.id ?? s.name) != (preferred.id ?? preferred.name)))
+            s,
+      ].take(4).toList();
+
+      if (candidates.isEmpty) {
         throw StateError('No extension source installed');
       }
-      final searchRes = await _extService.searchManga(source, widget.media.title);
-      if (searchRes.list.isEmpty) {
-        throw StateError('Title not found in extension');
+
+      Source? matchedSource;
+      List<DEpisode> chapters = const [];
+      for (final candidate in candidates) {
+        try {
+          final searchRes =
+              await _extService.searchManga(candidate, widget.media.title);
+          if (searchRes.list.isEmpty) continue;
+          final detail = await _extService.getMangaDetail(
+            candidate,
+            searchRes.list.first,
+          );
+          final eps = detail.episodes ?? const [];
+          if (eps.isNotEmpty) {
+            matchedSource = candidate;
+            chapters = eps;
+            break;
+          }
+        } catch (_) {}
       }
-      final detail =
-          await _extService.getMangaDetail(source, searchRes.list.first);
-      final chapters = detail.episodes ?? const [];
-      if (chapters.isEmpty) {
-        throw StateError('No chapters returned');
+
+      if (matchedSource == null || chapters.isEmpty) {
+        throw StateError('Title not found in installed extensions');
       }
       if (!mounted) return;
       final scope = MangrinShellScope.maybeOf(context);
@@ -91,21 +141,64 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         _fetchingChapters = false;
         _pullUpProgress = 0.0;
       });
-      await ChaptersScreen.open(
-        context,
-        media: widget.media,
-        library: widget.library,
-        chapters: chapters,
-        source: source,
-        prefs: scope?.prefs,
-      );
-    } catch (_) {
+      if (openReaderDirectly) {
+        final modeKey = scope?.prefs?.readerDefaultMode ?? 'webtoon';
+        final initialMode = switch (modeKey) {
+          'pagedLeftToRight' => ReaderMode.pagedLeftToRight,
+          'pagedRightToLeft' => ReaderMode.pagedRightToLeft,
+          _ => ReaderMode.webtoonVertical,
+        };
+        final ctrl = ReaderController(
+          source: matchedSource,
+          chapters: chapters,
+          initialChapterIndex:
+              _nextUnreadChapterIndex(chapters, tracked?.chaptersRead ?? 0),
+          initialMode: initialMode,
+          onChapterChanged: (ep) {
+            final numVal = int.tryParse(ep.episodeNumber) ?? 0;
+            if (numVal > 0 && widget.library.isTracked(widget.media.id)) {
+              final existing = widget.library.entryFor(widget.media.id);
+              if (existing != null && numVal > existing.chaptersRead) {
+                widget.library.upsertEntry(
+                  existing.copyWith(chaptersRead: numVal),
+                );
+              }
+            }
+          },
+        );
+        await ReaderScreen.open(
+          context,
+          title: widget.media.title,
+          controller: ctrl,
+        );
+      } else {
+        await ChaptersScreen.open(
+          context,
+          media: widget.media,
+          library: widget.library,
+          chapters: chapters,
+          source: matchedSource,
+          prefs: scope?.prefs,
+        );
+      }
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _fetchingChapters = false;
         _chaptersError = true;
         _pullUpProgress = 0.0;
       });
+      if (openReaderDirectly) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is StateError
+                  ? e.message
+                  : 'Unable to load chapters from extensions',
+            ),
+          ),
+        );
+      }
     }
   }
 
@@ -476,7 +569,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                         MangrinShellScope.maybeOf(context);
                                     if (scope != null) {
                                       scope.onOpenHomeFilter(genre: g);
-                                      Navigator.of(context).pop();
+                                      Navigator.of(context)
+                                          .popUntil((r) => r.isFirst);
                                     }
                                   },
                                 ),
@@ -493,7 +587,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                             MangrinShellScope.maybeOf(context);
                                         if (scope != null) {
                                           scope.onOpenHomeFilter(tag: t);
-                                          Navigator.of(context).pop();
+                                          Navigator.of(context)
+                                              .popUntil((r) => r.isFirst);
                                         }
                                       },
                                     ),
@@ -588,14 +683,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           child: _SnappedActionPill(
                             tracked: tracked,
                             onAddTap: () => _handleStackAction(tracked),
-                            onReadTap: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Reader coming in a future update'),
-                                  duration: Duration(seconds: 1),
-                                ),
-                              );
-                            },
+                            onReadTap: () =>
+                                _triggerLoadChapters(openReaderDirectly: true),
                           ),
                         ),
                         const SizedBox(height: 22),
@@ -720,14 +809,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                       child: _SnappedActionPill(
                         tracked: tracked,
                         onAddTap: () => _handleStackAction(tracked),
-                        onReadTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Reader coming in a future update'),
-                              duration: Duration(seconds: 1),
-                            ),
-                          );
-                        },
+                        onReadTap: () =>
+                            _triggerLoadChapters(openReaderDirectly: true),
                       ),
                     ),
                   ),

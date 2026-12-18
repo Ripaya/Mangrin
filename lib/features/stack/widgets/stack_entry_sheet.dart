@@ -93,6 +93,28 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
     _tags = [...widget.entry.customTags];
     _chapterController = TextEditingController(text: '$_chaptersRead');
     _notesController = TextEditingController(text: widget.entry.notes);
+    _hydrateFromAniList();
+  }
+
+  Future<void> _hydrateFromAniList() async {
+    final auth = widget.anilistAuth;
+    final mediaId = TrackingSyncService.parseAniListMediaId(widget.entry.id);
+    if (auth == null || !auth.isLoggedIn || mediaId == null) return;
+    final remote = await auth.fetchMediaListEntry(mediaId);
+    if (remote == null || !mounted) return;
+    setState(() {
+      _trackerStates['AniList'] = remote;
+      _startDate ??= remote.startDate;
+      _endDate ??= remote.endDate;
+      _rating ??= remote.rating;
+      if (_rereads == 0 && remote.rereads > 0) {
+        _rereads = remote.rereads;
+      }
+      if (_notesController.text.trim().isEmpty &&
+          remote.notes.trim().isNotEmpty) {
+        _notesController.text = remote.notes;
+      }
+    });
   }
 
   @override
@@ -201,7 +223,14 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
         targetService: 'Local',
       );
     }
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    final syncErr = widget.anilistAuth?.lastError;
+    if (syncErr != null && syncErr.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(syncErr)),
+      );
+    }
+    Navigator.of(context).pop();
   }
 
   Future<void> _remove() async {
@@ -506,28 +535,81 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
                   Row(
                     children: [
                       Expanded(
-                        child: OutlinedButton.icon(
+                        child: OutlinedButton(
                           onPressed: () => _pickDate(isStart: true),
-                          icon: const Icon(Icons.event_rounded, size: 16),
-                          label: Text(
-                            _startDate == null
-                                ? 'Start Date'
-                                : _startDate!.toIso8601String().split('T').first,
-                            style: const TextStyle(fontSize: 12),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.event_rounded, size: 16),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _startDate == null
+                                      ? 'Start Date'
+                                      : _startDate!
+                                          .toIso8601String()
+                                          .split('T')
+                                          .first,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              if (_startDate != null)
+                                GestureDetector(
+                                  onTap: () =>
+                                      setState(() => _startDate = null),
+                                  child: const Icon(Icons.close_rounded,
+                                      size: 15),
+                                ),
+                            ],
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: OutlinedButton.icon(
+                        child: OutlinedButton(
                           onPressed: () => _pickDate(isStart: false),
-                          icon: const Icon(Icons.event_available_rounded,
-                              size: 16),
-                          label: Text(
-                            _endDate == null
-                                ? 'End Date'
-                                : _endDate!.toIso8601String().split('T').first,
-                            style: const TextStyle(fontSize: 12),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.event_available_rounded,
+                                  size: 16),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _endDate == null
+                                      ? 'End Date'
+                                      : _endDate!
+                                          .toIso8601String()
+                                          .split('T')
+                                          .first,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              if (_endDate != null)
+                                GestureDetector(
+                                  onTap: () => setState(() => _endDate = null),
+                                  child: const Icon(Icons.close_rounded,
+                                      size: 15),
+                                ),
+                            ],
                           ),
                         ),
                       ),
