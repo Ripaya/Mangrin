@@ -1,0 +1,536 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../core/theme/mangrin_theme.dart';
+import '../../../core/utils/text_utils.dart';
+import '../../../data/models/news_item.dart';
+import '../../../data/models/publishing_status.dart';
+import '../../../data/models/tracked_entry.dart';
+import '../../shell/widgets/brand_primitives.dart';
+
+/// A single story slide (either an AniList metadata update or a MAL RSS news item).
+class StoryPanel {
+  const StoryPanel.update({
+    required this.updateText,
+  })  : isNews = false,
+        news = null;
+
+  const StoryPanel.news({
+    required NewsItem this.news,
+  })  : isNews = true,
+        updateText = null;
+
+  final bool isNews;
+  final String? updateText;
+  final NewsItem? news;
+}
+
+/// Story bundle for one tracked Stack item, ranked by total updates + news count.
+class StoryBundle {
+  const StoryBundle({
+    required this.entry,
+    required this.panels,
+  });
+
+  final TrackedEntry entry;
+  final List<StoryPanel> panels;
+
+  int get activityCount => panels.length;
+
+  /// Builds ranked bundles: AniList updates first, then matching MAL RSS news.
+  static List<StoryBundle> buildFrom({
+    required List<TrackedEntry> stackEntries,
+    required List<NewsItem> newsFeed,
+  }) {
+    final bundles = <StoryBundle>[];
+
+    for (final entry in stackEntries) {
+      final panels = <StoryPanel>[];
+      final media = entry.media;
+
+      // 1. AniList-sourced updates first.
+      if (media.publishingStatus == PublishingStatus.releasing) {
+        panels.add(
+          StoryPanel.update(
+            updateText: media.totalChapters != null
+                ? 'Releasing • ${media.totalChapters} Chapters • Ch. ${entry.chaptersRead} Read'
+                : 'Currently Releasing • Ch. ${entry.chaptersRead} Read',
+          ),
+        );
+      } else {
+        panels.add(
+          StoryPanel.update(
+            updateText: media.totalChapters != null
+                ? '${media.publishingStatus.label} • ${media.totalChapters} Chapters'
+                : '${media.publishingStatus.label} • Ch. ${entry.chaptersRead} Read',
+          ),
+        );
+      }
+
+      if (media.averageScore != null) {
+        panels.add(
+          StoryPanel.update(
+            updateText:
+                'AniList Score ${media.averageScore!.toStringAsFixed(1)} • ${media.format.label}',
+          ),
+        );
+      }
+
+      // 2. MAL RSS news items matching this title (or general manga news fallback for top items).
+      final tokens = _titleTokens(media.title, media.subtitle);
+      final matchedNews = newsFeed.where((n) {
+        final hay = '${n.title} ${n.summary}'.toLowerCase();
+        return tokens.any((t) => hay.contains(t));
+      }).toList();
+
+      for (final news in matchedNews.take(4)) {
+        panels.add(StoryPanel.news(news: news));
+      }
+
+      bundles.add(StoryBundle(entry: entry, panels: panels));
+    }
+
+    bundles.sort((a, b) => b.activityCount.compareTo(a.activityCount));
+    return bundles;
+  }
+
+  static List<String> _titleTokens(String title, String? subtitle) {
+    final combined = '$title ${subtitle ?? ''}'.toLowerCase();
+    return combined
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((w) => w.length >= 4)
+        .toSet()
+        .toList();
+  }
+}
+
+/// Full-screen Instagram-style story viewer for Stack updates & MAL RSS news.
+class StoryViewerScreen extends StatefulWidget {
+  const StoryViewerScreen({
+    super.key,
+    required this.bundles,
+    required this.initialBundleIndex,
+  });
+
+  final List<StoryBundle> bundles;
+  final int initialBundleIndex;
+
+  static Future<void> open(
+    BuildContext context, {
+    required List<StoryBundle> bundles,
+    required int initialIndex,
+  }) {
+    return Navigator.of(context).push<void>(
+      PageRouteBuilder<void>(
+        opaque: false,
+        pageBuilder: (_, _, _) => StoryViewerScreen(
+          bundles: bundles,
+          initialBundleIndex: initialIndex,
+        ),
+        transitionsBuilder: (_, anim, _, child) =>
+            FadeTransition(opacity: anim, child: child),
+      ),
+    );
+  }
+
+  @override
+  State<StoryViewerScreen> createState() => _StoryViewerScreenState();
+}
+
+class _StoryViewerScreenState extends State<StoryViewerScreen>
+    with TickerProviderStateMixin {
+  late int _bundleIndex;
+  int _panelIndex = 0;
+  late final AnimationController _progressController;
+  late final AnimationController _squiggleController;
+  bool _paused = false;
+
+  StoryBundle get _currentBundle => widget.bundles[_bundleIndex];
+  StoryPanel get _currentPanel => _currentBundle.panels[_panelIndex];
+
+  @override
+  void initState() {
+    super.initState();
+    _bundleIndex = widget.initialBundleIndex.clamp(0, widget.bundles.length - 1);
+    _progressController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 5),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          _nextPanel();
+        }
+      });
+
+    _squiggleController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2000),
+    )..repeat();
+
+    _progressController.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _progressController.dispose();
+    _squiggleController.dispose();
+    super.dispose();
+  }
+
+  void _nextPanel() {
+    if (!mounted) return;
+    if (_panelIndex + 1 < _currentBundle.panels.length) {
+      setState(() => _panelIndex++);
+      _progressController.forward(from: 0);
+    } else if (_bundleIndex + 1 < widget.bundles.length) {
+      setState(() {
+        _bundleIndex++;
+        _panelIndex = 0;
+      });
+      _progressController.forward(from: 0);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  void _prevPanel() {
+    if (!mounted) return;
+    if (_panelIndex > 0) {
+      setState(() => _panelIndex--);
+      _progressController.forward(from: 0);
+    } else if (_bundleIndex > 0) {
+      setState(() {
+        _bundleIndex--;
+        _panelIndex = widget.bundles[_bundleIndex].panels.length - 1;
+      });
+      _progressController.forward(from: 0);
+    } else {
+      _progressController.forward(from: 0);
+    }
+  }
+
+  void _setPaused(bool pause) {
+    if (_paused == pause) return;
+    setState(() => _paused = pause);
+    if (pause) {
+      _progressController.stop();
+    } else {
+      _progressController.forward();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    final media = _currentBundle.entry.media;
+    final bgImage = (media.bannerUrl != null && media.bannerUrl!.isNotEmpty)
+        ? media.bannerUrl!
+        : media.coverUrl;
+    final topInset = MediaQuery.paddingOf(context).top;
+    const curveRadius = 26.0;
+
+    return Scaffold(
+      backgroundColor: colors.background,
+      body: GestureDetector(
+        onLongPressStart: (_) => _setPaused(true),
+        onLongPressEnd: (_) => _setPaused(false),
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) > 280) {
+            Navigator.of(context).pop();
+          }
+        },
+        onTapUp: (details) {
+          final width = MediaQuery.sizeOf(context).width;
+          if (details.globalPosition.dx < width * 0.35) {
+            _prevPanel();
+          } else {
+            _nextPanel();
+          }
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Very blurred banner/cover background
+            if (bgImage != null && bgImage.isNotEmpty)
+              ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                child: Image.network(
+                  bgImage,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) =>
+                      Container(color: colors.surfaceElevated),
+                ),
+              )
+            else
+              Container(color: colors.surfaceElevated),
+            Container(
+              color: Colors.black.withValues(alpha: 0.56),
+            ),
+
+            // Story Body (Updates first, then News)
+            Positioned.fill(
+              top: topInset + 110,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+                  child: _currentPanel.isNews
+                      ? _NewsPanelBody(news: _currentPanel.news!)
+                      : _UpdatePanelBody(text: _currentPanel.updateText ?? ''),
+                ),
+              ),
+            ),
+
+            // Top tertiary inverted-curve area (progress bars + name + Stack category)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: CustomPaint(
+                painter: InvertedCapsulePainter(
+                  color: colors.tertiary,
+                  curveRadius: curveRadius,
+                ),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    topInset + 10,
+                    16,
+                    curveRadius + 14,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Progress bars row
+                      Row(
+                        children: List.generate(
+                          _currentBundle.panels.length,
+                          (i) {
+                            final panel = _currentBundle.panels[i];
+                            return Expanded(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 2.5),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: AnimatedBuilder(
+                                        animation: _progressController,
+                                        builder: (context, _) {
+                                          final value = i < _panelIndex
+                                              ? 1.0
+                                              : i == _panelIndex
+                                                  ? _progressController.value
+                                                  : 0.0;
+                                          return LinearProgressIndicator(
+                                            value: value,
+                                            minHeight: 3.5,
+                                            backgroundColor: colors.onBackground
+                                                .withValues(alpha: 0.25),
+                                            color: colors.primary,
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                    if (panel.isNews) ...[
+                                      const SizedBox(height: 2),
+                                      LayoutBuilder(
+                                        builder: (context, constraints) {
+                                          return AnimatedBuilder(
+                                            animation: _squiggleController,
+                                            builder: (context, _) {
+                                              return CustomPaint(
+                                                size: Size(
+                                                    constraints.maxWidth, 6),
+                                                painter: SquiggleWavePainter(
+                                                  startX: 0,
+                                                  endX: constraints.maxWidth,
+                                                  phase: _squiggleController
+                                                          .value *
+                                                      2 *
+                                                      math.pi,
+                                                  color: colors.secondary,
+                                                  strokeWidth: 1.6,
+                                                  amplitude: 1.5,
+                                                  cycles: 4,
+                                                ),
+                                              );
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ] else
+                                      const SizedBox(height: 8),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  media.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.onBackground,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  _currentBundle.entry.status.label,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.onBackground
+                                        .withValues(alpha: 0.62),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: Icon(
+                              Icons.close_rounded,
+                              color: colors.onBackground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UpdatePanelBody extends StatelessWidget {
+  const _UpdatePanelBody({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 26,
+          fontWeight: FontWeight.w800,
+          height: 1.25,
+        ),
+      ),
+    );
+  }
+}
+
+class _NewsPanelBody extends StatelessWidget {
+  const _NewsPanelBody({required this.news});
+  final NewsItem news;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (news.imageUrl != null && news.imageUrl!.isNotEmpty) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: Image.network(
+                  news.imageUrl!,
+                  height: 190,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+              const SizedBox(height: 18),
+            ],
+            Text(
+              news.title,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                height: 1.22,
+              ),
+            ),
+            if (news.summary.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                news.summary,
+                maxLines: 5,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.85),
+                  fontSize: 14.5,
+                  height: 1.5,
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Text(
+                  TextUtils.formatRelativeTime(news.publishedAt),
+                  style: TextStyle(
+                    color: colors.secondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                Material(
+                  color: colors.primary,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    onTap: () => launchUrl(
+                      Uri.parse(news.url),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                    customBorder: const CircleBorder(),
+                    child: const SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Icon(
+                        Icons.open_in_new_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

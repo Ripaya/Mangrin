@@ -12,6 +12,13 @@ abstract interface class MetadataSource {
     int perPage = 24,
   });
 
+  Future<List<MediaItem>> fetchSorted({
+    required List<String> sort,
+    MediaFormat? formatFilter,
+    int page = 1,
+    int perPage = 24,
+  });
+
   Future<List<MediaItem>> search(
     String query, {
     MediaFormat? formatFilter,

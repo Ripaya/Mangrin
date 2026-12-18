@@ -36,6 +36,25 @@ class MetadataRepository {
     return items;
   }
 
+  Future<List<MediaItem>> fetchSorted({
+    required List<String> sort,
+    int perPage = 24,
+    MediaFormat? formatFilter,
+    bool forceRefresh = false,
+  }) async {
+    final key = 'sorted:${sort.join(',')}:${formatFilter?.name ?? 'all'}:$perPage';
+    if (!forceRefresh && _cache.containsKey(key)) {
+      return _cache[key]!;
+    }
+    final items = await _activeSource.fetchSorted(
+      sort: sort,
+      formatFilter: formatFilter,
+      perPage: perPage,
+    );
+    _cache[key] = items;
+    return items;
+  }
+
   Future<List<MediaItem>> search(
     String query, {
     MediaFormat? formatFilter,

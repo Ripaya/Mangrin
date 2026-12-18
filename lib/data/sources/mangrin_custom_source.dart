@@ -30,6 +30,18 @@ class MangrinCustomSource implements MetadataSource {
   }
 
   @override
+  Future<List<MediaItem>> fetchSorted({
+    required List<String> sort,
+    MediaFormat? formatFilter,
+    int page = 1,
+    int perPage = 24,
+  }) async {
+    throw UnimplementedError(
+      'Mangrin custom service is scheduled for a post-alpha release.',
+    );
+  }
+
+  @override
   Future<List<MediaItem>> search(
     String query, {
     MediaFormat? formatFilter,

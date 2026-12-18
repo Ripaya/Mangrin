@@ -12,6 +12,7 @@ class MediaItem {
     this.subtitle,
     this.totalChapters,
     this.coverUrl,
+    this.bannerUrl,
     this.genres = const [],
     this.averageScore,
     this.synopsis,
@@ -26,6 +27,7 @@ class MediaItem {
   final PublishingStatus publishingStatus;
   final int? totalChapters;
   final String? coverUrl;
+  final String? bannerUrl;
   final List<String> genres;
   final double? averageScore;
   final String? synopsis;
@@ -75,6 +77,7 @@ class MediaItem {
       publishingStatus: PublishingStatus.fromKey(json['status'] as String?),
       totalChapters: json['chapters'] as int?,
       coverUrl: (cover?['large'] ?? cover?['medium']) as String?,
+      bannerUrl: json['bannerImage'] as String?,
       genres: genres,
       averageScore: rawScore != null ? rawScore / 10.0 : null,
       synopsis: (json['description'] as String?)?.trim(),
@@ -93,6 +96,7 @@ class MediaItem {
           PublishingStatus.fromKey(json['publishingStatus'] as String?),
       totalChapters: json['totalChapters'] as int?,
       coverUrl: json['coverUrl'] as String?,
+      bannerUrl: json['bannerUrl'] as String?,
       genres: (json['genres'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -112,6 +116,7 @@ class MediaItem {
       'publishingStatus': publishingStatus.name,
       'totalChapters': totalChapters,
       'coverUrl': coverUrl,
+      'bannerUrl': bannerUrl,
       'genres': genres,
       'averageScore': averageScore,
       'synopsis': synopsis,
@@ -127,6 +132,7 @@ class MediaItem {
     int? totalChapters,
     bool clearTotalChapters = false,
     String? coverUrl,
+    String? bannerUrl,
     List<String>? genres,
     double? averageScore,
     String? synopsis,
@@ -142,6 +148,7 @@ class MediaItem {
       totalChapters:
           clearTotalChapters ? null : (totalChapters ?? this.totalChapters),
       coverUrl: coverUrl ?? this.coverUrl,
+      bannerUrl: bannerUrl ?? this.bannerUrl,
       genres: genres ?? this.genres,
       averageScore: averageScore ?? this.averageScore,
       synopsis: synopsis ?? this.synopsis,

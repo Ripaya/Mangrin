@@ -35,6 +35,7 @@ class AniListSource implements MetadataSource {
     genres
     description(asHtml: false)
     siteUrl
+    bannerImage
     coverImage {
       large
       medium
@@ -74,12 +75,27 @@ class AniListSource implements MetadataSource {
     int page = 1,
     int perPage = 24,
   }) {
+    return fetchSorted(
+      sort: const ['TRENDING_DESC', 'POPULARITY_DESC'],
+      formatFilter: formatFilter,
+      page: page,
+      perPage: perPage,
+    );
+  }
+
+  @override
+  Future<List<MediaItem>> fetchSorted({
+    required List<String> sort,
+    MediaFormat? formatFilter,
+    int page = 1,
+    int perPage = 24,
+  }) {
     return _executeQuery(
       variables: _buildVariables(
         page: page,
         perPage: perPage,
         formatFilter: formatFilter,
-        sort: const ['TRENDING_DESC', 'POPULARITY_DESC'],
+        sort: sort,
       ),
     );
   }
