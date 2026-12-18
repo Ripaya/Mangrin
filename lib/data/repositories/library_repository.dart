@@ -16,10 +16,12 @@ class LibraryRepository extends ChangeNotifier {
 
   SharedPreferences? _prefs;
   List<TrackedEntry> _entries = [];
+  List<String> _customCategories = [];
   ThemeMode _themeMode = ThemeMode.system;
   bool _isLoaded = false;
 
   List<TrackedEntry> get entries => List.unmodifiable(_entries);
+  List<String> get customCategories => List.unmodifiable(_customCategories);
   ThemeMode get themeMode => _themeMode;
   bool get isLoaded => _isLoaded;
 
@@ -33,7 +35,7 @@ class LibraryRepository extends ChangeNotifier {
       .toList();
 
   List<String> get allCustomTags {
-    final set = <String>{};
+    final set = <String>{..._customCategories};
     for (final entry in _entries) {
       set.addAll(entry.customTags);
     }
@@ -54,6 +56,12 @@ class LibraryRepository extends ChangeNotifier {
       } catch (_) {
         _entries = [];
       }
+    }
+
+    final rawCategories =
+        _prefs!.getStringList(AppConstants.customCategoriesKey);
+    if (rawCategories != null) {
+      _customCategories = rawCategories;
     }
 
     final rawTheme = _prefs!.getString(AppConstants.themeStorageKey);
@@ -80,6 +88,37 @@ class LibraryRepository extends ChangeNotifier {
     if (status == null) return _entries.length;
     return _entries.where((e) => e.status == status).length;
   }
+
+  Future<void> addCustomCategory(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || _customCategories.contains(trimmed)) return;
+    _customCategories = [..._customCategories, trimmed]..sort();
+    notifyListeners();
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setStringList(
+      AppConstants.customCategoriesKey,
+      _customCategories,
+    );
+  }
+
+  Future<void> toggleCustomCategoryForEntry(
+    String mediaId,
+    String category,
+  ) async {
+    final existing = entryFor(mediaId);
+    if (existing == null) return;
+    await addCustomCategory(category);
+    final tags = [...existing.customTags];
+    if (tags.contains(category)) {
+      tags.remove(category);
+    } else {
+      tags.add(category);
+    }
+    await upsertEntry(existing.copyWith(customTags: tags));
+  }
+
+  int countForCustomTag(String tag) =>
+      _entries.where((e) => e.customTags.contains(tag)).length;
 
   Future<void> cycleThemeMode(Brightness platformBrightness) async {
     final isCurrentlyDark = _themeMode == ThemeMode.dark ||

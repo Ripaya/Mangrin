@@ -12,5 +12,6 @@ class AppConstants {
       'https://myanimelist.net/rss/featured.xml';
 
   static const String libraryStorageKey = 'mangrin_library_v1';
+  static const String customCategoriesKey = 'mangrin_custom_categories_v1';
   static const String themeStorageKey = 'mangrin_theme_mode_v1';
 }

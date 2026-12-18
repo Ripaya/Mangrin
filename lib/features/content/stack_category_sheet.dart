@@ -7,8 +7,8 @@ import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/library_repository.dart';
 
-/// Curved modal sheet asking which Stack category a title belongs to.
-class StackCategorySheet extends StatelessWidget {
+/// Curved modal sheet asking which Stack status and/or custom category a title belongs to.
+class StackCategorySheet extends StatefulWidget {
   const StackCategorySheet({
     super.key,
     required this.media,
@@ -25,6 +25,7 @@ class StackCategorySheet extends StatelessWidget {
   }) {
     return showModalBottomSheet<ReadingStatus>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       useSafeArea: true,
       builder: (_) => StackCategorySheet(media: media, library: library),
@@ -32,12 +33,64 @@ class StackCategorySheet extends StatelessWidget {
   }
 
   @override
+  State<StackCategorySheet> createState() => _StackCategorySheetState();
+}
+
+class _StackCategorySheetState extends State<StackCategorySheet> {
+  final _newCatController = TextEditingController();
+  bool _creatingCategory = false;
+
+  @override
+  void dispose() {
+    _newCatController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _selectStatus(ReadingStatus status) async {
+    final existing = widget.library.entryFor(widget.media.id);
+    if (existing != null) {
+      await widget.library.upsertEntry(existing.copyWith(status: status));
+    } else {
+      await widget.library.trackMedia(widget.media, status: status);
+    }
+    if (mounted) {
+      Navigator.of(context).pop(status);
+    }
+  }
+
+  Future<void> _toggleCustomCategory(String category) async {
+    final existing = widget.library.entryFor(widget.media.id);
+    if (existing == null) {
+      await widget.library.trackMedia(
+        widget.media,
+        status: ReadingStatus.reading,
+        customTags: [category],
+      );
+      await widget.library.addCustomCategory(category);
+    } else {
+      await widget.library
+          .toggleCustomCategoryForEntry(widget.media.id, category);
+    }
+  }
+
+  Future<void> _createAndAssign() async {
+    final name = _newCatController.text.trim();
+    if (name.isEmpty) return;
+    await widget.library.addCustomCategory(name);
+    await _toggleCustomCategory(name);
+    _newCatController.clear();
+    if (mounted) {
+      setState(() => _creatingCategory = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final existing = library.entryFor(media.id);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
@@ -52,90 +105,177 @@ class StackCategorySheet extends StatelessWidget {
                 width: 1,
               ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colors.tertiary.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  media.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: colors.onBackground,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  existing != null ? 'Move in Stack' : 'Add to Stack',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: colors.tertiary,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: ReadingStatus.values.map((status) {
-                    final selected = existing?.status == status;
-                    return InkWell(
-                      onTap: () async {
-                        if (existing != null) {
-                          await library.upsertEntry(
-                            existing.copyWith(status: status),
-                          );
-                        } else {
-                          await library.trackMedia(media, status: status);
-                        }
-                        if (context.mounted) {
-                          Navigator.of(context).pop(status);
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? colors.primary
-                              : colors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: selected
-                                ? colors.primary
-                                : colors.tertiary.withValues(alpha: 0.25),
-                          ),
-                        ),
-                        child: Text(
-                          status.label,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color:
-                                selected ? Colors.white : colors.onBackground,
+            child: ListenableBuilder(
+              listenable: widget.library,
+              builder: (context, _) {
+                final existing = widget.library.entryFor(widget.media.id);
+                final customTags = widget.library.allCustomTags;
+
+                return SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: colors.tertiary.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(2),
                           ),
                         ),
                       ),
-                    );
-                  }).toList(),
-                ),
-              ],
+                      const SizedBox(height: 14),
+                      Text(
+                        widget.media.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: ReadingStatus.values.map((status) {
+                          final selected = existing?.status == status;
+                          return InkWell(
+                            onTap: () => _selectStatus(status),
+                            borderRadius: BorderRadius.circular(999),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? colors.primary
+                                    : colors.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: selected
+                                      ? colors.primary
+                                      : colors.tertiary.withValues(alpha: 0.25),
+                                ),
+                              ),
+                              child: Text(
+                                status.label,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: selected
+                                      ? Colors.white
+                                      : colors.onBackground,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ...customTags.map((tag) {
+                            final active =
+                                existing?.customTags.contains(tag) ?? false;
+                            return InkWell(
+                              onTap: () => _toggleCustomCategory(tag),
+                              borderRadius: BorderRadius.circular(999),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? colors.secondary
+                                      : colors.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: active
+                                        ? colors.secondary
+                                        : colors.tertiary
+                                            .withValues(alpha: 0.25),
+                                  ),
+                                ),
+                                child: Text(
+                                  '#$tag',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.onBackground,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
+                          InkWell(
+                            onTap: () => setState(
+                              () => _creatingCategory = !_creatingCategory,
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: colors.primary.withValues(alpha: 0.4),
+                                ),
+                              ),
+                              child: Text(
+                                '+ New Category',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.primary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_creatingCategory) ...[
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _newCatController,
+                                autofocus: true,
+                                onSubmitted: (_) => _createAndAssign(),
+                                decoration: const InputDecoration(
+                                  hintText: 'Category name',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: _createAndAssign,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: colors.primary,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              child: const Text('Add'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ),

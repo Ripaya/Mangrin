@@ -41,48 +41,61 @@ class StoryBundle {
 
   int get activityCount => panels.length;
 
-  /// Builds ranked bundles: AniList updates first, then matching MAL RSS news.
+  static const Duration updateExpiry = Duration(hours: 36);
+  static const Duration newsExpiry = Duration(hours: 50);
+
+  /// Builds ranked bundles: AniList updates (<=36h) first, then MAL RSS news (<=50h).
+  /// Entries with zero unexpired panels are omitted.
   static List<StoryBundle> buildFrom({
     required List<TrackedEntry> stackEntries,
     required List<NewsItem> newsFeed,
+    DateTime? now,
   }) {
+    final reference = now ?? DateTime.now();
     final bundles = <StoryBundle>[];
 
     for (final entry in stackEntries) {
       final panels = <StoryPanel>[];
       final media = entry.media;
 
-      // 1. AniList-sourced updates first.
-      if (media.publishingStatus == PublishingStatus.releasing) {
-        panels.add(
-          StoryPanel.update(
-            updateText: media.totalChapters != null
-                ? 'Releasing • ${media.totalChapters} Chapters • Ch. ${entry.chaptersRead} Read'
-                : 'Currently Releasing • Ch. ${entry.chaptersRead} Read',
-          ),
-        );
-      } else {
-        panels.add(
-          StoryPanel.update(
-            updateText: media.totalChapters != null
-                ? '${media.publishingStatus.label} • ${media.totalChapters} Chapters'
-                : '${media.publishingStatus.label} • Ch. ${entry.chaptersRead} Read',
-          ),
-        );
+      // 1. AniList-sourced updates first (expire after 36 hours).
+      final updateAge = reference.difference(entry.updatedAt);
+      if (updateAge <= updateExpiry && !updateAge.isNegative) {
+        if (media.publishingStatus == PublishingStatus.releasing) {
+          panels.add(
+            StoryPanel.update(
+              updateText: media.totalChapters != null
+                  ? 'Releasing • ${media.totalChapters} Chapters • Ch. ${entry.chaptersRead} Read'
+                  : 'Currently Releasing • Ch. ${entry.chaptersRead} Read',
+            ),
+          );
+        } else {
+          panels.add(
+            StoryPanel.update(
+              updateText: media.totalChapters != null
+                  ? '${media.publishingStatus.label} • ${media.totalChapters} Chapters'
+                  : '${media.publishingStatus.label} • Ch. ${entry.chaptersRead} Read',
+            ),
+          );
+        }
+
+        if (media.averageScore != null) {
+          panels.add(
+            StoryPanel.update(
+              updateText:
+                  'AniList Score ${media.averageScore!.toStringAsFixed(1)} • ${media.format.label}',
+            ),
+          );
+        }
       }
 
-      if (media.averageScore != null) {
-        panels.add(
-          StoryPanel.update(
-            updateText:
-                'AniList Score ${media.averageScore!.toStringAsFixed(1)} • ${media.format.label}',
-          ),
-        );
-      }
-
-      // 2. MAL RSS news items matching this title (or general manga news fallback for top items).
+      // 2. MAL RSS news items matching this title (expire after 50 hours).
       final tokens = _titleTokens(media.title, media.subtitle);
       final matchedNews = newsFeed.where((n) {
+        final pub = n.publishedAt;
+        if (pub == null) return false;
+        final newsAge = reference.difference(pub);
+        if (newsAge > newsExpiry || newsAge.isNegative) return false;
         final hay = '${n.title} ${n.summary}'.toLowerCase();
         return tokens.any((t) => hay.contains(t));
       }).toList();
@@ -91,7 +104,9 @@ class StoryBundle {
         panels.add(StoryPanel.news(news: news));
       }
 
-      bundles.add(StoryBundle(entry: entry, panels: panels));
+      if (panels.isNotEmpty) {
+        bundles.add(StoryBundle(entry: entry, panels: panels));
+      }
     }
 
     bundles.sort((a, b) => b.activityCount.compareTo(a.activityCount));

@@ -178,12 +178,12 @@ class _HomeTabViewState extends State<HomeTabView> {
                       stackEntries: widget.library.entries,
                       newsFeed: _newsFeed,
                     );
-                    if (bundles.isEmpty) {
-                      return const SizedBox.shrink();
-                    }
                     return Padding(
                       padding: const EdgeInsets.only(top: 22),
-                      child: StoryUpdatesStrip(bundles: bundles),
+                      child: StoryUpdatesStrip(
+                        bundles: bundles,
+                        hasStackContent: widget.library.entries.isNotEmpty,
+                      ),
                     );
                   },
                 ),

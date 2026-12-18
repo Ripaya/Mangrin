@@ -17,11 +17,11 @@
 - [x] Define UI scope & semantic `MangrinColors` token system (`primary`, `secondary`, `tertiary`, `background`, `onBackground`) + bundled **Nunito** font (`assets/fonts/`)
 - [x] Build inverted-curve collapsing `MangrinSliverHeader` + scroll-hiding frosted capsule `MangrinFloatingNavBar` (`Home`, `Stack`, `You`)
 - [x] Build **Home** tab:
-  - [x] Shuffled Recommendation Banner Carousel (banner/cover fallback, rating/status/chapters, "Show more" description popup, top-right opaque `+` Stack category picker, tap -> `ContentDetailScreen`)
-  - [x] Instagram-Story-Style Updates & News Squircle Strip (ranked by activity count) + Full Story Viewer (inverted-curve `tertiary` top bar, `onBackground`/`primary` progress bars, squiggling `secondary` underline on MAL RSS news panels, blurred banner background, AniList updates first then MAL RSS news)
-  - [x] Netflix-style Top 10 horizontal strip + Full Top 50 `RankingsScreen` (header morphing to `Rankings`, in-ranking search, Top 3 showcase carousel, `#4`–`#50` list, invisible edge-hold quick-jump slider on both sides)
+  - [x] Shuffled Recommendation Banner Carousel (banner/cover fallback, rating/status/chapters, "Show more" description popup, top-right opaque `+` Stack category & custom-category picker, tap -> `ContentDetailScreen`)
+  - [x] Instagram-Story-Style `Updates & News` Squircle Strip (always visible with `"You have nothing in your stack"` / `"No new Updates or News to check"` prompts; 36h update & 50h news auto-expiration) + Full Story Viewer
+  - [x] Netflix-style `Top 10` horizontal strip + Full Top 50 `RankingsScreen` (header morphing to `Rankings`, in-ranking search, Top 3 showcase carousel, `#4`–`#50` list, invisible edge-hold quick-jump slider on both sides)
   - [x] Expandable inline exposure lists (`Famous`, `Best`, `New`) with `"Show more"` downward expansion
-- [ ] Design & wire **Stack** tab interior (tracked manga/manhwa/webtoons/comics management, categories, quick progress)
+- [x] Design & wire **Stack** tab (`StackTabView`, status & custom category pills, format filters, `+1` chapter bump, `StackEntrySheet`, `StackManualAddSheet`)
 - [ ] Design & wire **You** tab interior (settings, theme toggle, JSON backup/export, future account management)
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service)

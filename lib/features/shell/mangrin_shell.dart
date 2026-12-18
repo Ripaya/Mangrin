@@ -10,6 +10,7 @@ import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
 import '../content/content_detail_screen.dart';
 import '../home/home_tab_view.dart';
+import '../stack/stack_tab_view.dart';
 import 'widgets/mangrin_floating_nav_bar.dart';
 import 'widgets/mangrin_header.dart';
 
@@ -78,6 +79,11 @@ class _MangrinShellState extends State<MangrinShell> {
           onSearchTap: _openGlobalSearch,
         );
       case MangrinTab.stack:
+        return StackTabView(
+          key: const ValueKey(MangrinTab.stack),
+          library: widget.library,
+          onSearchTap: _openGlobalSearch,
+        );
       case MangrinTab.you:
         return _PlaceholderTabCanvas(
           key: ValueKey(_currentTab),

@@ -26,11 +26,16 @@ lib/
     │   ├── home_tab_view.dart                # Home tab orchestrator
     │   └── widgets/
     │       ├── home_banner_carousel.dart     # Shuffled recommendation carousel + opaque '+' Stack button
-    │       ├── story_updates_strip.dart      # Squircle Stack updates & news strip
-    │       ├── story_viewer_screen.dart      # Full-screen story viewer (AniList updates + MAL RSS news)
+    │       ├── story_updates_strip.dart      # Squircle Stack updates & news strip + empty/no-new prompts
+    │       ├── story_viewer_screen.dart      # Full-screen story viewer (36h updates + 50h MAL RSS news)
     │       ├── rankings_strip.dart           # Netflix-style Top 10 strip
     │       ├── rankings_screen.dart          # Full Top 50 Rankings + morphed header + edge-hold slider
     │       └── expandable_media_section.dart # Inline expandable Famous / Best / New lists
+    ├── stack/
+    │   ├── stack_tab_view.dart               # Stack tab (statuses, custom categories, formats, +1)
+    │   └── widgets/
+    │       ├── stack_entry_sheet.dart        # Frosted curved entry editor
+    │       └── stack_manual_add_sheet.dart   # Manual Comic / Webtoon / Manga entry sheet
     └── content/
         ├── content_detail_screen.dart        # Full Content View screen
         └── stack_category_sheet.dart         # Stack category picker modal
