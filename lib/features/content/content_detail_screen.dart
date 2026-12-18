@@ -8,11 +8,11 @@ import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
-import '../../data/models/reading_status.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/library_repository.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_image.dart';
+import '../stack/widgets/stack_entry_sheet.dart';
 import 'stack_category_sheet.dart';
 
 /// Redesigned Content View with morphing marquee header, dominant-color
@@ -145,80 +145,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       return;
     }
 
-    final colors = MangrinColors.of(context);
-    var status = tracked.status;
-    var chapters = tracked.chaptersRead;
-    final chapterController = TextEditingController(text: '$chapters');
-
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: colors.background,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-          ),
-          title: Text(
-            'Edit in Stack',
-            style: TextStyle(
-              fontWeight: FontWeight.w800,
-              color: colors.onBackground,
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: ReadingStatus.values
-                    .map(
-                      (s) => ChoiceChip(
-                        label: Text(s.shortLabel),
-                        selected: status == s,
-                        onSelected: (_) => setDialogState(() => status = s),
-                      ),
-                    )
-                    .toList(),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: chapterController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Chapters Read'),
-                onChanged: (v) {
-                  final parsed = int.tryParse(v.trim());
-                  if (parsed != null && parsed >= 0) chapters = parsed;
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await widget.library.removeEntry(widget.media.id);
-              },
-              child: Text('Remove', style: TextStyle(color: colors.primary)),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await widget.library.upsertEntry(
-                  tracked.copyWith(status: status, chaptersRead: chapters),
-                );
-              },
-              style: FilledButton.styleFrom(backgroundColor: colors.primary),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+    StackEntrySheet.show(
+      context,
+      entry: tracked,
+      library: widget.library,
     );
   }
 
@@ -687,55 +617,83 @@ class _PosterAndCoverHero extends StatelessWidget {
       child: Stack(
         alignment: Alignment.topCenter,
         children: [
-          // Poster / Banner OR Dominant Color Backdrop
-          SizedBox(
-            height: bannerHeight,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (hasBanner)
-                  MangrinNetworkImage(
-                    url: media.bannerUrl,
-                    fit: BoxFit.cover,
-                    fallbackColor: dominantColor,
-                  )
-                else
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          dominantColor,
-                          Color.lerp(dominantColor, colors.background, 0.45) ??
-                              dominantColor,
-                        ],
+          // Poster / Banner OR Dominant Color Backdrop (blur strictly clipped to bottom seam)
+          ClipRect(
+            child: SizedBox(
+              height: bannerHeight,
+              width: double.infinity,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (hasBanner)
+                    MangrinNetworkImage(
+                      url: media.bannerUrl,
+                      fit: BoxFit.cover,
+                      fallbackColor: dominantColor,
+                    )
+                  else
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            dominantColor,
+                            Color.lerp(
+                                    dominantColor, colors.background, 0.45) ??
+                                dominantColor,
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                // Mesh-styled blur & smooth multi-stop gradient into background
-                Positioned.fill(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                  // Subtle top scrim for back button readability
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: topPad + 70,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          stops: const [0.0, 0.42, 0.78, 1.0],
                           colors: [
-                            Colors.black.withValues(alpha: 0.14),
-                            dominantColor.withValues(alpha: 0.22),
-                            colors.background.withValues(alpha: 0.85),
-                            colors.background,
+                            Colors.black.withValues(alpha: 0.28),
+                            Colors.transparent,
                           ],
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                  // Mesh-styled blur & smooth gradient ONLY on bottom transition band
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 112,
+                    child: ClipRect(
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.45, 0.82, 1.0],
+                              colors: [
+                                Colors.transparent,
+                                dominantColor.withValues(alpha: 0.20),
+                                colors.background.withValues(alpha: 0.84),
+                                colors.background,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
 

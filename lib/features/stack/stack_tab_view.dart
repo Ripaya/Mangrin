@@ -31,6 +31,7 @@ class StackTabView extends StatefulWidget {
 
 class _StackTabViewState extends State<StackTabView> {
   final _scrollController = ScrollController();
+  final _capsuleScrollController = ScrollController();
   late final HeaderSearchController _searchController;
 
   ReadingStatus? _selectedStatus;
@@ -57,6 +58,7 @@ class _StackTabViewState extends State<StackTabView> {
   void dispose() {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _capsuleScrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -269,6 +271,15 @@ class _StackTabViewState extends State<StackTabView> {
             _selectedStatus = slots[nextIdx].status;
             _selectedCustomCategory = slots[nextIdx].cat;
           });
+          if (_capsuleScrollController.hasClients) {
+            final max = _capsuleScrollController.position.maxScrollExtent;
+            final ratio = slots.length <= 1 ? 0.0 : nextIdx / (slots.length - 1);
+            _capsuleScrollController.animateTo(
+              (max * ratio).clamp(0.0, max),
+              duration: MangrinSpecs.normalAnim,
+              curve: Curves.easeOutCubic,
+            );
+          }
         }
 
         return GestureDetector(
@@ -315,7 +326,9 @@ class _StackTabViewState extends State<StackTabView> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: ListView(
+                          controller: _capsuleScrollController,
                           scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
                           children: [
                             _CategoryCapsuleChip(
                               label: 'All',
@@ -460,9 +473,14 @@ class _CategoryCapsuleChip extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: AnimatedScale(
+          scale: selected ? 1.0 : 0.95,
+          duration: MangrinSpecs.fastAnim,
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: MangrinSpecs.normalAnim,
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: selected ? colors.onBackground : Colors.transparent,
@@ -476,6 +494,7 @@ class _CategoryCapsuleChip extends StatelessWidget {
               color: selected ? colors.background : Colors.black,
             ),
           ),
+        ),
         ),
       ),
     );

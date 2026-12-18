@@ -45,6 +45,7 @@ class AniListAuthService extends ChangeNotifier {
 
   String? _accessToken;
   DateTime? _expiresAt;
+  String? _clientId;
   int? _viewerId;
   String? _viewerName;
   String? _avatarUrl;
@@ -67,6 +68,7 @@ class AniListAuthService extends ChangeNotifier {
 
   String? get accessToken => _accessToken;
   DateTime? get expiresAt => _expiresAt;
+  String? get clientId => _clientId;
   int? get viewerId => _viewerId;
   String? get viewerName => _viewerName;
   String? get avatarUrl => _avatarUrl;
@@ -112,7 +114,14 @@ class AniListAuthService extends ChangeNotifier {
     _lastError = null;
     notifyListeners();
     try {
-      final cid = (clientId ?? AppConstants.anilistDefaultClientId).trim();
+      final cid = (clientId ?? _clientId ?? AppConstants.anilistDefaultClientId)
+          .trim();
+      if (cid.isEmpty) {
+        throw const FormatException(
+          'Enter your AniList Developer Client ID (redirect: mangrin://auth).',
+        );
+      }
+      _clientId = cid;
       final authUri = Uri.parse(AppConstants.anilistAuthUrl).replace(
         queryParameters: {
           'client_id': cid,
@@ -142,6 +151,30 @@ class AniListAuthService extends ChangeNotifier {
       await fetchViewer();
       return true;
     } catch (e) {
+      _lastError = e.toString();
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Allows direct token sign-in without any third-party OAuth mediator.
+  Future<bool> logInWithToken(String rawToken, {int expiresInSeconds = 31536000}) async {
+    final token = rawToken.trim();
+    if (token.isEmpty) return false;
+    _busy = true;
+    _lastError = null;
+    notifyListeners();
+    try {
+      _accessToken = token;
+      _expiresAt = DateTime.now().add(Duration(seconds: expiresInSeconds));
+      await _persist();
+      await fetchViewer();
+      return true;
+    } catch (e) {
+      _accessToken = null;
+      _expiresAt = null;
       _lastError = e.toString();
       return false;
     } finally {
@@ -364,6 +397,7 @@ class AniListAuthService extends ChangeNotifier {
     return {
       'accessToken': _accessToken,
       'expiresAt': _expiresAt?.toIso8601String(),
+      'clientId': _clientId,
       'viewerId': _viewerId,
       'viewerName': _viewerName,
       'avatarUrl': _avatarUrl,
@@ -387,6 +421,7 @@ class AniListAuthService extends ChangeNotifier {
     _accessToken = json['accessToken'] as String?;
     final rawExp = json['expiresAt'] as String?;
     _expiresAt = rawExp != null ? DateTime.tryParse(rawExp) : null;
+    _clientId = json['clientId'] as String?;
     _viewerId = json['viewerId'] as int?;
     _viewerName = json['viewerName'] as String?;
     _avatarUrl = json['avatarUrl'] as String?;

@@ -11,7 +11,7 @@ class AppConstants {
       'https://anilist.co/api/v2/oauth/authorize';
   static const String anilistRedirectScheme = 'mangrin';
   static const String anilistRedirectUri = 'mangrin://auth';
-  static const String anilistDefaultClientId = '22684';
+  static const String anilistDefaultClientId = '';
 
   static const String malNewsRssUrl = 'https://myanimelist.net/rss/news.xml';
   static const String malFeaturedRssUrl =

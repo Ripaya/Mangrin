@@ -68,6 +68,86 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
     super.dispose();
   }
 
+  Future<void> _handleLogIn() async {
+    final colors = MangrinColors.of(context);
+    final cidController =
+        TextEditingController(text: widget.anilistAuth.clientId ?? '');
+    final tokenController = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colors.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        ),
+        title: Text(
+          'AniList Log In',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: colors.onBackground,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Redirect URI: mangrin://auth',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: colors.tertiary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: cidController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'AniList Client ID',
+                  hintText: 'From anilist.co/settings/developer',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: tokenController,
+                decoration: const InputDecoration(
+                  labelText: 'Or Paste Access Token directly',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final token = tokenController.text.trim();
+              final cid = cidController.text.trim();
+              Navigator.of(ctx).pop();
+              final ok = token.isNotEmpty
+                  ? await widget.anilistAuth.logInWithToken(token)
+                  : await widget.anilistAuth.logIn(clientId: cid);
+              if (!mounted) return;
+              if (!ok && widget.anilistAuth.lastError != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(widget.anilistAuth.lastError!)),
+                );
+              }
+            },
+            style: FilledButton.styleFrom(backgroundColor: colors.primary),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _handleImport() async {
     setState(() => _importing = true);
     try {
@@ -246,7 +326,7 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                       // Banner + Mesh Blur + PFP + Name (with heavy blur gate when logged out)
                       _AniListProfileHero(
                         auth: auth,
-                        onLogIn: auth.busy ? null : () => auth.logIn(),
+                        onLogIn: auth.busy ? null : _handleLogIn,
                       ),
                       const SizedBox(height: 18),
                     ],
@@ -394,51 +474,61 @@ class _AniListProfileHero extends StatelessWidget {
                   child: Stack(
                     alignment: Alignment.topCenter,
                     children: [
-                      SizedBox(
-                        height: 132,
-                        width: double.infinity,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (auth.bannerUrl != null &&
-                                auth.bannerUrl!.isNotEmpty)
-                              MangrinNetworkImage(
-                                url: auth.bannerUrl,
-                                fit: BoxFit.cover,
-                                fallbackColor: colors.tertiary,
-                              )
-                            else
-                              DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      colors.primary.withValues(alpha: 0.72),
-                                      colors.tertiary,
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            Positioned.fill(
-                              child: BackdropFilter(
-                                filter:
-                                    ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                                child: DecoratedBox(
+                      ClipRect(
+                        child: SizedBox(
+                          height: 132,
+                          width: double.infinity,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (auth.bannerUrl != null &&
+                                  auth.bannerUrl!.isNotEmpty)
+                                MangrinNetworkImage(
+                                  url: auth.bannerUrl,
+                                  fit: BoxFit.cover,
+                                  fallbackColor: colors.tertiary,
+                                )
+                              else
+                                DecoratedBox(
                                   decoration: BoxDecoration(
                                     gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
                                       colors: [
-                                        Colors.black.withValues(alpha: 0.12),
-                                        colors.surfaceElevated
-                                            .withValues(alpha: 0.88),
-                                        colors.surfaceElevated,
+                                        colors.primary.withValues(alpha: 0.72),
+                                        colors.tertiary,
                                       ],
                                     ),
                                   ),
                                 ),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                height: 64,
+                                child: ClipRect(
+                                  child: BackdropFilter(
+                                    filter: ImageFilter.blur(
+                                      sigmaX: 10,
+                                      sigmaY: 10,
+                                    ),
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.transparent,
+                                            colors.surfaceElevated
+                                                .withValues(alpha: 0.88),
+                                            colors.surfaceElevated,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                       Positioned(

@@ -80,24 +80,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        _SegmentChip(
-                          label: 'System',
-                          selected: widget.prefs.themeMode == ThemeMode.system,
-                          onTap: () =>
-                              widget.prefs.setThemeMode(ThemeMode.system),
+                        Expanded(
+                          child: _SegmentChip(
+                            label: 'System',
+                            selected: widget.prefs.themeMode == ThemeMode.system,
+                            onTap: () =>
+                                widget.prefs.setThemeMode(ThemeMode.system),
+                          ),
                         ),
                         const SizedBox(width: 8),
-                        _SegmentChip(
-                          label: 'Dark',
-                          selected: widget.prefs.themeMode == ThemeMode.dark,
-                          onTap: () => widget.prefs.setThemeMode(ThemeMode.dark),
+                        Expanded(
+                          child: _SegmentChip(
+                            label: 'Dark',
+                            selected: widget.prefs.themeMode == ThemeMode.dark,
+                            onTap: () =>
+                                widget.prefs.setThemeMode(ThemeMode.dark),
+                          ),
                         ),
                         const SizedBox(width: 8),
-                        _SegmentChip(
-                          label: 'Light',
-                          selected: widget.prefs.themeMode == ThemeMode.light,
-                          onTap: () =>
-                              widget.prefs.setThemeMode(ThemeMode.light),
+                        Expanded(
+                          child: _SegmentChip(
+                            label: 'Light',
+                            selected: widget.prefs.themeMode == ThemeMode.light,
+                            onTap: () =>
+                                widget.prefs.setThemeMode(ThemeMode.light),
+                          ),
                         ),
                       ],
                     ),

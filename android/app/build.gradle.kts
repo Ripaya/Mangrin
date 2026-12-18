@@ -6,9 +6,10 @@ plugins {
 
 android {
     namespace = "com.mangrin.mangrin"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     buildToolsVersion = "37.0.0"
     ndkVersion = "30.0.16248370"
+    ndkPath = "/data/data/com.termux/files/usr/opt/android-ndk"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

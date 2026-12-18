@@ -43,6 +43,9 @@ dependencies:
   file_picker: ^13.6.3
   local_auth: ^3.0.4
   flutter_web_auth_2: ^4.1.0
+  dartotsu_extension_bridge:
+    git:
+      url: https://github.com/aayush2622/DartotsuExtensionBridge.git
 
 dev_dependencies:
   flutter_test:
