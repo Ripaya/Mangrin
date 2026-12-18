@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
+import '../../../data/repositories/app_preferences_repository.dart';
+import '../../shell/widgets/mangrin_image.dart';
 import 'story_viewer_screen.dart';
 
 /// Horizontal Instagram-story-style squircle strip for tracked Stack updates & news.
@@ -9,10 +11,12 @@ class StoryUpdatesStrip extends StatelessWidget {
     super.key,
     required this.bundles,
     required this.hasStackContent,
+    this.prefs,
   });
 
   final List<StoryBundle> bundles;
   final bool hasStackContent;
+  final AppPreferencesRepository? prefs;
 
   @override
   Widget build(BuildContext context) {
@@ -55,12 +59,18 @@ class StoryUpdatesStrip extends StatelessWidget {
                 final bundle = bundles[index];
                 final media = bundle.entry.media;
                 final hasNews = bundle.panels.any((p) => p.isNews);
+                final allSeen = prefs?.isStoryBundleSeen(
+                      media.id,
+                      bundle.panels.map((p) => p.signature),
+                    ) ??
+                    false;
 
                 return GestureDetector(
                   onTap: () => StoryViewerScreen.open(
                     context,
                     bundles: bundles,
                     initialIndex: index,
+                    prefs: prefs,
                   ),
                   child: SizedBox(
                     width: 74,
@@ -76,9 +86,14 @@ class StoryUpdatesStrip extends StatelessWidget {
                             gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: hasNews
-                                  ? [colors.primary, colors.secondary]
-                                  : [colors.primary, colors.tertiary],
+                              colors: allSeen
+                                  ? [
+                                      colors.tertiary.withValues(alpha: 0.45),
+                                      colors.tertiary.withValues(alpha: 0.25),
+                                    ]
+                                  : hasNews
+                                      ? [colors.primary, colors.secondary]
+                                      : [colors.primary, colors.tertiary],
                             ),
                           ),
                           child: Container(
@@ -89,29 +104,40 @@ class StoryUpdatesStrip extends StatelessWidget {
                             ),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(17),
-                              child: media.coverUrl != null &&
-                                      media.coverUrl!.isNotEmpty
-                                  ? Image.network(
-                                      media.coverUrl!,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => Container(
-                                        color: colors.surfaceElevated,
+                              child: ColorFiltered(
+                                colorFilter: allSeen
+                                    ? const ColorFilter.matrix(<double>[
+                                        0.2126, 0.7152, 0.0722, 0, 0,
+                                        0.2126, 0.7152, 0.0722, 0, 0,
+                                        0.2126, 0.7152, 0.0722, 0, 0,
+                                        0, 0, 0, 0.72, 0,
+                                      ])
+                                    : const ColorFilter.mode(
+                                        Colors.transparent,
+                                        BlendMode.dst,
                                       ),
-                                    )
-                                  : Container(
-                                      color: colors.surfaceElevated,
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        media.title.isNotEmpty
-                                            ? media.title.characters.first
-                                                .toUpperCase()
-                                            : 'M',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          color: colors.onBackground,
+                                child: media.coverUrl != null &&
+                                        media.coverUrl!.isNotEmpty
+                                    ? MangrinNetworkImage(
+                                        url: media.coverUrl,
+                                        fit: BoxFit.cover,
+                                        fallbackColor: colors.surfaceElevated,
+                                      )
+                                    : Container(
+                                        color: colors.surfaceElevated,
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          media.title.isNotEmpty
+                                              ? media.title.characters.first
+                                                  .toUpperCase()
+                                              : 'M',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            color: colors.onBackground,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                              ),
                             ),
                           ),
                         ),

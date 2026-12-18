@@ -5,6 +5,7 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
+import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
 import '../home/home_tab_view.dart';
 import '../stack/stack_tab_view.dart';
@@ -21,6 +22,7 @@ class MangrinShell extends StatefulWidget {
     required this.metadata,
     required this.newsRepository,
     required this.authenticator,
+    this.anilistAuth,
   });
 
   final LibraryRepository library;
@@ -28,6 +30,7 @@ class MangrinShell extends StatefulWidget {
   final MetadataRepository metadata;
   final NewsRepository newsRepository;
   final LockAuthenticator authenticator;
+  final AniListAuthService? anilistAuth;
 
   @override
   State<MangrinShell> createState() => _MangrinShellState();
@@ -36,6 +39,8 @@ class MangrinShell extends StatefulWidget {
 class _MangrinShellState extends State<MangrinShell> {
   MangrinTab _currentTab = MangrinTab.home;
   bool _navVisible = true;
+  late final AniListAuthService _anilistAuth =
+      widget.anilistAuth ?? AniListAuthService();
 
   bool _handleScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0 ||
@@ -83,6 +88,7 @@ class _MangrinShellState extends State<MangrinShell> {
                   prefs: widget.prefs,
                   library: widget.library,
                   authenticator: widget.authenticator,
+                  anilistAuth: _anilistAuth,
                 ),
               ],
             ),

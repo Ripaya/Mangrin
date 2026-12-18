@@ -4,6 +4,7 @@ import 'package:xml/xml.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/utils/text_utils.dart';
 import '../models/news_item.dart';
+import '../services/request_engine.dart';
 
 /// Contract for news & update providers (MAL RSS today, custom service later).
 abstract interface class NewsSource {
@@ -12,9 +13,14 @@ abstract interface class NewsSource {
 
 /// Parses MyAnimeList RSS feeds (`news.xml` and `featured.xml`).
 class MalRssSource implements NewsSource {
-  MalRssSource({http.Client? client}) : _client = client ?? http.Client();
+  MalRssSource({
+    http.Client? client,
+    RequestEngine? engine,
+  })  : _client = client ?? http.Client(),
+        _engine = engine ?? RequestEngine.shared;
 
   final http.Client _client;
+  final RequestEngine _engine;
 
   @override
   Future<List<NewsItem>> fetchFeed({bool includeFeatured = true}) async {
@@ -52,12 +58,15 @@ class MalRssSource implements NewsSource {
     required String defaultCategory,
     required String sourceName,
   }) async {
-    final response = await _client
-        .get(
-          Uri.parse(url),
-          headers: const {'User-Agent': AppConstants.userAgent},
-        )
-        .timeout(const Duration(seconds: 15));
+    final response = await _engine.executeHttp(
+      dedupeKey: 'rss:$url',
+      () => _client
+          .get(
+            Uri.parse(url),
+            headers: const {'User-Agent': AppConstants.userAgent},
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw MalRssException(

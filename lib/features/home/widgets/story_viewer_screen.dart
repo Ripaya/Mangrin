@@ -7,9 +7,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/text_utils.dart';
+import '../../../data/models/media_update_event.dart';
 import '../../../data/models/news_item.dart';
-import '../../../data/models/publishing_status.dart';
 import '../../../data/models/tracked_entry.dart';
+import '../../../data/repositories/app_preferences_repository.dart';
 import '../../shell/widgets/brand_primitives.dart';
 
 /// A single story slide (either an AniList metadata update or a MAL RSS news item).
@@ -27,6 +28,9 @@ class StoryPanel {
   final bool isNews;
   final String? updateText;
   final NewsItem? news;
+
+  String get signature =>
+      isNews ? 'news:${news?.id ?? news?.title ?? ''}' : 'upd:${updateText ?? ''}';
 }
 
 /// Story bundle for one tracked Stack item, ranked by total updates + news count.
@@ -44,11 +48,12 @@ class StoryBundle {
   static const Duration updateExpiry = Duration(hours: 36);
   static const Duration newsExpiry = Duration(hours: 50);
 
-  /// Builds ranked bundles: AniList updates (<=36h) first, then MAL RSS news (<=50h).
-  /// Entries with zero unexpired panels are omitted.
+  /// Builds ranked bundles: AniList metadata diff updates (<=36h) first, then MAL RSS news (<=50h).
+  /// Never emits obvious local app actions; entries with zero unexpired panels are omitted.
   static List<StoryBundle> buildFrom({
     required List<TrackedEntry> stackEntries,
     required List<NewsItem> newsFeed,
+    List<MediaUpdateEvent> updateEvents = const [],
     bool expireUpdates = true,
     DateTime? now,
   }) {
@@ -59,36 +64,14 @@ class StoryBundle {
       final panels = <StoryPanel>[];
       final media = entry.media;
 
-      // 1. AniList-sourced updates first (expire after 36 hours when enabled).
-      final updateAge = reference.difference(entry.updatedAt);
-      if (!expireUpdates ||
-          (updateAge <= updateExpiry && !updateAge.isNegative)) {
-        if (media.publishingStatus == PublishingStatus.releasing) {
-          panels.add(
-            StoryPanel.update(
-              updateText: media.totalChapters != null
-                  ? 'Releasing • ${media.totalChapters} Chapters • Ch. ${entry.chaptersRead} Read'
-                  : 'Currently Releasing • Ch. ${entry.chaptersRead} Read',
-            ),
-          );
-        } else {
-          panels.add(
-            StoryPanel.update(
-              updateText: media.totalChapters != null
-                  ? '${media.publishingStatus.label} • ${media.totalChapters} Chapters'
-                  : '${media.publishingStatus.label} • Ch. ${entry.chaptersRead} Read',
-            ),
-          );
-        }
-
-        if (media.averageScore != null) {
-          panels.add(
-            StoryPanel.update(
-              updateText:
-                  'AniList Score ${media.averageScore!.toStringAsFixed(1)} • ${media.format.label}',
-            ),
-          );
-        }
+      // 1. Real AniList metadata-change updates first (expire after 36 hours).
+      final matchingEvents = updateEvents.where((e) {
+        if (e.mediaId != media.id) return false;
+        final age = reference.difference(e.detectedAt);
+        return !expireUpdates || (age <= updateExpiry && !age.isNegative);
+      });
+      for (final event in matchingEvents) {
+        panels.add(StoryPanel.update(updateText: event.message));
       }
 
       // 2. MAL RSS news items matching this title (expire after 50 hours).
@@ -131,15 +114,18 @@ class StoryViewerScreen extends StatefulWidget {
     super.key,
     required this.bundles,
     required this.initialBundleIndex,
+    this.prefs,
   });
 
   final List<StoryBundle> bundles;
   final int initialBundleIndex;
+  final AppPreferencesRepository? prefs;
 
   static Future<void> open(
     BuildContext context, {
     required List<StoryBundle> bundles,
     required int initialIndex,
+    AppPreferencesRepository? prefs,
   }) {
     return Navigator.of(context).push<void>(
       PageRouteBuilder<void>(
@@ -147,6 +133,7 @@ class StoryViewerScreen extends StatefulWidget {
         pageBuilder: (_, _, _) => StoryViewerScreen(
           bundles: bundles,
           initialBundleIndex: initialIndex,
+          prefs: prefs,
         ),
         transitionsBuilder: (_, anim, _, child) =>
             FadeTransition(opacity: anim, child: child),
@@ -188,6 +175,16 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
     )..repeat();
 
     _progressController.forward(from: 0);
+    _markCurrentPanelSeen();
+  }
+
+  void _markCurrentPanelSeen() {
+    final prefs = widget.prefs;
+    if (prefs == null || widget.bundles.isEmpty) return;
+    prefs.markStoryBundleSeen(
+      _currentBundle.entry.media.id,
+      [_currentPanel.signature],
+    );
   }
 
   @override
@@ -202,12 +199,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
     if (_panelIndex + 1 < _currentBundle.panels.length) {
       setState(() => _panelIndex++);
       _progressController.forward(from: 0);
+      _markCurrentPanelSeen();
     } else if (_bundleIndex + 1 < widget.bundles.length) {
       setState(() {
         _bundleIndex++;
         _panelIndex = 0;
       });
       _progressController.forward(from: 0);
+      _markCurrentPanelSeen();
     } else {
       Navigator.of(context).pop();
     }
@@ -218,12 +217,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
     if (_panelIndex > 0) {
       setState(() => _panelIndex--);
       _progressController.forward(from: 0);
+      _markCurrentPanelSeen();
     } else if (_bundleIndex > 0) {
       setState(() {
         _bundleIndex--;
         _panelIndex = widget.bundles[_bundleIndex].panels.length - 1;
       });
       _progressController.forward(from: 0);
+      _markCurrentPanelSeen();
     } else {
       _progressController.forward(from: 0);
     }

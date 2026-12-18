@@ -1,9 +1,11 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
@@ -16,24 +18,28 @@ class DataSecurityScreen extends StatefulWidget {
     required this.prefs,
     required this.library,
     required this.authenticator,
+    this.anilistAuth,
   });
 
   final AppPreferencesRepository prefs;
   final LibraryRepository library;
   final LockAuthenticator authenticator;
+  final AniListAuthService? anilistAuth;
 
   static Future<void> open(
     BuildContext context, {
     required AppPreferencesRepository prefs,
     required LibraryRepository library,
     required LockAuthenticator authenticator,
+    AniListAuthService? anilistAuth,
   }) {
     return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      MangrinPageRoute<void>(
         builder: (_) => DataSecurityScreen(
           prefs: prefs,
           library: library,
           authenticator: authenticator,
+          anilistAuth: anilistAuth,
         ),
       ),
     );
@@ -61,8 +67,91 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
     super.dispose();
   }
 
+  Future<BackupSelection?> _askSelection(String actionTitle) async {
+    final colors = MangrinColors.of(context);
+    var profile = true;
+    var stack = true;
+    var settings = true;
+    var credentials = true;
+
+    return showDialog<BackupSelection>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: colors.background,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+          ),
+          title: Text(
+            actionTitle,
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              color: colors.onBackground,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CheckboxListTile(
+                value: profile,
+                activeColor: colors.primary,
+                title: const Text('Profile & PFP'),
+                onChanged: (v) => setDialogState(() => profile = v ?? false),
+              ),
+              CheckboxListTile(
+                value: stack,
+                activeColor: colors.primary,
+                title: const Text('Stack & Progress'),
+                onChanged: (v) => setDialogState(() => stack = v ?? false),
+              ),
+              CheckboxListTile(
+                value: settings,
+                activeColor: colors.primary,
+                title: const Text('Settings'),
+                onChanged: (v) => setDialogState(() => settings = v ?? false),
+              ),
+              CheckboxListTile(
+                value: credentials,
+                activeColor: colors.primary,
+                title: const Text('Login Credentials'),
+                onChanged: (v) =>
+                    setDialogState(() => credentials = v ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final sel = BackupSelection(
+                  includeProfile: profile,
+                  includeStack: stack,
+                  includeSettings: settings,
+                  includeCredentials: credentials,
+                );
+                if (sel.isEmpty) return;
+                Navigator.of(ctx).pop(sel);
+              },
+              style: FilledButton.styleFrom(backgroundColor: colors.primary),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _backupData() async {
-    final bytes = widget.prefs.exportBinaryBackup(widget.library);
+    final selection = await _askSelection('Backup Data');
+    if (selection == null || !mounted) return;
+    final bytes = widget.prefs.exportBinaryBackup(
+      widget.library,
+      selection: selection,
+      anilistAuth: widget.anilistAuth,
+    );
     final stamp = DateTime.now().toIso8601String().split('T').first;
     final uri = await FilePicker.saveFile(
       dialogTitle: 'Backup Data',
@@ -76,6 +165,8 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
   }
 
   Future<void> _restoreData() async {
+    final selection = await _askSelection('Restore Data');
+    if (selection == null || !mounted) return;
     final files = await FilePicker.pickFiles(
       dialogTitle: 'Restore Data',
       type: FileType.any,
@@ -83,7 +174,12 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
     if (files.isEmpty) return;
     try {
       final bytes = await files.first.readAsBytes();
-      await widget.prefs.restoreBinaryBackup(bytes, widget.library);
+      await widget.prefs.restoreBinaryBackup(
+        bytes,
+        widget.library,
+        selection: selection,
+        anilistAuth: widget.anilistAuth,
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Data restored')),
@@ -94,6 +190,49 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
         SnackBar(content: Text(e.toString())),
       );
     }
+  }
+
+  Future<void> _deleteAllData() async {
+    final colors = MangrinColors.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colors.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        ),
+        title: Text(
+          'Delete All Data',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: colors.primary,
+          ),
+        ),
+        content: const Text(
+          'This removes your Stack, PFP, settings, and saved login credentials, returning Mangrin to its initial state.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: colors.primary),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await widget.prefs.deleteAllData(
+      widget.library,
+      anilistAuth: widget.anilistAuth,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('All data deleted')),
+    );
   }
 
   Future<void> _togglePasswordLock(bool enable) async {
@@ -188,6 +327,16 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
                 value: widget.prefs.useBiometricsToUnlock,
                 enabled: widget.prefs.usePasswordToUnlock,
                 onChanged: _toggleBiometricsLock,
+              ),
+            ),
+            (
+              category: 'Data',
+              title: 'Delete All Data',
+              tile: _ActionTile(
+                colors: colors,
+                icon: Icons.delete_forever_rounded,
+                title: 'Delete All Data',
+                onTap: _deleteAllData,
               ),
             ),
           ].where((r) {

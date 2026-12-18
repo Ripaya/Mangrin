@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
 import '../../data/models/media_item.dart';
+import '../../data/models/media_update_event.dart';
 import '../../data/models/news_item.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
@@ -55,6 +56,25 @@ class _HomeTabViewState extends State<HomeTabView> {
   List<MediaItem> _best = const [];
   List<MediaItem> _newItems = const [];
   List<NewsItem> _newsFeed = const [];
+  final List<MediaUpdateEvent> _updateEvents = [];
+
+  void _collectMetadataDiffs(List<MediaItem> fetchedItems) {
+    if (widget.library.entries.isEmpty || fetchedItems.isEmpty) return;
+    final byId = {for (final item in fetchedItems) item.id: item};
+    for (final entry in widget.library.entries) {
+      final latest = byId[entry.media.id];
+      if (latest == null) continue;
+      final diffs = MediaUpdateEvent.diff(entry.media, latest);
+      for (final d in diffs) {
+        final exists = _updateEvents.any(
+          (e) => e.mediaId == d.mediaId && e.message == d.message,
+        );
+        if (!exists) {
+          _updateEvents.add(d);
+        }
+      }
+    }
+  }
 
   bool _searching = false;
   List<MediaItem> _searchResults = const [];
@@ -247,6 +267,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         _carouselItems = trending.take(8).toList();
         _top50 = wave1[1] as List<MediaItem>;
         _newsFeed = wave1[2] as List<NewsItem>;
+        _collectMetadataDiffs([...trending, ..._top50]);
         _loading = false;
       });
 
@@ -279,6 +300,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         _famous = wave2[0];
         _best = wave2[1];
         _newItems = wave2[2];
+        _collectMetadataDiffs([..._famous, ..._best, ..._newItems]);
       });
     } catch (e) {
       if (!mounted) return;
@@ -396,9 +418,11 @@ class _HomeTabViewState extends State<HomeTabView> {
                         bundles: StoryBundle.buildFrom(
                           stackEntries: widget.library.entries,
                           newsFeed: enableNews ? _newsFeed : const [],
+                          updateEvents: _updateEvents,
                           expireUpdates: expireUpdates,
                         ),
                         hasStackContent: widget.library.entries.isNotEmpty,
+                        prefs: widget.prefs,
                       ),
                     ),
                     const SizedBox(height: 22),

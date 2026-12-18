@@ -6,26 +6,32 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/mangrin_image.dart';
 import 'about_screen.dart';
+import 'accounts_screen.dart';
 import 'data_security_screen.dart';
 import 'settings_screen.dart';
 
 /// You tab featuring morphed "You" header, deep search across You & sub-screens,
-/// local PFP & display name, Accounts (disabled), Settings, Data & Security, and About.
+/// local PFP & display name, Accounts, Extensions (coming soon), Settings,
+/// Data & Security, and About.
 class YouTabView extends StatefulWidget {
   const YouTabView({
     super.key,
     required this.prefs,
     required this.library,
     required this.authenticator,
+    this.anilistAuth,
   });
 
   final AppPreferencesRepository prefs;
   final LibraryRepository library;
   final LockAuthenticator authenticator;
+  final AniListAuthService? anilistAuth;
 
   @override
   State<YouTabView> createState() => _YouTabViewState();
@@ -200,17 +206,45 @@ class _YouTabViewState extends State<YouTabView> {
     }
   }
 
+  late final AniListAuthService _anilistAuth =
+      widget.anilistAuth ?? AniListAuthService();
+
   List<_YouSearchItem> _deepSearchIndex() {
+    void openAccounts() => AccountsScreen.open(
+          context,
+          prefs: widget.prefs,
+          library: widget.library,
+          anilistAuth: _anilistAuth,
+        );
     void openSettings() => SettingsScreen.open(context, prefs: widget.prefs);
     void openDataSecurity() => DataSecurityScreen.open(
           context,
           prefs: widget.prefs,
           library: widget.library,
           authenticator: widget.authenticator,
+          anilistAuth: _anilistAuth,
         );
     void openAbout() => AboutScreen.open(context);
 
     return [
+      _YouSearchItem(
+        title: 'Accounts',
+        section: 'Accounts',
+        icon: Icons.manage_accounts_rounded,
+        onTap: openAccounts,
+      ),
+      _YouSearchItem(
+        title: 'AniList Account & Sync',
+        section: 'Accounts',
+        icon: Icons.auto_awesome_rounded,
+        onTap: openAccounts,
+      ),
+      _YouSearchItem(
+        title: 'Conflict Priority (Local > AniList)',
+        section: 'Accounts',
+        icon: Icons.low_priority_rounded,
+        onTap: openAccounts,
+      ),
       _YouSearchItem(
         title: 'Settings',
         section: 'Settings',
@@ -281,6 +315,12 @@ class _YouTabViewState extends State<YouTabView> {
         title: 'Use biometrics to Unlock',
         section: 'Data & Security',
         icon: Icons.fingerprint_rounded,
+        onTap: openDataSecurity,
+      ),
+      _YouSearchItem(
+        title: 'Delete All Data',
+        section: 'Data & Security',
+        icon: Icons.delete_forever_rounded,
         onTap: openDataSecurity,
       ),
       _YouSearchItem(
@@ -382,13 +422,11 @@ class _YouTabViewState extends State<YouTabView> {
                                   ),
                                 ),
                                 clipBehavior: Clip.antiAlias,
-                                child: pfp != null
-                                    ? Image.memory(pfp, fit: BoxFit.cover)
-                                    : Icon(
-                                        Icons.person_rounded,
-                                        size: 48,
-                                        color: colors.tertiary,
-                                      ),
+                                child: MangrinAvatar(
+                                  bytes: pfp,
+                                  size: 108,
+                                  fallbackIconSize: 48,
+                                ),
                               ),
                             ),
                           ),
@@ -411,6 +449,19 @@ class _YouTabViewState extends State<YouTabView> {
                             colors: colors,
                             icon: Icons.manage_accounts_rounded,
                             title: 'Accounts',
+                            enabled: true,
+                            onTap: () => AccountsScreen.open(
+                              context,
+                              prefs: widget.prefs,
+                              library: widget.library,
+                              anilistAuth: _anilistAuth,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _YouMenuButton(
+                            colors: colors,
+                            icon: Icons.extension_outlined,
+                            title: 'Extensions',
                             enabled: false,
                           ),
                           const SizedBox(height: 12),
@@ -435,6 +486,7 @@ class _YouTabViewState extends State<YouTabView> {
                               prefs: widget.prefs,
                               library: widget.library,
                               authenticator: widget.authenticator,
+                              anilistAuth: _anilistAuth,
                             ),
                           ),
                           const SizedBox(height: 12),

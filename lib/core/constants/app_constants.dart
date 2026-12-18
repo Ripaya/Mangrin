@@ -1,12 +1,18 @@
-/// Application-wide constants for Mangrin `0.0.1-alpha`.
+/// Application-wide constants for Mangrin `0.0.3-alpha`.
 class AppConstants {
   const AppConstants._();
 
   static const String appName = 'Mangrin';
-  static const String appVersion = '0.0.2-alpha';
-  static const String userAgent = 'Mangrin/0.0.1-alpha (Android; Flutter)';
+  static const String appVersion = '0.0.3-alpha';
+  static const String userAgent = 'Mangrin/0.0.3-alpha (Android; Flutter)';
 
   static const String anilistGraphqlUrl = 'https://graphql.anilist.co';
+  static const String anilistAuthUrl =
+      'https://anilist.co/api/v2/oauth/authorize';
+  static const String anilistRedirectScheme = 'mangrin';
+  static const String anilistRedirectUri = 'mangrin://auth';
+  static const String anilistDefaultClientId = '22684';
+
   static const String malNewsRssUrl = 'https://myanimelist.net/rss/news.xml';
   static const String malFeaturedRssUrl =
       'https://myanimelist.net/rss/featured.xml';
@@ -18,4 +24,6 @@ class AppConstants {
   static const String settingsStorageKey = 'mangrin_settings_v1';
   static const String homeCacheStorageKey = 'mangrin_home_cache_v1';
   static const String newsCacheStorageKey = 'mangrin_news_cache_v1';
+  static const String anilistAuthStorageKey = 'mangrin_anilist_auth_v1';
+  static const String seenStoriesStorageKey = 'mangrin_seen_stories_v1';
 }

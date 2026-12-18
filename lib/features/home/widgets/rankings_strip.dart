@@ -5,6 +5,7 @@ import '../../../data/models/media_item.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../content/content_detail_screen.dart';
+import '../../shell/widgets/mangrin_image.dart';
 import 'rankings_screen.dart';
 
 /// Netflix-style horizontal Top 10 ranking strip with red digits peeking behind covers
@@ -129,16 +130,11 @@ class RankingsStrip extends StatelessWidget {
                                 color: colors.tertiary.withValues(alpha: 0.22),
                               ),
                             ),
-                            child: item.coverUrl != null &&
-                                    item.coverUrl!.isNotEmpty
-                                ? Image.network(
-                                    item.coverUrl!,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Container(
-                                      color: colors.surfaceElevated,
-                                    ),
-                                  )
-                                : Container(color: colors.surfaceElevated),
+                            child: MangrinNetworkImage(
+                              url: item.coverUrl,
+                              fit: BoxFit.cover,
+                              fallbackColor: colors.surfaceElevated,
+                            ),
                           ),
                         ),
                       ),

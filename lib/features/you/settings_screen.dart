@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
 import '../../data/repositories/app_preferences_repository.dart';
@@ -18,7 +19,7 @@ class SettingsScreen extends StatefulWidget {
     required AppPreferencesRepository prefs,
   }) {
     return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      MangrinPageRoute<void>(
         builder: (_) => SettingsScreen(prefs: prefs),
       ),
     );

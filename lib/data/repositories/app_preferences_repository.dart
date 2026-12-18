@@ -7,8 +7,27 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_constants.dart';
 import '../models/media_format.dart';
 import '../models/tracked_entry.dart';
+import '../services/anilist_auth_service.dart';
 import '../services/binary_backup_codec.dart';
 import 'library_repository.dart';
+
+/// User-selected categories for selective `.mgb` backup or restore.
+class BackupSelection {
+  const BackupSelection({
+    this.includeProfile = true,
+    this.includeStack = true,
+    this.includeSettings = true,
+    this.includeCredentials = true,
+  });
+
+  final bool includeProfile;
+  final bool includeStack;
+  final bool includeSettings;
+  final bool includeCredentials;
+
+  bool get isEmpty =>
+      !includeProfile && !includeStack && !includeSettings && !includeCredentials;
+}
 
 /// Preferred presentation layout for unstyled content collections.
 enum ContentViewLayout {
@@ -47,6 +66,8 @@ class AppPreferencesRepository extends ChangeNotifier {
 
   bool _usePasswordToUnlock = false;
   bool _useBiometricsToUnlock = false;
+  List<String> _syncPriority = const ['Local', 'AniList'];
+  Set<String> _seenStoryKeys = {};
   bool _isLoaded = false;
 
   String get displayName => _displayName;
@@ -63,7 +84,40 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get usePasswordToUnlock => _usePasswordToUnlock;
   bool get useBiometricsToUnlock => _useBiometricsToUnlock;
   bool get isLockEnabled => _usePasswordToUnlock || _useBiometricsToUnlock;
+  List<String> get syncPriority => List.unmodifiable(_syncPriority);
   bool get isLoaded => _isLoaded;
+
+  bool isStoryBundleSeen(String mediaId, Iterable<String> panelSignatures) {
+    final sigs = panelSignatures.toList();
+    if (sigs.isEmpty) return false;
+    return sigs.every((sig) => _seenStoryKeys.contains('$mediaId::$sig'));
+  }
+
+  Future<void> markStoryBundleSeen(
+    String mediaId,
+    Iterable<String> panelSignatures,
+  ) async {
+    var changed = false;
+    for (final sig in panelSignatures) {
+      if (_seenStoryKeys.add('$mediaId::$sig')) {
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setStringList(
+      AppConstants.seenStoriesStorageKey,
+      _seenStoryKeys.toList(),
+    );
+    notifyListeners();
+  }
+
+  Future<void> setSyncPriority(List<String> priority) async {
+    if (priority.isEmpty) return;
+    _syncPriority = List.unmodifiable(priority);
+    await _persistSettings();
+    notifyListeners();
+  }
 
   Future<void> load() async {
     _prefs ??= await SharedPreferences.getInstance();
@@ -85,6 +139,11 @@ class AppPreferencesRepository extends ChangeNotifier {
       if (legacyTheme != null) {
         _themeMode = _parseThemeMode(legacyTheme);
       }
+    }
+
+    final rawSeen = _prefs!.getStringList(AppConstants.seenStoriesStorageKey);
+    if (rawSeen != null) {
+      _seenStoryKeys = rawSeen.toSet();
     }
 
     _isLoaded = true;
@@ -158,51 +217,111 @@ class AppPreferencesRepository extends ChangeNotifier {
     await _persistSettings();
   }
 
-  /// Serializes all user data (pfp, name, credentials, stack, custom categories,
-  /// and settings) into a compressed, checksummed binary `.mgb` payload.
-  Uint8List exportBinaryBackup(LibraryRepository library) {
+  /// Serializes selected user data into a compressed, checksummed binary `.mgb` payload.
+  Uint8List exportBinaryBackup(
+    LibraryRepository library, {
+    BackupSelection selection = const BackupSelection(),
+    AniListAuthService? anilistAuth,
+  }) {
     final payload = <String, dynamic>{
       'appVersion': AppConstants.appVersion,
       'exportedAt': DateTime.now().toIso8601String(),
-      'profile': _profileToJson(),
-      'settings': _settingsToJson(),
-      'customCategories': library.customCategories,
-      'stack': library.entries.map((e) => e.toJson()).toList(),
+      if (selection.includeProfile) 'profile': _profileToJson(),
+      if (selection.includeSettings) 'settings': _settingsToJson(),
+      if (selection.includeStack) ...{
+        'customCategories': library.customCategories,
+        'stack': library.entries.map((e) => e.toJson()).toList(),
+      },
+      if (selection.includeCredentials)
+        'credentialsBundle': {
+          'credentials': _credentials,
+          if (anilistAuth != null) 'anilistAuth': anilistAuth.exportBackupMap(),
+        },
     };
     return BinaryBackupCodec.encode(payload);
   }
 
-  /// Restores user data from a binary `.mgb` file.
+  /// Restores selected user data from a binary `.mgb` file.
   Future<void> restoreBinaryBackup(
     Uint8List bytes,
-    LibraryRepository library,
-  ) async {
+    LibraryRepository library, {
+    BackupSelection selection = const BackupSelection(),
+    AniListAuthService? anilistAuth,
+  }) async {
     final decoded = BinaryBackupCodec.decode(bytes);
 
-    final rawProfile = decoded['profile'];
-    if (rawProfile is Map<String, dynamic>) {
-      _applyProfileJson(rawProfile);
+    if (selection.includeProfile) {
+      final rawProfile = decoded['profile'];
+      if (rawProfile is Map<String, dynamic>) {
+        _applyProfileJson(rawProfile);
+      }
     }
 
-    final rawSettings = decoded['settings'];
-    if (rawSettings is Map<String, dynamic>) {
-      _applySettingsJson(rawSettings);
+    if (selection.includeSettings) {
+      final rawSettings = decoded['settings'];
+      if (rawSettings is Map<String, dynamic>) {
+        _applySettingsJson(rawSettings);
+      }
     }
 
-    final rawCategories = (decoded['customCategories'] as List<dynamic>? ?? [])
-        .map((e) => e.toString())
-        .toList();
-    final rawStack = (decoded['stack'] as List<dynamic>? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .map(TrackedEntry.fromJson)
-        .toList();
+    if (selection.includeStack && decoded.containsKey('stack')) {
+      final rawCategories = (decoded['customCategories'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList();
+      final rawStack = (decoded['stack'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(TrackedEntry.fromJson)
+          .toList();
 
-    await library.replaceAllData(
-      entries: rawStack,
-      customCategories: rawCategories,
-    );
+      await library.replaceAllData(
+        entries: rawStack,
+        customCategories: rawCategories,
+      );
+    }
+
+    if (selection.includeCredentials) {
+      final bundle = decoded['credentialsBundle'];
+      if (bundle is Map<String, dynamic>) {
+        final creds = bundle['credentials'];
+        if (creds is Map<String, dynamic>) {
+          _credentials = Map.of(creds);
+        }
+        final ani = bundle['anilistAuth'];
+        if (ani is Map<String, dynamic> && anilistAuth != null) {
+          await anilistAuth.restoreBackupMap(ani);
+        }
+      }
+    }
+
     await _persistProfile();
     await _persistSettings();
+    notifyListeners();
+  }
+
+  /// Deletes all local app data and returns Mangrin to its initial clean state.
+  Future<void> deleteAllData(
+    LibraryRepository library, {
+    AniListAuthService? anilistAuth,
+  }) async {
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.clear();
+    _displayName = 'Reader';
+    _pfpBytes = null;
+    _credentials = {};
+    _themeMode = ThemeMode.system;
+    _preferredLayout = ContentViewLayout.list;
+    _autoCompleteOnFinish = true;
+    _defaultFormat = MediaFormat.manga;
+    _autoExpireUpdates = true;
+    _enableMalNews = true;
+    _usePasswordToUnlock = false;
+    _useBiometricsToUnlock = false;
+    _syncPriority = const ['Local', 'AniList'];
+    _seenStoryKeys = {};
+    await library.replaceAllData(entries: const [], customCategories: const []);
+    if (anilistAuth != null) {
+      await anilistAuth.logOut();
+    }
     notifyListeners();
   }
 
@@ -233,6 +352,7 @@ class AppPreferencesRepository extends ChangeNotifier {
       'enableMalNews': _enableMalNews,
       'usePasswordToUnlock': _usePasswordToUnlock,
       'useBiometricsToUnlock': _useBiometricsToUnlock,
+      'syncPriority': _syncPriority,
     };
   }
 
@@ -247,6 +367,10 @@ class AppPreferencesRepository extends ChangeNotifier {
     _usePasswordToUnlock = json['usePasswordToUnlock'] as bool? ?? false;
     _useBiometricsToUnlock =
         _usePasswordToUnlock && (json['useBiometricsToUnlock'] as bool? ?? false);
+    final rawPriority = json['syncPriority'];
+    if (rawPriority is List<dynamic> && rawPriority.isNotEmpty) {
+      _syncPriority = rawPriority.map((e) => e.toString()).toList();
+    }
   }
 
   ThemeMode _parseThemeMode(String? raw) {

@@ -7,6 +7,7 @@ import '../../../data/models/media_item.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../content/content_detail_screen.dart';
 import '../../content/stack_category_sheet.dart';
+import '../../shell/widgets/mangrin_image.dart';
 
 /// Large sliding banner carousel of recommendations with opaque `+` Stack button,
 /// rating/status/chapters row, and "Show more" description popup.
@@ -140,13 +141,11 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (bgImage != null && bgImage.isNotEmpty)
-                            Image.network(
-                              bgImage,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) =>
-                                  Container(color: colors.surfaceElevated),
-                            ),
+                          MangrinNetworkImage(
+                            url: bgImage,
+                            fit: BoxFit.cover,
+                            fallbackColor: colors.surfaceElevated,
+                          ),
                           Container(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(

@@ -8,10 +8,10 @@ import '../../data/models/reading_status.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
+import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
-import 'widgets/stack_entry_sheet.dart';
 
 /// Stack tab with morphed "Stack" header, fixed secondary-color category capsule,
 /// delicate auto-hiding half-pill filter/sort dropdown, and layout-aware items.
@@ -251,7 +251,39 @@ class _StackTabViewState extends State<StackTabView> {
         );
         final categories = widget.library.allCustomTags;
 
-        return CustomScrollView(
+        void stepCategory(int delta) {
+          final slots = <({ReadingStatus? status, String? cat})>[
+            (status: null, cat: null),
+            for (final s in ReadingStatus.values) (status: s, cat: null),
+            for (final c in categories) (status: null, cat: c),
+          ];
+          var currentIdx = slots.indexWhere(
+            (slot) =>
+                slot.status == _selectedStatus &&
+                slot.cat == _selectedCustomCategory,
+          );
+          if (currentIdx < 0) currentIdx = 0;
+          final nextIdx = (currentIdx + delta).clamp(0, slots.length - 1);
+          if (nextIdx == currentIdx) return;
+          setState(() {
+            _selectedStatus = slots[nextIdx].status;
+            _selectedCustomCategory = slots[nextIdx].cat;
+          });
+        }
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragEnd: searchMode
+              ? null
+              : (details) {
+                  final vx = details.primaryVelocity ?? 0;
+                  if (vx < -280) {
+                    stepCategory(1);
+                  } else if (vx > 280) {
+                    stepCategory(-1);
+                  }
+                },
+          child: CustomScrollView(
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(
             parent: BouncingScrollPhysics(),
@@ -394,18 +426,15 @@ class _StackTabViewState extends State<StackTabView> {
                 sliver: TrackedCollectionView(
                   entries: items,
                   layout: widget.prefs.preferredLayout,
-                  onTapEntry: (entry) => StackEntrySheet.show(
+                  onTapEntry: (entry) => ContentDetailScreen.open(
                     context,
-                    entry: entry,
+                    media: entry.media,
                     library: widget.library,
-                  ),
-                  onIncrement: (entry) => widget.library.incrementChapter(
-                    entry.id,
-                    autoComplete: widget.prefs.autoCompleteOnFinish,
                   ),
                 ),
               ),
           ],
+        ),
         );
       },
     );

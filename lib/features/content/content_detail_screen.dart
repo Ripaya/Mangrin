@@ -1,15 +1,24 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
+import '../../data/models/reading_status.dart';
+import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/library_repository.dart';
+import '../shell/widgets/brand_primitives.dart';
+import '../shell/widgets/mangrin_image.dart';
 import 'stack_category_sheet.dart';
 
-/// Sleek curved detail screen for viewing full metadata & adding to Stack.
-class ContentDetailScreen extends StatelessWidget {
+/// Redesigned Content View with morphing marquee header, dominant-color
+/// fallback poster, mesh-blurred poster-to-cover transition, staff dropdown,
+/// and snapped-in-two `[ + | Read ]` floating/inline capsule.
+class ContentDetailScreen extends StatefulWidget {
   const ContentDetailScreen({
     super.key,
     required this.media,
@@ -25,8 +34,190 @@ class ContentDetailScreen extends StatelessWidget {
     required LibraryRepository library,
   }) {
     return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      MangrinPageRoute<void>(
         builder: (_) => ContentDetailScreen(media: media, library: library),
+      ),
+    );
+  }
+
+  @override
+  State<ContentDetailScreen> createState() => _ContentDetailScreenState();
+}
+
+class _ContentDetailScreenState extends State<ContentDetailScreen> {
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _titleKey = GlobalKey();
+  final GlobalKey _inlinePillKey = GlobalKey();
+
+  double _headerProgress = 0.0;
+  bool _showFloatingPill = true;
+  bool _staffExpanded = false;
+  bool _descExpanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollDerived());
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() => _updateScrollDerived();
+
+  void _updateScrollDerived() {
+    if (!mounted) return;
+    final topPad = MediaQuery.paddingOf(context).top;
+    final headerHeight = topPad + 64;
+
+    // 1. Header appears smoothly as title approaches/passes header bottom.
+    double nextHeader = 0.0;
+    final titleCtx = _titleKey.currentContext;
+    if (titleCtx != null) {
+      final box = titleCtx.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        final topY = box.localToGlobal(Offset.zero).dy;
+        final bottomY = topY + box.size.height;
+        // Start appearing just before title gets clipped; 1.0 when title is past header.
+        final startY = headerHeight + 36;
+        final endY = headerHeight - 8;
+        if (bottomY <= endY) {
+          nextHeader = 1.0;
+        } else if (topY < startY) {
+          nextHeader = ((startY - topY) / (startY - endY + box.size.height))
+              .clamp(0.0, 1.0);
+        }
+      }
+    } else if (_scrollController.hasClients) {
+      nextHeader = (_scrollController.offset / 220.0).clamp(0.0, 1.0);
+    }
+
+    // 2. Floating pill collapses as soon as inline bottom pill enters viewport.
+    bool nextFloating = true;
+    final inlineCtx = _inlinePillKey.currentContext;
+    if (inlineCtx != null) {
+      final box = inlineCtx.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        final screenH = MediaQuery.sizeOf(context).height;
+        final topY = box.localToGlobal(Offset.zero).dy;
+        if (topY < screenH - 12) {
+          nextFloating = false;
+        }
+      }
+    }
+
+    if ((nextHeader - _headerProgress).abs() > 0.02 ||
+        nextFloating != _showFloatingPill) {
+      setState(() {
+        _headerProgress = nextHeader;
+        _showFloatingPill = nextFloating;
+      });
+    }
+  }
+
+  Color _resolveDominantColor(MangrinColors colors) {
+    final hex = widget.media.coverColorHex?.replaceAll('#', '').trim();
+    if (hex != null && (hex.length == 6 || hex.length == 8)) {
+      final parsed = int.tryParse(hex.length == 6 ? 'FF$hex' : hex, radix: 16);
+      if (parsed != null) return Color(parsed);
+    }
+    return Color.lerp(colors.primary, colors.tertiary, 0.55) ?? colors.tertiary;
+  }
+
+  Future<void> _launchUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  void _handleStackAction(TrackedEntry? tracked) {
+    if (tracked == null) {
+      StackCategorySheet.show(
+        context,
+        media: widget.media,
+        library: widget.library,
+      );
+      return;
+    }
+
+    final colors = MangrinColors.of(context);
+    var status = tracked.status;
+    var chapters = tracked.chaptersRead;
+    final chapterController = TextEditingController(text: '$chapters');
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: colors.background,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+          ),
+          title: Text(
+            'Edit in Stack',
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              color: colors.onBackground,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: ReadingStatus.values
+                    .map(
+                      (s) => ChoiceChip(
+                        label: Text(s.shortLabel),
+                        selected: status == s,
+                        onSelected: (_) => setDialogState(() => status = s),
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: chapterController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Chapters Read'),
+                onChanged: (v) {
+                  final parsed = int.tryParse(v.trim());
+                  if (parsed != null && parsed >= 0) chapters = parsed;
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await widget.library.removeEntry(widget.media.id);
+              },
+              child: Text('Remove', style: TextStyle(color: colors.primary)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await widget.library.upsertEntry(
+                  tracked.copyWith(status: status, chaptersRead: chapters),
+                );
+              },
+              style: FilledButton.styleFrom(backgroundColor: colors.primary),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -34,316 +225,420 @@ class ContentDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final heroImage = (media.bannerUrl != null && media.bannerUrl!.isNotEmpty)
-        ? media.bannerUrl!
-        : media.coverUrl;
-    final topEdgeHeight = MediaQuery.paddingOf(context).top + 28;
+    final media = widget.media;
+    final topPad = MediaQuery.paddingOf(context).top;
+    final hasBanner = media.bannerUrl != null && media.bannerUrl!.isNotEmpty;
+    final dominant = _resolveDominantColor(colors);
 
     return Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
-        listenable: library,
+        listenable: widget.library,
         builder: (context, _) {
-          final tracked = library.entryFor(media.id);
+          final tracked = widget.library.entryFor(media.id);
+          final synopsisText = TextUtils.cleanHtmlText(media.synopsis ?? '');
+          final isLongDesc = synopsisText.length > 170;
+
+          final primaryCredit = _primaryCredit(media);
+          final hasExtraStaff = media.staff.length > 1 ||
+              (primaryCredit != null && primaryCredit.length > 26);
+
+          final allLinks = <MediaExternalLink>[
+            ...media.externalLinks,
+            if (media.siteUrl != null &&
+                media.siteUrl!.isNotEmpty &&
+                !media.externalLinks.any((l) => l.url == media.siteUrl))
+              MediaExternalLink(site: 'AniList', url: media.siteUrl!),
+          ];
 
           return Stack(
             children: [
               CustomScrollView(
-            physics: const BouncingScrollPhysics(),
-            slivers: [
-              SliverAppBar(
-                expandedHeight: 240,
-                pinned: true,
-                backgroundColor: colors.tertiary,
-                leading: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: ClipOval(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                      child: Material(
-                        color: colors.background.withValues(alpha: 0.7),
-                        child: IconButton(
-                          icon: Icon(
-                            Icons.arrow_back_rounded,
-                            color: colors.onBackground,
-                          ),
-                          onPressed: () => Navigator.of(context).pop(),
-                        ),
-                      ),
+                controller: _scrollController,
+                physics: const BouncingScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: _PosterAndCoverHero(
+                      media: media,
+                      hasBanner: hasBanner,
+                      dominantColor: dominant,
+                      topPad: topPad,
                     ),
                   ),
-                ),
-                flexibleSpace: FlexibleSpaceBar(
-                  background: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (heroImage != null && heroImage.isNotEmpty)
-                        Image.network(
-                          heroImage,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) =>
-                              Container(color: colors.tertiary),
-                        )
-                      else
-                        Container(color: colors.tertiary),
-                      Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.black.withValues(alpha: 0.15),
-                              colors.background,
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Container(
-                            width: 96,
-                            height: 138,
-                            color: colors.surfaceElevated,
-                            child: media.coverUrl != null &&
-                                    media.coverUrl!.isNotEmpty
-                                ? Image.network(
-                                    media.coverUrl!,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Icon(
-                                      Icons.menu_book_rounded,
-                                      color: colors.tertiary,
-                                    ),
-                                  )
-                                : Icon(
-                                    Icons.menu_book_rounded,
-                                    color: colors.tertiary,
-                                  ),
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: colors.secondary.withValues(alpha: 0.25),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  media.format.shortTag,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.6,
-                                    color: colors.onBackground,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                media.title,
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.18,
-                                  color: colors.onBackground,
-                                ),
-                              ),
-                              if (media.subtitle != null &&
-                                  media.subtitle!.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  media.subtitle!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: colors.tertiary,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      children: [
-                        if (media.averageScore != null)
-                          _StatChip(
-                            icon: Icons.star_rounded,
-                            label: media.averageScore!.toStringAsFixed(1),
-                            accent: colors.secondary,
-                          ),
-                        _StatChip(
-                          icon: Icons.circle,
-                          label: media.publishingStatus.label,
-                          accent: colors.primary,
-                        ),
-                        _StatChip(
-                          icon: Icons.layers_outlined,
-                          label: media.totalChapters != null
-                              ? '${media.totalChapters} ch'
-                              : 'Ongoing ch',
-                          accent: colors.tertiary,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: () => StackCategorySheet.show(
-                              context,
-                              media: media,
-                              library: library,
-                            ),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: colors.primary,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                            ),
-                            icon: Icon(
-                              tracked != null
-                                  ? Icons.check_rounded
-                                  : Icons.add_rounded,
-                            ),
-                            label: Text(
-                              tracked != null
-                                  ? '${tracked.status.label} • Ch. ${tracked.chaptersRead}'
-                                  : 'Add to Stack',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                              ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                    sliver: SliverList(
+                      delegate: SliverChildListDelegate([
+                        // Title under cover
+                        Center(
+                          child: Text(
+                            media.title,
+                            key: _titleKey,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.w800,
+                              color: colors.onBackground,
+                              height: 1.18,
                             ),
                           ),
                         ),
-                        if (tracked != null) ...[
-                          const SizedBox(width: 10),
-                          FilledButton(
-                            onPressed: () =>
-                                library.incrementChapter(tracked.id),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: colors.surfaceElevated,
-                              foregroundColor: colors.primary,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 14,
+                        if (media.subtitle != null &&
+                            media.subtitle!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Center(
+                            child: Text(
+                              media.subtitle!,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: colors.tertiary,
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                            ),
-                            child: const Text(
-                              '+1',
-                              style: TextStyle(fontWeight: FontWeight.w800),
                             ),
                           ),
                         ],
-                      ],
-                    ),
-                    if (media.genres.isNotEmpty) ...[
-                      const SizedBox(height: 20),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: media.genres
-                            .map(
-                              (g) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
-                                ),
+                        // Author / Staff with optional dropdown
+                        if (primaryCredit != null) ...[
+                          const SizedBox(height: 10),
+                          Center(
+                            child: GestureDetector(
+                              onTap: hasExtraStaff
+                                  ? () => setState(
+                                        () => _staffExpanded = !_staffExpanded,
+                                      )
+                                  : null,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      primaryCredit,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.tertiary,
+                                      ),
+                                    ),
+                                  ),
+                                  if (hasExtraStaff) ...[
+                                    const SizedBox(width: 4),
+                                    AnimatedRotation(
+                                      turns: _staffExpanded ? 0.5 : 0.0,
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      child: Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        size: 18,
+                                        color: colors.tertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                          AnimatedCrossFade(
+                            firstChild: const SizedBox.shrink(),
+                            secondChild: Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
                                   color: colors.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: media.staff
+                                      .map(
+                                        (s) => Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 3,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  s.name,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: colors.onBackground,
+                                                  ),
+                                                ),
+                                              ),
+                                              Text(
+                                                s.role,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: colors.tertiary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            ),
+                            crossFadeState: _staffExpanded
+                                ? CrossFadeState.showSecond
+                                : CrossFadeState.showFirst,
+                            duration: const Duration(milliseconds: 240),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        // Format (+ side-by-side Stack Category when tracked)
+                        Center(
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              _BadgeChip(
+                                label: media.format.label,
+                                bg: colors.surfaceElevated,
+                                fg: colors.onBackground,
+                              ),
+                              if (tracked != null)
+                                _BadgeChip(
+                                  label: tracked.status.label,
+                                  bg: colors.secondary.withValues(alpha: 0.25),
+                                  fg: colors.onBackground,
+                                  icon: Icons.layers_rounded,
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        // Rating, Status & Chapter Count side by side
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _StatBox(
+                                label: 'Rating',
+                                value: media.averageScore != null
+                                    ? '${media.averageScore!.toStringAsFixed(1)}/10'
+                                    : 'N/A',
+                                accent: colors.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _StatBox(
+                                label: 'Status',
+                                value: media.publishingStatus.label,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _StatBox(
+                                label: 'Chapters',
+                                value: media.totalChapters != null
+                                    ? '${media.totalChapters}'
+                                    : 'Ongoing',
+                              ),
+                            ),
+                          ],
+                        ),
+                        // Tags & Genres
+                        if (media.genres.isNotEmpty ||
+                            media.tags.isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ...media.genres.map(
+                                (g) => _BadgeChip(
+                                  label: g,
+                                  bg: colors.surfaceElevated,
+                                  fg: colors.onBackground,
+                                ),
+                              ),
+                              ...media.tags.take(8).map(
+                                    (t) => _BadgeChip(
+                                      label: '#$t',
+                                      bg: colors.tertiary.withValues(
+                                        alpha: 0.14,
+                                      ),
+                                      fg: colors.tertiary,
+                                    ),
+                                  ),
+                            ],
+                          ),
+                        ],
+                        // Description with Show more
+                        if (synopsisText.isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 260),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topCenter,
+                            child: Text(
+                              synopsisText,
+                              maxLines: _descExpanded ? null : 4,
+                              overflow: _descExpanded
+                                  ? TextOverflow.visible
+                                  : TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 1.5,
+                                color:
+                                    colors.onBackground.withValues(alpha: 0.86),
+                              ),
+                            ),
+                          ),
+                          if (isLongDesc)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton(
+                                onPressed: () => setState(
+                                  () => _descExpanded = !_descExpanded,
+                                ),
+                                style: TextButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  foregroundColor: colors.primary,
                                 ),
                                 child: Text(
-                                  g,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: colors.onBackground,
+                                  _descExpanded ? 'Show less' : 'Show more',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
                               ),
-                            )
-                            .toList(),
-                      ),
-                    ],
-                    if (media.synopsis != null &&
-                        media.synopsis!.isNotEmpty) ...[
-                      const SizedBox(height: 20),
-                      Text(
-                        media.synopsis!,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          height: 1.58,
-                          color: colors.onBackground.withValues(alpha: 0.88),
-                        ),
-                      ),
-                    ],
-                    if (media.siteUrl != null) ...[
-                      const SizedBox(height: 22),
-                      Center(
-                        child: TextButton.icon(
-                          onPressed: () => launchUrl(
-                            Uri.parse(media.siteUrl!),
-                            mode: LaunchMode.externalApplication,
+                            ),
+                        ],
+                        // Sources & Official Links
+                        if (allLinks.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          Text(
+                            'Sources',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: colors.onBackground,
+                            ),
                           ),
-                          icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                          label: const Text('AniList'),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: allLinks
+                                .map(
+                                  (link) => ActionChip(
+                                    avatar: Icon(
+                                      Icons.open_in_new_rounded,
+                                      size: 15,
+                                      color: colors.primary,
+                                    ),
+                                    label: Text(
+                                      link.site,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.onBackground,
+                                      ),
+                                    ),
+                                    backgroundColor: colors.surfaceElevated,
+                                    side: BorderSide.none,
+                                    shape: const StadiumBorder(),
+                                    onPressed: () => _launchUrl(link.url),
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ],
+                        const SizedBox(height: 26),
+                        // Inline Snapped-in-Two [ + | Read ] Pill at bottom
+                        KeyedSubtree(
+                          key: _inlinePillKey,
+                          child: _SnappedActionPill(
+                            tracked: tracked,
+                            onAddTap: () => _handleStackAction(tracked),
+                            onReadTap: () {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Reader coming in a future update'),
+                                  duration: Duration(seconds: 1),
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                    ],
-                  ]),
-                ),
+                        const SizedBox(height: 24),
+                      ]),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+
+              // Floating opaque back button when header is hidden
+              if (_headerProgress < 0.75)
+                Positioned(
+                  top: topPad + 12,
+                  left: 16,
+                  child: AnimatedOpacity(
+                    opacity: (1.0 - _headerProgress * 1.4).clamp(0.0, 1.0),
+                    duration: const Duration(milliseconds: 120),
+                    child: _OpaqueBackButton(
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                ),
+
+              // Morphing Content View Header (appears when title scrolls out)
               Positioned(
                 top: 0,
                 left: 0,
                 right: 0,
-                height: topEdgeHeight,
                 child: IgnorePointer(
-                  child: ClipRect(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              colors.background.withValues(alpha: 0.48),
-                              colors.background.withValues(alpha: 0.0),
-                            ],
-                          ),
-                        ),
+                  ignoring: _headerProgress < 0.15,
+                  child: Opacity(
+                    opacity: _headerProgress,
+                    child: Transform.translate(
+                      offset: Offset(0, -18 * (1.0 - _headerProgress)),
+                      child: _ContentMorphHeader(
+                        title: media.title,
+                        topPad: topPad,
+                        onBack: () => Navigator.of(context).pop(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Floating Snapped-in-Two Pill (collapses when inline pill appears)
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: MediaQuery.paddingOf(context).bottom + 16,
+                child: IgnorePointer(
+                  ignoring: !_showFloatingPill,
+                  child: AnimatedSlide(
+                    offset:
+                        _showFloatingPill ? Offset.zero : const Offset(0, 1.4),
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: _showFloatingPill ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      child: _SnappedActionPill(
+                        tracked: tracked,
+                        onAddTap: () => _handleStackAction(tracked),
+                        onReadTap: () {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Reader coming in a future update'),
+                              duration: Duration(seconds: 1),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -355,39 +650,461 @@ class ContentDetailScreen extends StatelessWidget {
       ),
     );
   }
+
+  String? _primaryCredit(MediaItem media) {
+    if (media.staff.isEmpty) return null;
+    final preferred = media.staff.where(
+      (s) =>
+          s.role.toLowerCase().contains('story') ||
+          s.role.toLowerCase().contains('art') ||
+          s.role.toLowerCase().contains('author'),
+    );
+    final chosen = preferred.isNotEmpty ? preferred.first : media.staff.first;
+    return '${chosen.name} (${chosen.role})';
+  }
 }
 
-class _StatChip extends StatelessWidget {
-  const _StatChip({
-    required this.icon,
-    required this.label,
-    required this.accent,
+class _PosterAndCoverHero extends StatelessWidget {
+  const _PosterAndCoverHero({
+    required this.media,
+    required this.hasBanner,
+    required this.dominantColor,
+    required this.topPad,
   });
 
-  final IconData icon;
+  final MediaItem media;
+  final bool hasBanner;
+  final Color dominantColor;
+  final double topPad;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    final bannerHeight = topPad + 190;
+
+    return SizedBox(
+      height: bannerHeight + 110,
+      child: Stack(
+        alignment: Alignment.topCenter,
+        children: [
+          // Poster / Banner OR Dominant Color Backdrop
+          SizedBox(
+            height: bannerHeight,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (hasBanner)
+                  MangrinNetworkImage(
+                    url: media.bannerUrl,
+                    fit: BoxFit.cover,
+                    fallbackColor: dominantColor,
+                  )
+                else
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          dominantColor,
+                          Color.lerp(dominantColor, colors.background, 0.45) ??
+                              dominantColor,
+                        ],
+                      ),
+                    ),
+                  ),
+                // Mesh-styled blur & smooth multi-stop gradient into background
+                Positioned.fill(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0.0, 0.42, 0.78, 1.0],
+                          colors: [
+                            Colors.black.withValues(alpha: 0.14),
+                            dominantColor.withValues(alpha: 0.22),
+                            colors.background.withValues(alpha: 0.85),
+                            colors.background,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Centered Cover positioned downward from banner
+          Positioned(
+            top: bannerHeight - 78,
+            child: Container(
+              width: 126,
+              height: 182,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.28),
+                    blurRadius: 24,
+                    offset: const Offset(0, 12),
+                  ),
+                ],
+                border: Border.all(
+                  color: colors.background,
+                  width: 3,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: MangrinNetworkImage(
+                url: media.coverUrl,
+                fit: BoxFit.cover,
+                fallbackColor: dominantColor.withValues(alpha: 0.35),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OpaqueBackButton extends StatelessWidget {
+  const _OpaqueBackButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return Material(
+      color: colors.background,
+      shape: const CircleBorder(),
+      elevation: 2,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: SizedBox(
+          width: 42,
+          height: 42,
+          child: Icon(
+            Icons.arrow_back_rounded,
+            size: 20,
+            color: colors.onBackground,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ContentMorphHeader extends StatelessWidget {
+  const _ContentMorphHeader({
+    required this.title,
+    required this.topPad,
+    required this.onBack,
+  });
+
+  final String title;
+  final double topPad;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    const curveRadius = 24.0;
+    return CustomPaint(
+      painter: InvertedCapsulePainter(
+        color: colors.tertiary,
+        curveRadius: curveRadius,
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, topPad + 10, 20, curveRadius + 10),
+        child: Row(
+          children: [
+            _OpaqueBackButton(onTap: onBack),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _SlidingMarqueeTitle(
+                title: title,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: colors.onBackground,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Slides long titles across 4 times on initial display, or 3 times on tap,
+/// then settles back to normal truncated start view.
+class _SlidingMarqueeTitle extends StatefulWidget {
+  const _SlidingMarqueeTitle({
+    required this.title,
+    required this.style,
+  });
+
+  final String title;
+  final TextStyle style;
+
+  @override
+  State<_SlidingMarqueeTitle> createState() => _SlidingMarqueeTitleState();
+}
+
+class _SlidingMarqueeTitleState extends State<_SlidingMarqueeTitle> {
+  final ScrollController _scrollController = ScrollController();
+  bool _animating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _playCycles(4));
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _playCycles(int cycles) async {
+    if (_animating || !mounted || !_scrollController.hasClients) return;
+    final maxExtent = _scrollController.position.maxScrollExtent;
+    if (maxExtent <= 4) return;
+
+    _animating = true;
+    try {
+      for (var i = 0; i < cycles; i++) {
+        if (!mounted || !_scrollController.hasClients) break;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (!mounted || !_scrollController.hasClients) break;
+        await _scrollController.animateTo(
+          maxExtent,
+          duration: Duration(milliseconds: (maxExtent * 14).round().clamp(900, 3200)),
+          curve: Curves.easeInOut,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        if (!mounted || !_scrollController.hasClients) break;
+        await _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 550),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    } finally {
+      _animating = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => _playCycles(3),
+      child: SingleChildScrollView(
+        controller: _scrollController,
+        scrollDirection: Axis.horizontal,
+        physics: const NeverScrollableScrollPhysics(),
+        child: Text(
+          widget.title,
+          maxLines: 1,
+          softWrap: false,
+          style: widget.style,
+        ),
+      ),
+    );
+  }
+}
+
+/// Snapped-in-two capsule button: 1 part `+` (secondary) + 3 parts `Read` (primary).
+class _SnappedActionPill extends StatelessWidget {
+  const _SnappedActionPill({
+    required this.tracked,
+    required this.onAddTap,
+    required this.onReadTap,
+  });
+
+  final TrackedEntry? tracked;
+  final VoidCallback onAddTap;
+  final VoidCallback onReadTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return SizedBox(
+      height: 54,
+      child: Row(
+        children: [
+          // Left 1 part: "+" / Stack category button in secondary color
+          Expanded(
+            flex: 1,
+            child: Material(
+              color: colors.secondary,
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(27),
+                bottomLeft: Radius.circular(27),
+                topRight: Radius.circular(9),
+                bottomRight: Radius.circular(9),
+              ),
+              child: InkWell(
+                onTap: onAddTap,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(27),
+                  bottomLeft: Radius.circular(27),
+                  topRight: Radius.circular(9),
+                  bottomRight: Radius.circular(9),
+                ),
+                child: Center(
+                  child: Icon(
+                    tracked != null
+                        ? Icons.fact_check_rounded
+                        : Icons.add_rounded,
+                    color: Colors.black,
+                    size: 24,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
+          // Right 3 parts: "Read" button in primary color (inaccessible for now)
+          Expanded(
+            flex: 3,
+            child: Material(
+              color: colors.primary.withValues(alpha: 0.78),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(9),
+                bottomLeft: Radius.circular(9),
+                topRight: Radius.circular(27),
+                bottomRight: Radius.circular(27),
+              ),
+              child: InkWell(
+                onTap: onReadTap,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(9),
+                  bottomLeft: Radius.circular(9),
+                  topRight: Radius.circular(27),
+                  bottomRight: Radius.circular(27),
+                ),
+                child: const Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.menu_book_rounded,
+                        color: Colors.white,
+                        size: 19,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Read',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BadgeChip extends StatelessWidget {
+  const _BadgeChip({
+    required this.label,
+    required this.bg,
+    required this.fg,
+    this.icon,
+  });
+
   final String label;
-  final Color accent;
+  final Color bg;
+  final Color fg;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: fg),
+            const SizedBox(width: 5),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatBox extends StatelessWidget {
+  const _StatBox({
+    required this.label,
+    required this.value,
+    this.accent,
+  });
+
+  final String label;
+  final String value;
+  final Color? accent;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
         color: colors.surfaceElevated,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(18),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Column(
         children: [
-          Icon(icon, size: 14, color: accent),
-          const SizedBox(width: 6),
           Text(
             label,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: colors.onBackground,
+              color: colors.tertiary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: accent ?? colors.onBackground,
             ),
           ),
         ],

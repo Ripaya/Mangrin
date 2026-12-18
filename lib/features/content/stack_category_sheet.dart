@@ -39,6 +39,7 @@ class StackCategorySheet extends StatefulWidget {
 class _StackCategorySheetState extends State<StackCategorySheet> {
   final _newCatController = TextEditingController();
   bool _creatingCategory = false;
+  String _selectedTracker = 'Local';
 
   @override
   void dispose() {
@@ -272,6 +273,31 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           ],
                         ),
                       ],
+                      const SizedBox(height: 18),
+                      Text(
+                        'Tracker',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: colors.tertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: ['Local', 'AniList'].map((tracker) {
+                          final active = _selectedTracker == tracker;
+                          return ChoiceChip(
+                            label: Text(tracker),
+                            selected: active,
+                            selectedColor:
+                                colors.secondary.withValues(alpha: 0.35),
+                            onSelected: (_) =>
+                                setState(() => _selectedTracker = tracker),
+                          );
+                        }).toList(),
+                      ),
                     ],
                   ),
                 );

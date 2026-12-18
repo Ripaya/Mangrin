@@ -2,18 +2,19 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
-/// About screen with morphed "About" header, search, long-press-to-copy fields,
-/// latest changelog, and developer/support details.
+/// Sleek, editorial About screen with morphed "About" header, search/filter,
+/// long-press-to-copy metadata, changelog, and developer details.
 class AboutScreen extends StatefulWidget {
   const AboutScreen({super.key});
 
   static Future<void> open(BuildContext context) {
     return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
+      MangrinPageRoute<void>(builder: (_) => const AboutScreen()),
     );
   }
 
@@ -27,11 +28,12 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String _appId = 'com.mangrin.mangrin';
   static const String _description =
       'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery and MyAnimeList RSS news.';
-  static const String _changelog =
-      '• Redesigned 3-tab curved UI (Home, Stack, You)\n'
-      '• Added You profile, Settings, Data & Security, and App Lock\n'
-      '• Added binary .mgb backup & restore\n'
-      '• Added expandable header search, filter & sort, and Preferred format layouts';
+  static const List<String> _changelogItems = [
+    'Smooth route transitions & morphing Content View header',
+    'Rate-limited AniList/MAL request engine & dominant-color posters',
+    'AniList metadata diff updates (no noisy app-action alerts)',
+    'Stack category capsule, You deep search, and binary .mgb backup',
+  ];
   static const String _devName = 'Ripaya';
   static const String _githubUser = 'Ripaya';
 
@@ -51,10 +53,14 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _copyText(String value) async {
+    await HapticFeedback.selectionClick();
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Copied "$value"')),
+      SnackBar(
+        content: Text('Copied "$value"'),
+        duration: const Duration(milliseconds: 1400),
+      ),
     );
   }
 
@@ -75,7 +81,12 @@ class _AboutScreenState extends State<AboutScreen> {
           final filter = _searchController.activeFilter;
           final searchMode = _searchController.isActive;
 
-          final sections = <({String section, String title, String value, bool copyable})>[
+          final searchableItems = <({
+            String section,
+            String title,
+            String value,
+            bool copyable,
+          })>[
             (
               section: 'App',
               title: 'App Name',
@@ -103,7 +114,7 @@ class _AboutScreenState extends State<AboutScreen> {
             (
               section: 'Changelog',
               title: 'Latest Changelog (${AppConstants.appVersion})',
-              value: _changelog,
+              value: _changelogItems.map((e) => '• $e').join('\n'),
               copyable: false,
             ),
             (
@@ -115,7 +126,8 @@ class _AboutScreenState extends State<AboutScreen> {
             (
               section: 'Developer',
               title: 'Support & Feedback',
-              value: 'GitHub: github.com/$_githubUser • Feedback & error reports coming soon',
+              value:
+                  'GitHub: github.com/$_githubUser • Feedback & error reports coming soon',
               copyable: false,
             ),
           ].where((item) {
@@ -128,7 +140,7 @@ class _AboutScreenState extends State<AboutScreen> {
           }).toList();
 
           if (_searchController.activeSort == 'A–Z') {
-            sections.sort((a, b) => a.title.compareTo(b.title));
+            searchableItems.sort((a, b) => a.title.compareTo(b.title));
           }
 
           return CustomScrollView(
@@ -142,73 +154,299 @@ class _AboutScreenState extends State<AboutScreen> {
                 wordmarkKey: const ValueKey('about_wordmark'),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 44),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
-                    if (!searchMode) ...[
-                      Center(
-                        child: Container(
-                          width: 96,
-                          height: 96,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(26),
-                            border: Border.all(
-                              color: colors.tertiary.withValues(alpha: 0.35),
+                    if (searchMode)
+                      ...searchableItems.map(
+                        (item) => Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: GestureDetector(
+                            onLongPress: item.copyable
+                                ? () => _copyText(item.value)
+                                : null,
+                            child: Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceElevated,
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.title,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    item.value,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.45,
+                                      color: colors.onBackground,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Image.asset(iconAsset, fit: BoxFit.cover),
+                        ),
+                      )
+                    else ...[
+                      // Editorial Hero Identity Card
+                      Container(
+                        padding: const EdgeInsets.all(22),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(28),
+                        ),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 88,
+                              height: 88,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(24),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: colors.primary.withValues(alpha: 0.16),
+                                    blurRadius: 20,
+                                    offset: const Offset(0, 8),
+                                  ),
+                                ],
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: Image.asset(iconAsset, fit: BoxFit.cover),
+                            ),
+                            const SizedBox(height: 14),
+                            GestureDetector(
+                              onLongPress: () => _copyText(AppConstants.appName),
+                              child: Text(
+                                AppConstants.appName,
+                                style: TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.onBackground,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                GestureDetector(
+                                  onLongPress: () =>
+                                      _copyText(AppConstants.appVersion),
+                                  child: _InfoPill(
+                                    label: AppConstants.appVersion,
+                                    bg: colors.primary.withValues(alpha: 0.14),
+                                    fg: colors.primary,
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onLongPress: () => _copyText(_appId),
+                                  child: _InfoPill(
+                                    label: _appId,
+                                    bg: colors.tertiary.withValues(alpha: 0.16),
+                                    fg: colors.onBackground,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            GestureDetector(
+                              onLongPress: () => _copyText(_description),
+                              child: Text(
+                                _description,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.5,
+                                  color: colors.onBackground
+                                      .withValues(alpha: 0.82),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 18),
-                    ],
-                    ...sections.map(
-                      (item) => Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: GestureDetector(
-                          onLongPress: item.copyable
-                              ? () => _copyText(item.value)
-                              : null,
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: colors.surfaceElevated,
-                              borderRadius: BorderRadius.circular(22),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                      // Latest Changelog Card
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
-                                Text(
-                                  item.title,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: colors.tertiary,
-                                  ),
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 18,
+                                  color: colors.primary,
                                 ),
-                                const SizedBox(height: 6),
+                                const SizedBox(width: 8),
                                 Text(
-                                  item.value,
+                                  'What’s New • ${AppConstants.appVersion}',
                                   style: TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w700,
-                                    height: 1.45,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
                                     color: colors.onBackground,
                                   ),
                                 ),
                               ],
                             ),
-                          ),
+                            const SizedBox(height: 12),
+                            ..._changelogItems.map(
+                              (line) => Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      margin: const EdgeInsets.only(top: 7),
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: colors.secondary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        line,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          height: 1.4,
+                                          color: colors.onBackground
+                                              .withValues(alpha: 0.86),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 18),
+                      // Developer & Support Card
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 20,
+                                  backgroundColor:
+                                      colors.secondary.withValues(alpha: 0.28),
+                                  child: Text(
+                                    'R',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.onBackground,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _devName,
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: colors.onBackground,
+                                        ),
+                                      ),
+                                      Text(
+                                        'GitHub: $_githubUser',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.tertiary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'GitHub repository, feedback & error reports coming soon.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: colors.tertiary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ]),
                 ),
               ),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _InfoPill extends StatelessWidget {
+  const _InfoPill({
+    required this.label,
+    required this.bg,
+    required this.fg,
+  });
+
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          color: fg,
+        ),
       ),
     );
   }

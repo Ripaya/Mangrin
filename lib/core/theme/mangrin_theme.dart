@@ -1,5 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 
+/// Generalized size, spacing, and shape specifications shared across components
+/// for visual consistency and optical symmetry.
+class MangrinSpecs {
+  const MangrinSpecs._();
+
+  static const double headerCurveRadius = 28.0;
+  static const double compactHeaderCurveRadius = 24.0;
+  static const double circleButtonSize = 44.0;
+  static const double actionPillHeight = 54.0;
+  static const double cardRadius = 24.0;
+  static const double chipRadius = 18.0;
+  static const double sheetRadius = 28.0;
+  static const double horizontalPadding = 20.0;
+  static const Duration fastAnim = Duration(milliseconds: 220);
+  static const Duration normalAnim = Duration(milliseconds: 300);
+}
+
 /// Semantic brand color tokens so palette adjustments propagate from one place.
 @immutable
 class MangrinColors extends ThemeExtension<MangrinColors> {

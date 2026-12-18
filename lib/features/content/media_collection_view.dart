@@ -95,13 +95,11 @@ class TrackedCollectionView extends StatelessWidget {
     required this.entries,
     required this.layout,
     required this.onTapEntry,
-    required this.onIncrement,
   });
 
   final List<TrackedEntry> entries;
   final ContentViewLayout layout;
   final ValueChanged<TrackedEntry> onTapEntry;
-  final ValueChanged<TrackedEntry> onIncrement;
 
   @override
   Widget build(BuildContext context) {
@@ -115,7 +113,6 @@ class TrackedCollectionView extends StatelessWidget {
           itemBuilder: (context, i) => _TrackedRowCard(
             entry: entries[i],
             onTap: () => onTapEntry(entries[i]),
-            onIncrement: () => onIncrement(entries[i]),
           ),
         );
 
@@ -126,7 +123,6 @@ class TrackedCollectionView extends StatelessWidget {
           itemBuilder: (context, i) => _TrackedEditorialCard(
             entry: entries[i],
             onTap: () => onTapEntry(entries[i]),
-            onIncrement: () => onIncrement(entries[i]),
           ),
         );
 
@@ -142,7 +138,6 @@ class TrackedCollectionView extends StatelessWidget {
           itemBuilder: (context, i) => _TrackedGridTile(
             entry: entries[i],
             onTap: () => onTapEntry(entries[i]),
-            onIncrement: () => onIncrement(entries[i]),
           ),
         );
     }
@@ -435,12 +430,10 @@ class _TrackedRowCard extends StatelessWidget {
   const _TrackedRowCard({
     required this.entry,
     required this.onTap,
-    required this.onIncrement,
   });
 
   final TrackedEntry entry;
   final VoidCallback onTap;
-  final VoidCallback onIncrement;
 
   @override
   Widget build(BuildContext context) {
@@ -448,7 +441,6 @@ class _TrackedRowCard extends StatelessWidget {
     final media = entry.media;
     final total = media.totalChapters;
     final progress = entry.progressFraction;
-    final canIncrement = total == null || entry.chaptersRead < total;
 
     return Material(
       color: colors.surfaceElevated,
@@ -536,8 +528,6 @@ class _TrackedRowCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
-              _PlusOnePill(enabled: canIncrement, onTap: onIncrement),
             ],
           ),
         ),
@@ -550,18 +540,15 @@ class _TrackedEditorialCard extends StatelessWidget {
   const _TrackedEditorialCard({
     required this.entry,
     required this.onTap,
-    required this.onIncrement,
   });
 
   final TrackedEntry entry;
   final VoidCallback onTap;
-  final VoidCallback onIncrement;
 
   @override
   Widget build(BuildContext context) {
     final media = entry.media;
     final total = media.totalChapters;
-    final canIncrement = total == null || entry.chaptersRead < total;
     final bg = (media.bannerUrl != null && media.bannerUrl!.isNotEmpty)
         ? media.bannerUrl
         : media.coverUrl;
@@ -595,11 +582,6 @@ class _TrackedEditorialCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                ),
-                Positioned(
-                  right: 12,
-                  top: 12,
-                  child: _PlusOnePill(enabled: canIncrement, onTap: onIncrement),
                 ),
                 Positioned(
                   left: 16,
@@ -643,18 +625,15 @@ class _TrackedGridTile extends StatelessWidget {
   const _TrackedGridTile({
     required this.entry,
     required this.onTap,
-    required this.onIncrement,
   });
 
   final TrackedEntry entry;
   final VoidCallback onTap;
-  final VoidCallback onIncrement;
 
   @override
   Widget build(BuildContext context) {
     final media = entry.media;
     final total = media.totalChapters;
-    final canIncrement = total == null || entry.chaptersRead < total;
     final colors = MangrinColors.of(context);
 
     return ClipRRect(
@@ -683,11 +662,6 @@ class _TrackedGridTile extends StatelessWidget {
                     ],
                   ),
                 ),
-              ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: _PlusOnePill(enabled: canIncrement, onTap: onIncrement),
               ),
               Positioned(
                 left: 10,
@@ -722,36 +696,6 @@ class _TrackedGridTile extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PlusOnePill extends StatelessWidget {
-  const _PlusOnePill({required this.enabled, required this.onTap});
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    return Material(
-      color: enabled ? colors.primary : colors.tertiary.withValues(alpha: 0.2),
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(999),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-          child: Text(
-            '+1',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
-              color: enabled ? Colors.white : colors.tertiary,
-            ),
           ),
         ),
       ),

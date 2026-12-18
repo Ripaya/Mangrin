@@ -1,6 +1,52 @@
 import 'media_format.dart';
 import 'publishing_status.dart';
 
+/// Staff credit (author, illustrator, etc.) for a title.
+class MediaStaffMember {
+  const MediaStaffMember({
+    required this.name,
+    required this.role,
+  });
+
+  final String name;
+  final String role;
+
+  factory MediaStaffMember.fromJson(Map<String, dynamic> json) {
+    return MediaStaffMember(
+      name: (json['name'] as String? ?? '').trim(),
+      role: (json['role'] as String? ?? 'Staff').trim(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'role': role,
+      };
+}
+
+/// Official external link / source attached to a title.
+class MediaExternalLink {
+  const MediaExternalLink({
+    required this.site,
+    required this.url,
+  });
+
+  final String site;
+  final String url;
+
+  factory MediaExternalLink.fromJson(Map<String, dynamic> json) {
+    return MediaExternalLink(
+      site: (json['site'] as String? ?? 'Link').trim(),
+      url: (json['url'] as String? ?? '').trim(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'site': site,
+        'url': url,
+      };
+}
+
 /// Normalized title metadata regardless of origin (AniList, custom backend, manual).
 class MediaItem {
   const MediaItem({
@@ -13,7 +59,11 @@ class MediaItem {
     this.totalChapters,
     this.coverUrl,
     this.bannerUrl,
+    this.coverColorHex,
     this.genres = const [],
+    this.tags = const [],
+    this.staff = const [],
+    this.externalLinks = const [],
     this.averageScore,
     this.synopsis,
     this.siteUrl,
@@ -28,7 +78,11 @@ class MediaItem {
   final int? totalChapters;
   final String? coverUrl;
   final String? bannerUrl;
+  final String? coverColorHex;
   final List<String> genres;
+  final List<String> tags;
+  final List<MediaStaffMember> staff;
+  final List<MediaExternalLink> externalLinks;
   final double? averageScore;
   final String? synopsis;
   final String? siteUrl;
@@ -53,12 +107,35 @@ class MediaItem {
     }
 
     final rawTags = (json['tags'] as List<dynamic>? ?? const [])
-        .map((e) => (e as Map<String, dynamic>)['name'] as String? ?? '')
+        .whereType<Map<String, dynamic>>()
+        .map((e) => (e['name'] as String? ?? '').trim())
         .where((e) => e.isNotEmpty)
         .toList();
 
     final genres = (json['genres'] as List<dynamic>? ?? const [])
         .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    final staffEdges =
+        ((json['staff'] as Map<String, dynamic>?)?['edges'] as List<dynamic>?) ??
+            const [];
+    final staff = staffEdges
+        .whereType<Map<String, dynamic>>()
+        .map((edge) {
+          final role = (edge['role'] as String? ?? 'Author').trim();
+          final node = edge['node'] as Map<String, dynamic>?;
+          final nameMap = node?['name'] as Map<String, dynamic>?;
+          final full = (nameMap?['full'] as String? ?? '').trim();
+          return MediaStaffMember(name: full, role: role);
+        })
+        .where((s) => s.name.isNotEmpty)
+        .toList();
+
+    final links = (json['externalLinks'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(MediaExternalLink.fromJson)
+        .where((l) => l.url.isNotEmpty)
         .toList();
 
     final cover = json['coverImage'] as Map<String, dynamic>?;
@@ -76,9 +153,14 @@ class MediaItem {
       ),
       publishingStatus: PublishingStatus.fromKey(json['status'] as String?),
       totalChapters: json['chapters'] as int?,
-      coverUrl: (cover?['large'] ?? cover?['medium']) as String?,
+      coverUrl:
+          (cover?['extraLarge'] ?? cover?['large'] ?? cover?['medium']) as String?,
       bannerUrl: json['bannerImage'] as String?,
+      coverColorHex: cover?['color'] as String?,
       genres: genres,
+      tags: rawTags.take(12).toList(),
+      staff: staff,
+      externalLinks: links,
       averageScore: rawScore != null ? rawScore / 10.0 : null,
       synopsis: (json['description'] as String?)?.trim(),
       siteUrl: json['siteUrl'] as String?,
@@ -97,8 +179,22 @@ class MediaItem {
       totalChapters: json['totalChapters'] as int?,
       coverUrl: json['coverUrl'] as String?,
       bannerUrl: json['bannerUrl'] as String?,
+      coverColorHex: json['coverColorHex'] as String?,
       genres: (json['genres'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
+          .toList(),
+      tags: (json['tags'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      staff: (json['staff'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MediaStaffMember.fromJson)
+          .where((s) => s.name.isNotEmpty)
+          .toList(),
+      externalLinks: (json['externalLinks'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MediaExternalLink.fromJson)
+          .where((l) => l.url.isNotEmpty)
           .toList(),
       averageScore: (json['averageScore'] as num?)?.toDouble(),
       synopsis: json['synopsis'] as String?,
@@ -117,7 +213,11 @@ class MediaItem {
       'totalChapters': totalChapters,
       'coverUrl': coverUrl,
       'bannerUrl': bannerUrl,
+      'coverColorHex': coverColorHex,
       'genres': genres,
+      'tags': tags,
+      'staff': staff.map((s) => s.toJson()).toList(),
+      'externalLinks': externalLinks.map((l) => l.toJson()).toList(),
       'averageScore': averageScore,
       'synopsis': synopsis,
       'siteUrl': siteUrl,
@@ -133,7 +233,11 @@ class MediaItem {
     bool clearTotalChapters = false,
     String? coverUrl,
     String? bannerUrl,
+    String? coverColorHex,
     List<String>? genres,
+    List<String>? tags,
+    List<MediaStaffMember>? staff,
+    List<MediaExternalLink>? externalLinks,
     double? averageScore,
     String? synopsis,
     String? siteUrl,
@@ -149,7 +253,11 @@ class MediaItem {
           clearTotalChapters ? null : (totalChapters ?? this.totalChapters),
       coverUrl: coverUrl ?? this.coverUrl,
       bannerUrl: bannerUrl ?? this.bannerUrl,
+      coverColorHex: coverColorHex ?? this.coverColorHex,
       genres: genres ?? this.genres,
+      tags: tags ?? this.tags,
+      staff: staff ?? this.staff,
+      externalLinks: externalLinks ?? this.externalLinks,
       averageScore: averageScore ?? this.averageScore,
       synopsis: synopsis ?? this.synopsis,
       siteUrl: siteUrl ?? this.siteUrl,

@@ -6,13 +6,19 @@ import '../../core/constants/app_constants.dart';
 import '../../core/utils/text_utils.dart';
 import '../models/media_format.dart';
 import '../models/media_item.dart';
+import '../services/request_engine.dart';
 import 'metadata_source.dart';
 
 /// AniList GraphQL metadata source for Manga, Manhwa, Webtoons, and Light Novels.
 class AniListSource implements MetadataSource {
-  AniListSource({http.Client? client}) : _client = client ?? http.Client();
+  AniListSource({
+    http.Client? client,
+    RequestEngine? engine,
+  })  : _client = client ?? http.Client(),
+        _engine = engine ?? RequestEngine.shared;
 
   final http.Client _client;
+  final RequestEngine _engine;
 
   @override
   String get sourceId => 'anilist';
@@ -37,11 +43,27 @@ class AniListSource implements MetadataSource {
     siteUrl
     bannerImage
     coverImage {
+      extraLarge
       large
       medium
+      color
     }
     tags {
       name
+    }
+    staff(sort: RELEVANCE, perPage: 8) {
+      edges {
+        role
+        node {
+          name {
+            full
+          }
+        }
+      }
+    }
+    externalLinks {
+      site
+      url
     }
   ''';
 
@@ -172,17 +194,21 @@ class AniListSource implements MetadataSource {
   Future<List<MediaItem>> _executeQuery({
     required Map<String, dynamic> variables,
   }) async {
-    final response = await _client
-        .post(
-          Uri.parse(AppConstants.anilistGraphqlUrl),
-          headers: const {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'User-Agent': AppConstants.userAgent,
-          },
-          body: jsonEncode({'query': _query, 'variables': variables}),
-        )
-        .timeout(const Duration(seconds: 15));
+    final encodedBody = jsonEncode({'query': _query, 'variables': variables});
+    final response = await _engine.executeHttp(
+      dedupeKey: 'anilist:$encodedBody',
+      () => _client
+          .post(
+            Uri.parse(AppConstants.anilistGraphqlUrl),
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'User-Agent': AppConstants.userAgent,
+            },
+            body: encodedBody,
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw AniListException(

@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
+import 'mangrin_image.dart';
 
 /// The three top-level destinations of Mangrin.
 enum MangrinTab {
@@ -180,7 +181,7 @@ class _FloatingNavItem extends StatelessWidget {
                           ),
                         ),
                         clipBehavior: Clip.antiAlias,
-                        child: Image.memory(pfpBytes!, fit: BoxFit.cover),
+                        child: MangrinAvatar(bytes: pfpBytes, size: 26),
                       )
                     : Icon(
                         tab.icon,

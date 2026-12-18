@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/navigation/mangrin_page_route.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/models/media_format.dart';
 import '../../../data/models/media_item.dart';
@@ -13,6 +14,7 @@ import '../../content/content_detail_screen.dart';
 import '../../content/media_collection_view.dart';
 import '../../shell/widgets/header_search_controller.dart';
 import '../../shell/widgets/mangrin_header.dart';
+import '../../shell/widgets/mangrin_image.dart';
 
 /// Full Top 50 Rankings screen with morphed "Rankings" header, expandable search/
 /// filter/sort, Top 3 showcase carousel, #4-#50 layout-aware list, and invisible
@@ -36,7 +38,7 @@ class RankingsScreen extends StatefulWidget {
     AppPreferencesRepository? prefs,
   }) {
     return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      MangrinPageRoute<void>(
         builder: (_) => RankingsScreen(
           top50: top50,
           library: library,
@@ -380,13 +382,11 @@ class _Top3Card extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (item.coverUrl != null && item.coverUrl!.isNotEmpty)
-                  Image.network(
-                    item.coverUrl!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) =>
-                        Container(color: colors.surfaceElevated),
-                  ),
+                MangrinNetworkImage(
+                  url: item.coverUrl,
+                  fit: BoxFit.cover,
+                  fallbackColor: colors.surfaceElevated,
+                ),
                 Container(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
