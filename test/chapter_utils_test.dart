@@ -1,0 +1,168 @@
+import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mangrin/core/utils/chapter_utils.dart';
+
+DEpisode episode(
+  String number, {
+  String? url,
+  String? name,
+}) {
+  return DEpisode(
+    url: url,
+    name: name,
+    episodeNumber: number,
+  );
+}
+
+void main() {
+  group('parseChapterValue / parseEpisodeNumber', () {
+    test('parses numeric, labeled, volume-prefixed, and comma values', () {
+      expect(parseChapterValue('12'), 12);
+      expect(parseChapterValue('12.5'), 12.5);
+      expect(parseChapterValue('12,5'), 12.5);
+      expect(parseChapterValue('Chapter 7'), 7);
+      expect(parseChapterValue('Ch. 4.5'), 4.5);
+      expect(parseChapterValue('Episode #003'), 3);
+      expect(parseChapterValue('Vol. 2 Chapter 3'), 3);
+      expect(parseChapterValue('Season 2 Episode 5.5'), 5.5);
+      expect(parseChapterValue(''), isNull);
+      expect(parseChapterValue(null), isNull);
+    });
+
+    test('falls back to episode name when number field is empty', () {
+      expect(
+        parseChapterValue('', fallbackText: 'Chapter 9'),
+        9,
+      );
+      expect(
+        parseEpisodeNumber(episode('', name: 'Chapter 9')),
+        9,
+      );
+      expect(
+        parseEpisodeNumber(episode('Chapter 4.5', name: 'ignored')),
+        4.5,
+      );
+    });
+  });
+
+  test('formatChapterNumber trims trailing decimal zeros', () {
+    expect(formatChapterNumber(null), '');
+    expect(formatChapterNumber(double.nan), '');
+    expect(formatChapterNumber(12), '12');
+    expect(formatChapterNumber(12.0), '12');
+    expect(formatChapterNumber(12.5), '12.5');
+    expect(formatChapterNumber(0.25), '0.25');
+    expect(formatChapterNumber(12.500), '12.5');
+  });
+
+  test('chapterKey prefers url, then name, then episode number', () {
+    expect(
+      chapterKey(episode('1', url: 'https://a/1', name: 'One')),
+      'https://a/1',
+    );
+    expect(chapterKey(episode('1', name: 'One')), 'One');
+    expect(chapterKey(episode('1')), '1');
+  });
+
+  group('isChapterMarkedRead', () {
+    test('uses progress and honours explicit read/unread overrides', () {
+      final ch5 = episode('5', url: 'ch5');
+      final ch55 = episode('5.5', url: 'ch55');
+
+      expect(isChapterMarkedRead(ch5, chaptersRead: 5), isTrue);
+      expect(isChapterMarkedRead(ch5, chaptersRead: 4.9), isFalse);
+      expect(isChapterMarkedRead(ch55, chaptersRead: 5.5), isTrue);
+
+      expect(
+        isChapterMarkedRead(
+          ch5,
+          chaptersRead: 5,
+          unreadKeys: const {'ch5'},
+        ),
+        isFalse,
+      );
+      expect(
+        isChapterMarkedRead(
+          ch55,
+          chaptersRead: 5,
+          readKeys: const {'ch55'},
+        ),
+        isTrue,
+      );
+      expect(
+        isChapterMarkedRead(episode(''), chaptersRead: 10),
+        isFalse,
+      );
+    });
+  });
+
+  group('nextUnreadChapterIndex', () {
+    test('returns 0 for an empty chapter list', () {
+      expect(nextUnreadChapterIndex(const [], 0), 0);
+    });
+
+    test('selects the next chapter after decimal progress in either order',
+        () {
+      final oldestFirst = [
+        episode('1', url: '1'),
+        episode('2', url: '2'),
+        episode('3', url: '3'),
+      ];
+      expect(
+        nextUnreadChapterIndex(oldestFirst, 1.5),
+        1,
+      );
+
+      final newestFirst = [
+        episode('3', url: '3'),
+        episode('2', url: '2'),
+        episode('1', url: '1'),
+      ];
+      expect(
+        nextUnreadChapterIndex(newestFirst, 1),
+        1,
+      );
+      expect(
+        nextUnreadChapterIndex(newestFirst, 0),
+        2,
+      );
+    });
+
+    test('skips chapters explicitly marked read and detects unread overrides',
+        () {
+      final newestFirst = [
+        episode('3', url: '3'),
+        episode('2', url: '2'),
+        episode('1', url: '1'),
+      ];
+      // Progress 1 normally opens chapter 2; if chapter 2 was manually marked
+      // read, continue at chapter 3.
+      expect(
+        nextUnreadChapterIndex(
+          newestFirst,
+          1,
+          readKeys: const {'2'},
+        ),
+        0,
+      );
+      // With all chapters covered by progress, an explicit unread override
+      // brings back that chapter as the next read target.
+      expect(
+        nextUnreadChapterIndex(
+          newestFirst,
+          3,
+          unreadKeys: const {'2'},
+        ),
+        1,
+      );
+    });
+
+    test('returns the first chapter in reading order when everything is read',
+        () {
+      final newestFirst = [episode('3'), episode('2'), episode('1')];
+      expect(nextUnreadChapterIndex(newestFirst, 3), 0);
+      final oldestFirst = [episode('1'), episode('2'), episode('3')];
+      expect(nextUnreadChapterIndex(oldestFirst, 3), 2);
+    });
+  });
+}

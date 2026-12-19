@@ -51,6 +51,11 @@ android {
                 "lib/armeabi-v7a/**"
             )
         }
+        resources {
+            excludes += setOf(
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            )
+        }
     }
 }
 

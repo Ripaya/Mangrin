@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
@@ -10,25 +11,31 @@ import 'reader_controller.dart';
 
 /// Full-screen manga/manhwa/webtoon reader view supporting vertical webtoon
 /// scroll, LTR/RTL paged modes, zoom, and chapter navigation.
-/// Ready to be connected to the app UI when requested.
 class ReaderScreen extends StatefulWidget {
   const ReaderScreen({
     super.key,
     required this.title,
     required this.controller,
+    this.ownsController = true,
   });
 
   final String title;
   final ReaderController controller;
+  final bool ownsController;
 
   static Future<void> open(
     BuildContext context, {
     required String title,
     required ReaderController controller,
+    bool ownsController = true,
   }) {
     return Navigator.of(context).push<void>(
       MangrinPageRoute<void>(
-        builder: (_) => ReaderScreen(title: title, controller: controller),
+        builder: (_) => ReaderScreen(
+          title: title,
+          controller: controller,
+          ownsController: ownsController,
+        ),
       ),
     );
   }
@@ -43,18 +50,101 @@ class _ReaderScreenState extends State<ReaderScreen> {
   final TransformationController _transformController =
       TransformationController();
 
+  late int _lastChapterIndex;
+  late ReaderMode _lastMode;
+
   @override
   void initState() {
     super.initState();
-    widget.controller.loadCurrentChapter();
+    final ctrl = widget.controller;
+    _lastChapterIndex = ctrl.currentChapterIndex;
+    _lastMode = ctrl.readerMode;
+    ctrl.addListener(_handleControllerChanged);
+    _verticalController.addListener(_handleVerticalScroll);
+    unawaited(ctrl.loadCurrentChapter());
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_handleControllerChanged);
+    _verticalController.removeListener(_handleVerticalScroll);
     _pageController.dispose();
     _verticalController.dispose();
     _transformController.dispose();
+    if (widget.ownsController) {
+      widget.controller.dispose();
+    }
     super.dispose();
+  }
+
+  void _handleControllerChanged() {
+    final ctrl = widget.controller;
+    if (ctrl.readerMode != _lastMode) {
+      _lastMode = ctrl.readerMode;
+      _scheduleViewSync();
+      return;
+    }
+    if (ctrl.currentChapterIndex != _lastChapterIndex) {
+      _lastChapterIndex = ctrl.currentChapterIndex;
+      _scheduleViewSync();
+    }
+  }
+
+  void _scheduleViewSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncViewToState());
+  }
+
+  void _syncViewToState() {
+    if (!mounted) return;
+    final ctrl = widget.controller;
+    _transformController.value = Matrix4.identity();
+    if (ctrl.readerMode == ReaderMode.webtoonVertical) {
+      if (!_verticalController.hasClients) return;
+      if (ctrl.pages.length <= 1) {
+        _verticalController.jumpTo(0);
+        return;
+      }
+      final maxExtent = _verticalController.position.maxScrollExtent;
+      if (maxExtent <= 0) return;
+      final page = ctrl.currentPageIndex.clamp(0, ctrl.pages.length - 1);
+      _verticalController.jumpTo(
+        maxExtent * page / (ctrl.pages.length - 1),
+      );
+    } else if (_pageController.hasClients) {
+      _pageController.jumpToPage(ctrl.currentPageIndex);
+    }
+  }
+
+  void _handleVerticalScroll() {
+    final ctrl = widget.controller;
+    if (ctrl.readerMode != ReaderMode.webtoonVertical ||
+        ctrl.pages.length <= 1 ||
+        !_verticalController.hasClients) {
+      return;
+    }
+    final maxExtent = _verticalController.position.maxScrollExtent;
+    if (maxExtent <= 0) return;
+    final fraction =
+        (_verticalController.offset / maxExtent).clamp(0.0, 1.0);
+    final page = (fraction * (ctrl.pages.length - 1)).round();
+    ctrl.setPage(page);
+  }
+
+  void _jumpToPage(int target) {
+    final ctrl = widget.controller;
+    if (target < 0 || target >= ctrl.pages.length) return;
+    _transformController.value = Matrix4.identity();
+    if (ctrl.readerMode == ReaderMode.webtoonVertical) {
+      if (_verticalController.hasClients && ctrl.pages.length > 1) {
+        final maxExtent = _verticalController.position.maxScrollExtent;
+        _verticalController.jumpTo(
+          maxExtent * target / (ctrl.pages.length - 1),
+        );
+      }
+    } else if (_pageController.hasClients) {
+      _pageController.jumpToPage(target);
+    }
+    ctrl.setPage(target);
   }
 
   void _handleCanvasTapUp(TapUpDetails details, ReaderController ctrl) {
@@ -63,23 +153,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (ctrl.readerMode != ReaderMode.webtoonVertical && ctrl.pages.isNotEmpty) {
       final isRtl = ctrl.readerMode == ReaderMode.pagedRightToLeft;
       if (x < width * 0.28) {
-        final target = isRtl ? ctrl.currentPageIndex + 1 : ctrl.currentPageIndex - 1;
-        if (target >= 0 && target < ctrl.pages.length && _pageController.hasClients) {
-          _pageController.animateToPage(
-            target,
-            duration: MangrinSpecs.fastAnim,
-            curve: Curves.easeOutCubic,
-          );
+        final target =
+            isRtl ? ctrl.currentPageIndex + 1 : ctrl.currentPageIndex - 1;
+        if (target >= 0 && target < ctrl.pages.length) {
+          _jumpToPage(target);
           return;
         }
       } else if (x > width * 0.72) {
-        final target = isRtl ? ctrl.currentPageIndex - 1 : ctrl.currentPageIndex + 1;
-        if (target >= 0 && target < ctrl.pages.length && _pageController.hasClients) {
-          _pageController.animateToPage(
-            target,
-            duration: MangrinSpecs.fastAnim,
-            curve: Curves.easeOutCubic,
-          );
+        final target =
+            isRtl ? ctrl.currentPageIndex - 1 : ctrl.currentPageIndex + 1;
+        if (target >= 0 && target < ctrl.pages.length) {
+          _jumpToPage(target);
           return;
         }
       }
@@ -138,6 +222,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      color: colors.primary,
+                                      size: 32,
+                                    ),
+                                    const SizedBox(height: 10),
                                     Text(
                                       ctrl.error!,
                                       textAlign: TextAlign.center,
@@ -170,6 +260,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       physics: const BouncingScrollPhysics(),
                                       itemCount: ctrl.pages.length,
                                       itemBuilder: (_, i) => _ReaderPageView(
+                                        key: ValueKey(
+                                          '${ctrl.currentChapterIndex}-'
+                                          '${ctrl.pages[i].url}-$i',
+                                        ),
                                         page: ctrl.pages[i],
                                         fit: _boxFitFor(ctrl.fitMode),
                                       ),
@@ -179,7 +273,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       reverse: ctrl.readerMode ==
                                           ReaderMode.pagedRightToLeft,
                                       itemCount: ctrl.pages.length,
-                                      onPageChanged: ctrl.setPage,
+                                      onPageChanged: (page) {
+                                        _transformController.value =
+                                            Matrix4.identity();
+                                        ctrl.setPage(page);
+                                      },
                                       itemBuilder: (_, i) => InteractiveViewer(
                                         transformationController:
                                             _transformController,
@@ -187,6 +285,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                         maxScale: 3.2,
                                         child: Center(
                                           child: _ReaderPageView(
+                                            key: ValueKey(
+                                              '${ctrl.currentChapterIndex}-'
+                                              '${ctrl.pages[i].url}-$i',
+                                            ),
                                             page: ctrl.pages[i],
                                             fit: _boxFitFor(ctrl.fitMode),
                                           ),
@@ -265,11 +367,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 ],
                               ),
                             ),
+                            PopupMenuButton<ReaderFitMode>(
+                              tooltip: 'Page fit',
+                              icon: const Icon(
+                                Icons.fit_screen_rounded,
+                                color: Colors.white,
+                              ),
+                              initialValue: ctrl.fitMode,
+                              onSelected: ctrl.setFitMode,
+                              itemBuilder: (_) => ReaderFitMode.values
+                                  .map(
+                                    (m) => PopupMenuItem(
+                                      value: m,
+                                      child: Text(m.label),
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
                             PopupMenuButton<ReaderMode>(
+                              tooltip: 'Reading mode',
                               icon: const Icon(
                                 Icons.auto_stories_rounded,
                                 color: Colors.white,
                               ),
+                              initialValue: ctrl.readerMode,
                               onSelected: ctrl.setReaderMode,
                               itemBuilder: (_) => ReaderMode.values
                                   .map(
@@ -333,13 +454,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       min: 0,
                                       max: (ctrl.pages.length - 1).toDouble(),
                                       activeColor: colors.primary,
-                                      onChanged: (v) {
-                                        final target = v.round();
-                                        ctrl.setPage(target);
-                                        if (_pageController.hasClients) {
-                                          _pageController.jumpToPage(target);
-                                        }
-                                      },
+                                      onChanged: (v) =>
+                                          _jumpToPage(v.round()),
                                     )
                                   : const SizedBox.shrink(),
                             ),
@@ -378,6 +494,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
 class _ReaderPageView extends StatefulWidget {
   const _ReaderPageView({
+    super.key,
     required this.page,
     required this.fit,
   });
@@ -391,34 +508,94 @@ class _ReaderPageView extends StatefulWidget {
 
 class _ReaderPageViewState extends State<_ReaderPageView> {
   Future<Uint8List>? _processedFuture;
+  int _retryToken = 0;
 
   @override
   void initState() {
     super.initState();
-    if (widget.page.process != null) {
-      _processedFuture = _downloadAndProcess();
+    _resetFuture();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ReaderPageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.page.url != widget.page.url ||
+        oldWidget.page.process != widget.page.process ||
+        oldWidget.page.headers != widget.page.headers) {
+      _resetFuture();
     }
   }
 
+  void _resetFuture() {
+    _processedFuture =
+        widget.page.process != null ? _downloadAndProcess() : null;
+  }
+
   Future<Uint8List> _downloadAndProcess() async {
-    final resp = await http.get(
-      Uri.parse(widget.page.url),
-      headers: widget.page.headers,
+    final uri = Uri.tryParse(widget.page.url);
+    if (uri == null) {
+      throw Exception('Invalid page URL');
+    }
+    final response = await http
+        .get(uri, headers: widget.page.headers)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('Failed to load page (${response.statusCode})');
+    }
+    final processor = widget.page.process;
+    if (processor != null) {
+      return processor(response.bodyBytes);
+    }
+    return response.bodyBytes;
+  }
+
+  void _retry() {
+    setState(() {
+      _retryToken++;
+      _resetFuture();
+    });
+  }
+
+  Widget _errorView() {
+    return SizedBox(
+      height: 220,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.broken_image_rounded,
+              color: Colors.white54,
+              size: 32,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Failed to load page',
+              style: TextStyle(color: Colors.white70, fontSize: 12.5),
+            ),
+            TextButton(
+              onPressed: _retry,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
     );
-    return widget.page.process!(resp.bodyBytes);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_processedFuture != null) {
+    if (widget.page.process != null) {
       return FutureBuilder<Uint8List>(
         future: _processedFuture,
         builder: (context, snap) {
+          if (snap.hasError) return _errorView();
           if (snap.hasData) {
             return Image.memory(
               snap.data!,
               fit: widget.fit,
               gaplessPlayback: true,
+              errorBuilder: (_, _, _) => _errorView(),
             );
           }
           return const SizedBox(
@@ -431,6 +608,7 @@ class _ReaderPageViewState extends State<_ReaderPageView> {
 
     return Image.network(
       widget.page.url,
+      key: ValueKey('${widget.page.url}-$_retryToken'),
       headers: widget.page.headers,
       fit: widget.fit,
       gaplessPlayback: true,
@@ -441,12 +619,7 @@ class _ReaderPageViewState extends State<_ReaderPageView> {
           child: Center(child: CircularProgressIndicator()),
         );
       },
-      errorBuilder: (_, _, _) => const SizedBox(
-        height: 200,
-        child: Center(
-          child: Icon(Icons.broken_image_rounded, color: Colors.white54),
-        ),
-      ),
+      errorBuilder: (_, _, _) => _errorView(),
     );
   }
 }

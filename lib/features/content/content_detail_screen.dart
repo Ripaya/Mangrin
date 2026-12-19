@@ -7,11 +7,14 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/chapter_utils.dart';
+import '../../core/utils/media_match_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/mihon_extension_service.dart';
+import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
 import '../reader/reader_controller.dart';
 import '../reader/reader_screen.dart';
@@ -65,63 +68,79 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool _chaptersError = false;
   final MihonExtensionService _extService = MihonExtensionService.shared;
 
-  int _nextUnreadChapterIndex(List<DEpisode> chapters, int chaptersRead) {
-    if (chapters.isEmpty) return 0;
-    final nums =
-        chapters.map((e) => double.tryParse(e.episodeNumber)).toList();
-    final firstNum = nums.first;
-    final lastNum = nums.last;
-    final isNewestFirst =
-        firstNum != null && lastNum != null && firstNum > lastNum;
-    if (chaptersRead <= 0) {
-      return isNewestFirst ? chapters.length - 1 : 0;
-    }
-    int? bestIdx;
-    double bestNum = double.infinity;
-    for (var i = 0; i < chapters.length; i++) {
-      final n = nums[i];
-      if (n != null && n > chaptersRead && n < bestNum) {
-        bestNum = n;
-        bestIdx = i;
-      }
-    }
-    if (bestIdx != null) return bestIdx;
-    return isNewestFirst ? 0 : chapters.length - 1;
-  }
-
   Future<void> _triggerLoadChapters({bool openReaderDirectly = false}) async {
     if (_fetchingChapters) return;
+    final scope = MangrinShellScope.maybeOf(context);
+    final extensionService = scope?.extensions ?? _extService;
     setState(() {
       _fetchingChapters = true;
       _chaptersError = false;
     });
     try {
-      await _extService.initialize();
+      await extensionService.initialize();
       final tracked = widget.library.entryFor(widget.media.id);
-      final preferred = _extService.sourceById(tracked?.sourceExtensionId);
-      final candidates = <Source>[
-        ?preferred,
-        for (final s in _extService.allInstalledExtensions)
-          if (!_extService.isExtensionDisabled(s.id ?? s.name ?? '') &&
-              (preferred == null ||
-                  (s.id ?? s.name) != (preferred.id ?? preferred.name)))
-            s,
-      ].take(4).toList();
+      final rawSourceId = tracked?.sourceExtensionId;
+      final preferred = (rawSourceId != null && rawSourceId.isNotEmpty)
+          ? extensionService.sourceById(rawSourceId)
+          : null;
+
+      final candidates = <Source>[];
+      final seen = <String>{};
+      void addCandidate(Source? source) {
+        if (source == null || source.isPlaceholder) return;
+        if (extensionService.isExtensionDisabled(source)) return;
+        final key = extensionService.extensionKey(source);
+        if (!seen.add(key)) return;
+        candidates.add(source);
+      }
+
+      addCandidate(preferred);
+      addCandidate(extensionService.sourceForFormat(widget.media.format));
+      for (final source in extensionService.allInstalledExtensions) {
+        addCandidate(source);
+      }
 
       if (candidates.isEmpty) {
         throw StateError('No extension source installed');
+      }
+
+      final targetTitles = <String?>[
+        widget.media.title,
+        widget.media.subtitle,
+        ...widget.media.synonyms,
+      ];
+      final queries = <String>[];
+      void addQuery(String? value) {
+        final text = value?.trim() ?? '';
+        if (text.isEmpty || queries.contains(text)) return;
+        queries.add(text);
+      }
+
+      addQuery(widget.media.title);
+      addQuery(widget.media.subtitle);
+      for (final synonym in widget.media.synonyms.take(2)) {
+        addQuery(synonym);
       }
 
       Source? matchedSource;
       List<DEpisode> chapters = const [];
       for (final candidate in candidates) {
         try {
-          final searchRes =
-              await _extService.searchManga(candidate, widget.media.title);
-          if (searchRes.list.isEmpty) continue;
-          final detail = await _extService.getMangaDetail(
+          DMedia? matchedMedia;
+          for (final query in queries) {
+            final searchRes =
+                await extensionService.searchManga(candidate, query);
+            if (searchRes.list.isEmpty) continue;
+            final index =
+                bestMediaMatchIndex(searchRes.list, targetTitles);
+            if (index < 0) continue;
+            matchedMedia = searchRes.list[index];
+            break;
+          }
+          if (matchedMedia == null) continue;
+          final detail = await extensionService.getMangaDetail(
             candidate,
-            searchRes.list.first,
+            matchedMedia,
           );
           final eps = detail.episodes ?? const [];
           if (eps.isNotEmpty) {
@@ -135,35 +154,52 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       if (matchedSource == null || chapters.isEmpty) {
         throw StateError('Title not found in installed extensions');
       }
+
+      final boundKey = extensionService.extensionKey(matchedSource);
+      final latestTracked = widget.library.entryFor(widget.media.id);
+      if (latestTracked != null &&
+          latestTracked.sourceExtensionId != boundKey) {
+        await widget.library.upsertEntry(
+          latestTracked.copyWith(sourceExtensionId: boundKey),
+        );
+      }
+
       if (!mounted) return;
-      final scope = MangrinShellScope.maybeOf(context);
       setState(() {
         _fetchingChapters = false;
         _pullUpProgress = 0.0;
       });
       if (openReaderDirectly) {
-        final modeKey = scope?.prefs?.readerDefaultMode ?? 'webtoon';
-        final initialMode = switch (modeKey) {
-          'pagedLeftToRight' => ReaderMode.pagedLeftToRight,
-          'pagedRightToLeft' => ReaderMode.pagedRightToLeft,
-          _ => ReaderMode.webtoonVertical,
-        };
+        final currentTracked =
+            widget.library.entryFor(widget.media.id) ?? tracked;
         final ctrl = ReaderController(
           source: matchedSource,
           chapters: chapters,
-          initialChapterIndex:
-              _nextUnreadChapterIndex(chapters, tracked?.chaptersRead ?? 0),
-          initialMode: initialMode,
+          initialChapterIndex: nextUnreadChapterIndex(
+            chapters,
+            currentTracked?.chaptersRead ?? 0,
+            readKeys: currentTracked?.readChapterKeys ?? const {},
+            unreadKeys: currentTracked?.unreadChapterKeys ?? const {},
+          ),
+          initialMode:
+              ReaderMode.fromKey(scope?.prefs?.readerDefaultMode),
+          initialFitMode:
+              ReaderFitMode.fromKey(scope?.prefs?.readerDefaultFit),
+          prefs: scope?.prefs,
           onChapterChanged: (ep) {
-            final numVal = int.tryParse(ep.episodeNumber) ?? 0;
-            if (numVal > 0 && widget.library.isTracked(widget.media.id)) {
-              final existing = widget.library.entryFor(widget.media.id);
-              if (existing != null && numVal > existing.chaptersRead) {
-                widget.library.upsertEntry(
-                  existing.copyWith(chaptersRead: numVal),
-                );
-              }
-            }
+            final chapterNumber =
+                parseEpisodeNumber(ep, title: widget.media.title);
+            if (chapterNumber == null) return;
+            unawaited(
+              TrackingSyncService.syncReadingProgress(
+                mediaId: widget.media.id,
+                chaptersRead: chapterNumber,
+                chapterKey: chapterKey(ep),
+                library: widget.library,
+                prefs: scope?.prefs,
+                anilistAuth: scope?.anilistAuth,
+              ),
+            );
           },
         );
         await ReaderScreen.open(
@@ -179,6 +215,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           chapters: chapters,
           source: matchedSource,
           prefs: scope?.prefs,
+          anilistAuth: scope?.anilistAuth,
+          extensions: extensionService,
         );
       }
     } catch (e) {
@@ -290,7 +328,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         context,
         media: widget.media,
         library: widget.library,
+        prefs: scope?.prefs,
         anilistAuth: scope?.anilistAuth,
+        extensions: scope?.extensions ?? _extService,
       );
       return;
     }

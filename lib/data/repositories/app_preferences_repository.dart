@@ -377,26 +377,32 @@ class AppPreferencesRepository extends ChangeNotifier {
 
     if (selection.includeProfile) {
       final rawProfile = decoded['profile'];
-      if (rawProfile is Map<String, dynamic>) {
-        _applyProfileJson(rawProfile);
+      if (rawProfile is Map) {
+        _applyProfileJson(Map<String, dynamic>.from(rawProfile));
       }
     }
 
     if (selection.includeSettings) {
       final rawSettings = decoded['settings'];
-      if (rawSettings is Map<String, dynamic>) {
-        _applySettingsJson(rawSettings);
+      if (rawSettings is Map) {
+        _applySettingsJson(Map<String, dynamic>.from(rawSettings));
       }
     }
 
     if (selection.includeStack && decoded.containsKey('stack')) {
-      final rawCategories = (decoded['customCategories'] as List<dynamic>? ?? [])
-          .map((e) => e.toString())
-          .toList();
-      final rawStack = (decoded['stack'] as List<dynamic>? ?? [])
-          .whereType<Map<String, dynamic>>()
-          .map(TrackedEntry.fromJson)
-          .toList();
+      final rawCategoriesRaw = decoded['customCategories'];
+      final rawCategories = rawCategoriesRaw is List
+          ? rawCategoriesRaw.map((e) => e.toString()).toList()
+          : <String>[];
+      final rawStack = <TrackedEntry>[];
+      for (final rawEntry in (decoded['stack'] as List<dynamic>? ?? const [])) {
+        if (rawEntry is! Map) continue;
+        try {
+          rawStack.add(
+            TrackedEntry.fromJson(Map<String, dynamic>.from(rawEntry)),
+          );
+        } catch (_) {}
+      }
 
       await library.replaceAllData(
         entries: rawStack,
@@ -406,20 +412,21 @@ class AppPreferencesRepository extends ChangeNotifier {
 
     if (selection.includeCredentials) {
       final bundle = decoded['credentialsBundle'];
-      if (bundle is Map<String, dynamic>) {
+      if (bundle is Map) {
         final creds = bundle['credentials'];
-        if (creds is Map<String, dynamic>) {
-          _credentials = Map.of(creds);
+        if (creds is Map) {
+          _credentials = creds.map((k, v) => MapEntry(k.toString(), v));
         }
         final ani = bundle['anilistAuth'];
-        if (ani is Map<String, dynamic>) {
+        if (ani is Map) {
+          final aniMap = Map<String, dynamic>.from(ani);
           if (anilistAuth != null) {
-            await anilistAuth.restoreBackupMap(ani);
+            await anilistAuth.restoreBackupMap(aniMap);
           } else {
             _prefs ??= await SharedPreferences.getInstance();
             await _prefs!.setString(
               AppConstants.anilistAuthStorageKey,
-              jsonEncode(ani),
+              jsonEncode(aniMap),
             );
           }
         }
@@ -476,12 +483,25 @@ class AppPreferencesRepository extends ChangeNotifier {
   }
 
   void _applyProfileJson(Map<String, dynamic> json) {
-    final name = (json['displayName'] as String?)?.trim();
-    _displayName = (name != null && name.isNotEmpty) ? name : 'Reader';
-    final b64 = json['pfpBase64'] as String?;
-    _pfpBytes = (b64 != null && b64.isNotEmpty) ? base64Decode(b64) : null;
+    final rawName = json['displayName'];
+    final name = rawName is String ? rawName.trim() : '';
+    _displayName = name.isNotEmpty ? name : 'Reader';
+    final rawPfp = json['pfpBase64'];
+    Uint8List? decodedPfp;
+    if (rawPfp is String && rawPfp.isNotEmpty) {
+      try {
+        decodedPfp = base64Decode(rawPfp);
+      } catch (_) {
+        decodedPfp = null;
+      }
+    }
+    _pfpBytes = decodedPfp;
     final creds = json['credentials'];
-    _credentials = creds is Map<String, dynamic> ? Map.of(creds) : {};
+    if (creds is Map) {
+      _credentials = creds.map((k, v) => MapEntry(k.toString(), v));
+    } else {
+      _credentials = {};
+    }
   }
 
   Map<String, dynamic> _settingsToJson() {
@@ -508,34 +528,63 @@ class AppPreferencesRepository extends ChangeNotifier {
   }
 
   void _applySettingsJson(Map<String, dynamic> json) {
-    _themeMode = _parseThemeMode(json['themeMode'] as String?);
-    _preferredLayout =
-        ContentViewLayout.fromKey(json['preferredLayout'] as String?);
-    _autoCompleteOnFinish = json['autoCompleteOnFinish'] as bool? ?? true;
-    _defaultFormat = MediaFormat.fromKey(json['defaultFormat'] as String?);
-    _autoExpireUpdates = json['autoExpireUpdates'] as bool? ?? true;
-    _enableMalNews = json['enableMalNews'] as bool? ?? true;
-    _usePasswordToUnlock = json['usePasswordToUnlock'] as bool? ?? false;
-    _useBiometricsToUnlock =
-        _usePasswordToUnlock && (json['useBiometricsToUnlock'] as bool? ?? false);
-    _gridColumns = (json['gridColumns'] as int? ?? 3).clamp(2, 4);
-    _trackingMode = TrackingMode.fromKey(json['trackingMode'] as String?);
+    String? str(dynamic v) => v is String ? v : null;
+    bool? boolean(dynamic v) => v is bool ? v : null;
+    int? integer(dynamic v) => v is num ? v.toInt() : null;
+
+    _themeMode = _parseThemeMode(str(json['themeMode']));
+    _preferredLayout = ContentViewLayout.fromKey(str(json['preferredLayout']));
+    _autoCompleteOnFinish = boolean(json['autoCompleteOnFinish']) ?? true;
+    _defaultFormat = MediaFormat.fromKey(str(json['defaultFormat']));
+    _autoExpireUpdates = boolean(json['autoExpireUpdates']) ?? true;
+    _enableMalNews = boolean(json['enableMalNews']) ?? true;
+    _usePasswordToUnlock = boolean(json['usePasswordToUnlock']) ?? false;
+    _useBiometricsToUnlock = _usePasswordToUnlock &&
+        (boolean(json['useBiometricsToUnlock']) ?? false);
+    _gridColumns = (integer(json['gridColumns']) ?? 3).clamp(2, 4);
+    _trackingMode = TrackingMode.fromKey(str(json['trackingMode']));
     _globalStrategy =
-        GlobalUpdateStrategy.fromKey(json['globalStrategy'] as String?);
+        GlobalUpdateStrategy.fromKey(str(json['globalStrategy']));
+    const knownServices = {'Local', 'AniList'};
+    final rawPrioritySource = str(json['priorityTrackingSource']);
     _priorityTrackingSource =
-        json['priorityTrackingSource'] as String? ?? 'Local';
+        knownServices.contains(rawPrioritySource) ? rawPrioritySource! : 'Local';
     final rawExceptions = json['specificExceptions'];
-    if (rawExceptions is List<dynamic>) {
-      _specificExceptions = rawExceptions.map((e) => e.toString()).toSet();
+    if (rawExceptions is List) {
+      _specificExceptions = rawExceptions
+          .map((e) => e.toString())
+          .where(knownServices.contains)
+          .toSet();
+    } else {
+      _specificExceptions = {};
     }
-    _readerDefaultMode =
-        json['readerDefaultMode'] as String? ?? 'webtoonVertical';
-    _readerDefaultFit = json['readerDefaultFit'] as String? ?? 'fitWidth';
-    _readerKeepScreenOn = json['readerKeepScreenOn'] as bool? ?? true;
-    _notificationPrompted = json['notificationPrompted'] as bool? ?? false;
+    const readerModes = {
+      'webtoonVertical',
+      'pagedLeftToRight',
+      'pagedRightToLeft',
+    };
+    const readerFits = {'fitWidth', 'fitHeight', 'fitContain'};
+    final rawReaderMode = str(json['readerDefaultMode']);
+    _readerDefaultMode = readerModes.contains(rawReaderMode)
+        ? rawReaderMode!
+        : 'webtoonVertical';
+    final rawReaderFit = str(json['readerDefaultFit']);
+    _readerDefaultFit =
+        readerFits.contains(rawReaderFit) ? rawReaderFit! : 'fitWidth';
+    _readerKeepScreenOn = boolean(json['readerKeepScreenOn']) ?? true;
+    _notificationPrompted = boolean(json['notificationPrompted']) ?? false;
     final rawPriority = json['syncPriority'];
-    if (rawPriority is List<dynamic> && rawPriority.isNotEmpty) {
-      _syncPriority = rawPriority.map((e) => e.toString()).toList();
+    if (rawPriority is List) {
+      final normalized = <String>[];
+      for (final item in rawPriority) {
+        final service = item.toString();
+        if (knownServices.contains(service) && !normalized.contains(service)) {
+          normalized.add(service);
+        }
+      }
+      if (normalized.isNotEmpty) {
+        _syncPriority = normalized;
+      }
     }
   }
 

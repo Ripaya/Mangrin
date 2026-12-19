@@ -5,8 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
+import '../../data/models/tracked_entry.dart';
+import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
+import '../../data/services/mihon_extension_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 
 /// Curved modal sheet asking which Stack status and/or custom category a title belongs to,
@@ -16,18 +19,24 @@ class StackCategorySheet extends StatefulWidget {
     super.key,
     required this.media,
     required this.library,
+    this.prefs,
     this.anilistAuth,
+    this.extensions,
   });
 
   final MediaItem media;
   final LibraryRepository library;
+  final AppPreferencesRepository? prefs;
   final AniListAuthService? anilistAuth;
+  final MihonExtensionService? extensions;
 
   static Future<ReadingStatus?> show(
     BuildContext context, {
     required MediaItem media,
     required LibraryRepository library,
+    AppPreferencesRepository? prefs,
     AniListAuthService? anilistAuth,
+    MihonExtensionService? extensions,
   }) {
     return showModalBottomSheet<ReadingStatus>(
       context: context,
@@ -37,7 +46,9 @@ class StackCategorySheet extends StatefulWidget {
       builder: (_) => StackCategorySheet(
         media: media,
         library: library,
+        prefs: prefs,
         anilistAuth: anilistAuth,
+        extensions: extensions,
       ),
     );
   }
@@ -49,7 +60,33 @@ class StackCategorySheet extends StatefulWidget {
 class _StackCategorySheetState extends State<StackCategorySheet> {
   final _newCatController = TextEditingController();
   bool _creatingCategory = false;
+  bool _saving = false;
   String _selectedTracker = 'Local';
+
+  bool get _isSpecific =>
+      widget.prefs?.trackingMode == TrackingMode.specific;
+
+  List<String> get _specificTrackers {
+    final exceptions = widget.prefs?.specificExceptions ?? const <String>{};
+    final all = <String>[
+      'Local',
+      if (widget.anilistAuth?.isLoggedIn == true) 'AniList',
+    ];
+    final isolated =
+        all.where((s) => !exceptions.contains(s)).toList(growable: false);
+    return isolated.isEmpty ? all : isolated;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isSpecific) {
+      final trackers = _specificTrackers;
+      if (trackers.isNotEmpty) {
+        _selectedTracker = trackers.first;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -58,31 +95,72 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
   }
 
   Future<void> _selectStatus(ReadingStatus status) async {
-    final existing = widget.library.entryFor(widget.media.id);
-    if (existing != null) {
-      await widget.library.upsertEntry(existing.copyWith(status: status));
-    } else {
-      await widget.library.trackMedia(widget.media, status: status);
-    }
-    final aniId = TrackingSyncService.parseAniListMediaId(widget.media.id);
-    if (_selectedTracker == 'AniList' &&
-        widget.anilistAuth?.isLoggedIn == true &&
-        aniId != null) {
-      final current = widget.library.entryFor(widget.media.id);
-      await widget.anilistAuth!.saveMediaListEntry(
-        anilistMediaId: aniId,
-        status: status,
-        progress: current?.chaptersRead ?? 0,
-        score: current?.rating,
-        repeat: current?.rereads ?? 0,
-        startedAt: current?.startDate,
-        completedAt: current?.endDate,
-        notes: current?.notes ?? '',
-        hiddenFromStatusLists: current?.isHidden ?? false,
+    if (_saving) return;
+    final specific = _isSpecific;
+    final trackers = _specificTrackers;
+    final selectedTracker = trackers.contains(_selectedTracker)
+        ? _selectedTracker
+        : (trackers.isEmpty ? 'Local' : trackers.first);
+    final target =
+        specific && selectedTracker == 'AniList' ? 'AniList' : 'Local';
+
+    setState(() => _saving = true);
+    try {
+      var existing = widget.library.entryFor(widget.media.id);
+      existing ??= await widget.library.trackMedia(
+        widget.media,
+        status: target == 'AniList' ? ReadingStatus.planToRead : status,
       );
-    }
-    if (mounted) {
+
+      late TrackedEntry updated;
+      if (target == 'AniList') {
+        final aniState = TrackerServiceState(
+          service: 'AniList',
+          status: status,
+          chaptersRead: existing.chaptersRead,
+          rating: existing.rating,
+          rereads: existing.rereads,
+          startDate: existing.startDate,
+          endDate: existing.endDate,
+          notes: existing.notes,
+          isHidden: existing.isHidden,
+        );
+        updated = existing.copyWith(
+          trackerStates: {
+            ...existing.trackerStates,
+            'AniList': aniState,
+          },
+        );
+      } else {
+        updated = existing.copyWith(status: status);
+      }
+
+      final result = await TrackingSyncService.saveAndSyncEntry(
+        entry: updated,
+        library: widget.library,
+        prefs: widget.prefs,
+        anilistAuth: widget.anilistAuth,
+        targetService: target,
+      );
+      if (!mounted) return;
+      setState(() => _saving = false);
+      if (result.hasError && result.error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(result.error!)),
+        );
+      }
       Navigator.of(context).pop(status);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      final text = e.toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            text.startsWith('Exception: ') ? text.substring(11) : text,
+          ),
+        ),
+      );
     }
   }
 
@@ -138,6 +216,11 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
               builder: (context, _) {
                 final existing = widget.library.entryFor(widget.media.id);
                 final customTags = widget.library.allCustomTags;
+                final specific = _isSpecific;
+                final trackers = _specificTrackers;
+                final activeTracker = trackers.contains(_selectedTracker)
+                    ? _selectedTracker
+                    : (trackers.isEmpty ? 'Local' : trackers.first);
 
                 return SingleChildScrollView(
                   child: Column(
@@ -191,7 +274,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                         children: ReadingStatus.values.map((status) {
                           final selected = existing?.status == status;
                           return InkWell(
-                            onTap: () => _selectStatus(status),
+                            onTap: _saving ? null : () => _selectStatus(status),
                             borderRadius: BorderRadius.circular(999),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
@@ -319,34 +402,44 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           ],
                         ),
                       ],
-                      const SizedBox(height: 18),
-                      Text(
-                        'Tracker',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: colors.tertiary,
+                      if (specific && trackers.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        Text(
+                          'Tracker',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: colors.tertiary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          'Local',
-                          if (widget.anilistAuth?.isLoggedIn == true) 'AniList',
-                        ].map((tracker) {
-                          final active = _selectedTracker == tracker;
-                          return ChoiceChip(
-                            label: Text(tracker),
-                            selected: active,
-                            selectedColor:
-                                colors.secondary.withValues(alpha: 0.35),
-                            onSelected: (_) =>
-                                setState(() => _selectedTracker = tracker),
-                          );
-                        }).toList(),
-                      ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: trackers.map((tracker) {
+                            final active = activeTracker == tracker;
+                            return ChoiceChip(
+                              label: Text(tracker),
+                              selected: active,
+                              selectedColor:
+                                  colors.secondary.withValues(alpha: 0.35),
+                              onSelected: _saving
+                                  ? null
+                                  : (_) => setState(
+                                        () => _selectedTracker = tracker,
+                                      ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                      if (_saving) ...[
+                        const SizedBox(height: 14),
+                        LinearProgressIndicator(
+                          color: colors.primary,
+                          backgroundColor:
+                              colors.tertiary.withValues(alpha: 0.18),
+                        ),
+                      ],
                     ],
                   ),
                 );

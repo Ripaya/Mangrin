@@ -90,6 +90,80 @@ class AniListAuthService extends ChangeNotifier {
     return diff.isNegative ? Duration.zero : diff;
   }
 
+  /// Maximum value of the user's configured AniList rating scale.
+  double get ratingScaleMax => switch (_scoreFormat) {
+        'POINT_100' => 100,
+        'POINT_5' => 5,
+        'POINT_3' => 3,
+        _ => 10,
+      };
+
+  /// Slider increment on the configured rating scale. Ratings are stored
+  /// canonically on a 0-10 scale across Mangrin.
+  double get ratingScaleStep => switch (_scoreFormat) {
+        'POINT_100' => 1,
+        'POINT_5' => 0.5,
+        'POINT_3' => 1,
+        'POINT_10' => 1,
+        _ => 0.1,
+      };
+
+  /// Slider divisions for the configured rating scale.
+  int get ratingScaleDivisions =>
+      (ratingScaleMax / ratingScaleStep).round().clamp(1, 200);
+
+  /// Converts a canonical (0-10) rating into the configured display scale.
+  double ratingToDisplay(double rating) {
+    final clamped = rating.clamp(0.0, 10.0);
+    return switch (_scoreFormat) {
+      'POINT_100' => (clamped * 10).clamp(0, 100),
+      'POINT_5' => clamped / 2,
+      'POINT_3' => clamped < 4.75
+          ? 1
+          : clamped < 7.25
+              ? 2
+              : 3,
+      _ => clamped,
+    };
+  }
+
+  /// Converts a value on the configured display scale back to canonical 0-10.
+  double ratingFromDisplay(double display) {
+    final clamped = display.clamp(0.0, ratingScaleMax);
+    return switch (_scoreFormat) {
+      'POINT_100' => clamped / 10,
+      'POINT_5' => clamped * 2,
+      'POINT_3' => switch (clamped.round().clamp(1, 3)) {
+          1 => 3.5,
+          2 => 6.0,
+          _ => 8.5,
+        },
+      _ => clamped,
+    };
+  }
+
+  /// Human-readable label for a canonical rating in the configured format.
+  String formatRating(double? rating) {
+    if (rating == null) return 'Unrated';
+    final display = ratingToDisplay(rating);
+    switch (_scoreFormat) {
+      case 'POINT_100':
+        return '${display.round()}/100';
+      case 'POINT_5':
+        return '${display.toStringAsFixed(display == display.roundToDouble() ? 0 : 1)}/5';
+      case 'POINT_3':
+        return switch (display.round().clamp(1, 3)) {
+          1 => 'Bad (1/3)',
+          2 => 'Neutral (2/3)',
+          _ => 'Good (3/3)',
+        };
+      default:
+        return _scoreFormat == 'POINT_10'
+            ? '${display.round()}/10'
+            : '${display.toStringAsFixed(1)}/10';
+    }
+  }
+
   /// Formats remaining token lifetime as `days:hrs:min`.
   String get formattedRemainingTime {
     final rem = remainingTokenDuration;
@@ -114,6 +188,13 @@ class AniListAuthService extends ChangeNotifier {
     _busy = true;
     _lastError = null;
     notifyListeners();
+    final prevToken = _accessToken;
+    final prevExpires = _expiresAt;
+    final prevClientId = _clientId;
+    final prevViewerId = _viewerId;
+    final prevViewerName = _viewerName;
+    final prevAvatar = _avatarUrl;
+    final prevBanner = _bannerUrl;
     try {
       final cid = (clientId ?? _clientId ?? AppConstants.anilistDefaultClientId)
           .trim();
@@ -148,11 +229,20 @@ class AniListAuthService extends ChangeNotifier {
           31536000;
       _accessToken = token;
       _expiresAt = DateTime.now().add(Duration(seconds: expiresSec));
-      await _persist();
+      // Verify and fetch the viewer before persisting so a rejected/expired
+      // token is never stored as a logged-in session.
       await fetchViewer();
+      await _persist();
       return true;
     } catch (e) {
-      _lastError = e.toString();
+      _accessToken = prevToken;
+      _expiresAt = prevExpires;
+      _clientId = prevClientId;
+      _viewerId = prevViewerId;
+      _viewerName = prevViewerName;
+      _avatarUrl = prevAvatar;
+      _bannerUrl = prevBanner;
+      _lastError = _describeError(e);
       return false;
     } finally {
       _busy = false;
@@ -163,20 +253,33 @@ class AniListAuthService extends ChangeNotifier {
   /// Allows direct token sign-in without any third-party OAuth mediator.
   Future<bool> logInWithToken(String rawToken, {int expiresInSeconds = 31536000}) async {
     final token = rawToken.trim();
-    if (token.isEmpty) return false;
+    if (token.isEmpty) {
+      _lastError = 'Access token cannot be empty.';
+      return false;
+    }
     _busy = true;
     _lastError = null;
     notifyListeners();
+    final prevToken = _accessToken;
+    final prevExpires = _expiresAt;
+    final prevViewerId = _viewerId;
+    final prevViewerName = _viewerName;
+    final prevAvatar = _avatarUrl;
+    final prevBanner = _bannerUrl;
     try {
       _accessToken = token;
       _expiresAt = DateTime.now().add(Duration(seconds: expiresInSeconds));
-      await _persist();
       await fetchViewer();
+      await _persist();
       return true;
     } catch (e) {
-      _accessToken = null;
-      _expiresAt = null;
-      _lastError = e.toString();
+      _accessToken = prevToken;
+      _expiresAt = prevExpires;
+      _viewerId = prevViewerId;
+      _viewerName = prevViewerName;
+      _avatarUrl = prevAvatar;
+      _bannerUrl = prevBanner;
+      _lastError = _describeError(e);
       return false;
     } finally {
       _busy = false;
@@ -225,28 +328,40 @@ class AniListAuthService extends ChangeNotifier {
       throw Exception('AniList Viewer error (${response.statusCode})');
     }
 
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    final viewer = decoded['data']?['Viewer'] as Map<String, dynamic>?;
-    if (viewer == null) return;
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw Exception('AniList returned an invalid Viewer response.');
+    }
+    final error = _graphqlError(decoded);
+    if (error != null) throw Exception(error);
+    final data = decoded['data'];
+    final rawViewer = data is Map ? data['Viewer'] : null;
+    if (rawViewer is! Map) {
+      throw Exception('AniList rejected the access token.');
+    }
+    final viewer = Map<String, dynamic>.from(rawViewer);
 
-    _viewerId = viewer['id'] as int?;
+    _viewerId = (viewer['id'] as num?)?.toInt();
     _viewerName = viewer['name'] as String?;
-    final avatar = viewer['avatar'] as Map<String, dynamic>?;
-    _avatarUrl = (avatar?['large'] ?? avatar?['medium']) as String?;
+    final avatar = viewer['avatar'];
+    final avatarMap =
+        avatar is Map ? Map<String, dynamic>.from(avatar) : const <String, dynamic>{};
+    _avatarUrl = (avatarMap['large'] ?? avatarMap['medium']) as String?;
     _bannerUrl = viewer['bannerImage'] as String?;
 
-    final options = viewer['options'] as Map<String, dynamic>?;
-    if (options != null) {
+    final options = viewer['options'];
+    if (options is Map) {
       _titleLanguage =
           (options['titleLanguage'] as String?) ?? _titleLanguage;
       _displayAdultContent =
           (options['displayAdultContent'] as bool?) ?? _displayAdultContent;
     }
-    final listOpts = viewer['mediaListOptions'] as Map<String, dynamic>?;
-    if (listOpts != null) {
+    final listOpts = viewer['mediaListOptions'];
+    if (listOpts is Map) {
       _scoreFormat = (listOpts['scoreFormat'] as String?) ?? _scoreFormat;
     }
 
+    _lastError = null;
     await _persist();
     notifyListeners();
   }
@@ -310,59 +425,89 @@ class AniListAuthService extends ChangeNotifier {
       throw Exception('Failed to import AniList lists (${response.statusCode})');
     }
 
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    final lists = (decoded['data']?['MediaListCollection']?['lists']
-            as List<dynamic>?) ??
+    final rawDecoded = jsonDecode(response.body);
+    if (rawDecoded is! Map<String, dynamic>) {
+      throw Exception('AniList returned an invalid list response.');
+    }
+    final error = _graphqlError(rawDecoded);
+    if (error != null) throw Exception(error);
+    final data = rawDecoded['data'];
+    final collection = data is Map ? data['MediaListCollection'] : null;
+    final lists = (collection is Map ? collection['lists'] : null)
+            as List<dynamic>? ??
         const [];
     var imported = 0;
 
-    for (final rawList in lists.whereType<Map<String, dynamic>>()) {
+    for (final rawList in lists.whereType<Map>()) {
       final entries = (rawList['entries'] as List<dynamic>?) ?? const [];
-      for (final rawEntry in entries.whereType<Map<String, dynamic>>()) {
-        final rawMedia = rawEntry['media'] as Map<String, dynamic>?;
-        if (rawMedia == null) continue;
-        final media = MediaItem.fromAniListJson(rawMedia);
-        final status = _mapAniListStatus(rawEntry['status'] as String?);
-        final progress = (rawEntry['progress'] as int?) ?? 0;
-        final score = (rawEntry['score'] as num?)?.toDouble();
-        final repeat = (rawEntry['repeat'] as int?) ?? 0;
-        final notes = (rawEntry['notes'] as String?) ?? '';
-        final hidden = (rawEntry['hiddenFromStatusLists'] as bool?) ?? false;
-        final startDate = _parseFuzzyDate(rawEntry['startedAt']);
-        final endDate = _parseFuzzyDate(rawEntry['completedAt']);
+      for (final rawEntry in entries.whereType<Map>()) {
+        final rawMedia = rawEntry['media'];
+        if (rawMedia is! Map) continue;
+        final mediaMap = Map<String, dynamic>.from(rawMedia);
+        final entryMap = Map<String, dynamic>.from(rawEntry);
+        final media = MediaItem.fromAniListJson(mediaMap);
+        final rawStatus = entryMap['status'] as String?;
+        final status = _mapAniListStatus(rawStatus);
+        final progress = ((entryMap['progress'] as num?)?.toDouble() ?? 0);
+        final score = (entryMap['score'] as num?)?.toDouble();
+        var repeat = (entryMap['repeat'] as num?)?.toInt() ?? 0;
+        if (rawStatus?.toUpperCase() == 'REPEATING' && repeat <= 0) {
+          repeat = 1;
+        }
+        final notes = (entryMap['notes'] as String?) ?? '';
+        final hidden = (entryMap['hiddenFromStatusLists'] as bool?) ?? false;
+        final startDate = _parseFuzzyDate(entryMap['startedAt']);
+        final endDate = _parseFuzzyDate(entryMap['completedAt']);
+        final rating = score != null && score > 0 ? score : null;
 
-        final tracked = await library.trackMedia(
-          media,
-          status: status,
-          chaptersRead: progress,
-        );
         final aniState = TrackerServiceState(
           service: 'AniList',
           status: status,
           chaptersRead: progress,
-          rating: score != null && score > 0 ? score : null,
+          rating: rating,
           rereads: repeat,
           startDate: startDate,
           endDate: endDate,
           notes: notes,
           isHidden: hidden,
         );
-        await library.upsertEntry(
-          tracked.copyWith(
+        final existing = library.entryFor(media.id);
+        if (existing != null) {
+          // Importing AniList state must never clobber local progress/fields.
+          await library.upsertEntry(
+            existing.copyWith(
+              trackerStates: {
+                ...existing.trackerStates,
+                'AniList': aniState,
+              },
+            ),
+          );
+        } else {
+          final tracked = await library.trackMedia(
+            media,
             status: status,
             chaptersRead: progress,
-            rating: score != null && score > 0 ? score : null,
-            rereads: repeat,
-            startDate: startDate,
-            endDate: endDate,
-            notes: notes,
-            isHidden: hidden,
-            trackerStates: {
-              ...tracked.trackerStates,
-              'AniList': aniState,
-            },
-          ),
-        );
+          );
+          await library.upsertEntry(
+            tracked.copyWith(
+              status: status,
+              chaptersRead: progress,
+              rating: rating,
+              clearRating: rating == null,
+              rereads: repeat,
+              startDate: startDate,
+              clearStartDate: startDate == null,
+              endDate: endDate,
+              clearEndDate: endDate == null,
+              notes: notes,
+              isHidden: hidden,
+              trackerStates: {
+                ...tracked.trackerStates,
+                'AniList': aniState,
+              },
+            ),
+          );
+        }
         imported++;
       }
     }
@@ -402,21 +547,35 @@ class AniListAuthService extends ChangeNotifier {
           )
           .timeout(const Duration(seconds: 15)),
     );
-    if (response.statusCode < 200 || response.statusCode >= 300) return null;
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    final raw = decoded['data']?['MediaList'] as Map<String, dynamic>?;
-    if (raw == null) return null;
-    final score = (raw['score'] as num?)?.toDouble();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('Failed to fetch AniList entry (${response.statusCode})');
+    }
+    final decodedRaw = jsonDecode(response.body);
+    if (decodedRaw is! Map<String, dynamic>) {
+      throw Exception('AniList returned an invalid entry response.');
+    }
+    final error = _graphqlError(decodedRaw);
+    if (error != null) throw Exception(error);
+    final data = decodedRaw['data'];
+    final raw = data is Map ? data['MediaList'] : null;
+    if (raw is! Map) return null;
+    final entry = Map<String, dynamic>.from(raw);
+    final score = (entry['score'] as num?)?.toDouble();
+    final rawStatus = entry['status'] as String?;
+    var repeat = (entry['repeat'] as num?)?.toInt() ?? 0;
+    if (rawStatus?.toUpperCase() == 'REPEATING' && repeat <= 0) {
+      repeat = 1;
+    }
     return TrackerServiceState(
       service: 'AniList',
-      status: _mapAniListStatus(raw['status'] as String?),
-      chaptersRead: (raw['progress'] as int?) ?? 0,
+      status: _mapAniListStatus(rawStatus),
+      chaptersRead: (entry['progress'] as num?)?.toDouble() ?? 0,
       rating: score != null && score > 0 ? score : null,
-      rereads: (raw['repeat'] as int?) ?? 0,
-      startDate: _parseFuzzyDate(raw['startedAt']),
-      endDate: _parseFuzzyDate(raw['completedAt']),
-      notes: (raw['notes'] as String?) ?? '',
-      isHidden: (raw['hiddenFromStatusLists'] as bool?) ?? false,
+      rereads: repeat,
+      startDate: _parseFuzzyDate(entry['startedAt']),
+      endDate: _parseFuzzyDate(entry['completedAt']),
+      notes: (entry['notes'] as String?) ?? '',
+      isHidden: (entry['hiddenFromStatusLists'] as bool?) ?? false,
     );
   }
 
@@ -425,7 +584,7 @@ class AniListAuthService extends ChangeNotifier {
   Future<bool> saveMediaListEntry({
     required int anilistMediaId,
     required ReadingStatus status,
-    required int progress,
+    required num progress,
     double? score,
     int repeat = 0,
     DateTime? startedAt,
@@ -433,7 +592,10 @@ class AniListAuthService extends ChangeNotifier {
     String notes = '',
     bool hiddenFromStatusLists = false,
   }) async {
-    if (!isLoggedIn) return false;
+    if (!isLoggedIn) {
+      _lastError = 'Not signed in to AniList.';
+      return false;
+    }
     const mutation = '''
       mutation(
         \$mediaId: Int,
@@ -462,17 +624,18 @@ class AniListAuthService extends ChangeNotifier {
       }
     ''';
 
+    final safeRepeat = repeat < 0 ? 0 : repeat;
+    final scoreRaw = _toScoreRaw(score);
     final variables = <String, dynamic>{
       'mediaId': anilistMediaId,
-      'status': _toAniListStatus(status, rereads: repeat),
-      'progress': progress,
-      'repeat': repeat,
+      'status': _toAniListStatus(status, rereads: safeRepeat),
+      'progress': progress.isFinite ? progress.floor().clamp(0, 999999) : 0,
+      'scoreRaw': scoreRaw,
+      'repeat': safeRepeat,
       'notes': notes,
       'hiddenFromStatusLists': hiddenFromStatusLists,
-      if (score != null && score > 0)
-        'scoreRaw': (score * 10).round().clamp(0, 100),
-      if (startedAt != null) 'startedAt': _toFuzzyDate(startedAt),
-      if (completedAt != null) 'completedAt': _toFuzzyDate(completedAt),
+      'startedAt': startedAt != null ? _toFuzzyDate(startedAt) : null,
+      'completedAt': completedAt != null ? _toFuzzyDate(completedAt) : null,
     };
 
     try {
@@ -493,27 +656,97 @@ class AniListAuthService extends ChangeNotifier {
         _lastError = 'AniList sync failed (${response.statusCode})';
         return false;
       }
-      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        _lastError = 'AniList returned an invalid sync response.';
+        return false;
+      }
       final errors = decoded['errors'] as List<dynamic>?;
       if (errors != null && errors.isNotEmpty) {
-        _lastError = errors.first['message']?.toString() ?? 'AniList sync error';
+        _lastError = _readGraphqlErrorMessage(errors);
+        return false;
+      }
+      final data = decoded['data'];
+      final saved = data is Map ? data['SaveMediaListEntry'] : null;
+      if (saved == null) {
+        _lastError = 'AniList did not save the entry.';
         return false;
       }
       _lastError = null;
-      return decoded['data']?['SaveMediaListEntry'] != null;
+      return true;
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = _describeError(e);
       return false;
     }
   }
 
+  int? _toScoreRaw(double? rating) {
+    if (rating == null || !rating.isFinite || rating <= 0) return null;
+    final canonical = rating.clamp(0.0, 10.0);
+    switch (_scoreFormat) {
+      case 'POINT_10':
+        return (canonical.round() * 10).clamp(0, 100);
+      case 'POINT_5':
+        // Half-star steps => canonical steps of 1.0.
+        return (canonical.round() * 10).clamp(0, 100);
+      case 'POINT_3':
+        const rawValues = [35, 60, 85];
+        final raw = canonical * 10;
+        var best = rawValues.first;
+        var bestDiff = (raw - best).abs();
+        for (final candidate in rawValues.skip(1)) {
+          final diff = (raw - candidate).abs();
+          if (diff < bestDiff) {
+            best = candidate;
+            bestDiff = diff;
+          }
+        }
+        return best;
+      case 'POINT_100':
+      case 'POINT_10_DECIMAL':
+      default:
+        return (canonical * 10).round().clamp(0, 100);
+    }
+  }
+
+  String? _graphqlError(Map<String, dynamic> decoded) {
+    final errors = decoded['errors'];
+    if (errors is List && errors.isNotEmpty) {
+      return _readGraphqlErrorMessage(errors);
+    }
+    return null;
+  }
+
+  String _readGraphqlErrorMessage(List<dynamic> errors) {
+    for (final error in errors) {
+      if (error is Map) {
+        final message = error['message']?.toString();
+        if (message != null && message.isNotEmpty) return message;
+      } else if (error != null) {
+        return error.toString();
+      }
+    }
+    return 'AniList request failed';
+  }
+
+  String _describeError(Object e) {
+    final text = e.toString();
+    return text.startsWith('Exception: ') ? text.substring(11) : text;
+  }
+
   DateTime? _parseFuzzyDate(dynamic raw) {
-    if (raw is! Map<String, dynamic>) return null;
-    final y = raw['year'] as int?;
+    if (raw is! Map) return null;
+    final y = (raw['year'] as num?)?.toInt();
     if (y == null || y <= 0) return null;
-    final m = (raw['month'] as int?) ?? 1;
-    final d = (raw['day'] as int?) ?? 1;
-    return DateTime(y, m.clamp(1, 12), d.clamp(1, 28));
+    final rawMonth = (raw['month'] as num?)?.toInt();
+    final rawDay = (raw['day'] as num?)?.toInt();
+    final m = (rawMonth == null || rawMonth <= 0) ? 1 : rawMonth;
+    if (m < 1 || m > 12) return null;
+    final d = (rawDay == null || rawDay <= 0) ? 1 : rawDay;
+    if (d < 1 || d > 31) return null;
+    final daysInMonth = DateTime(y, m + 1, 0).day;
+    if (d > daysInMonth) return null;
+    return DateTime(y, m, d);
   }
 
   Map<String, int> _toFuzzyDate(DateTime dt) => {
@@ -583,6 +816,7 @@ class AniListAuthService extends ChangeNotifier {
   Future<void> logOut() async {
     _accessToken = null;
     _expiresAt = null;
+    _clientId = null;
     _viewerId = null;
     _viewerName = null;
     _avatarUrl = null;
@@ -623,20 +857,35 @@ class AniListAuthService extends ChangeNotifier {
   }
 
   void _applyJson(Map<String, dynamic> json) {
-    _accessToken = json['accessToken'] as String?;
-    final rawExp = json['expiresAt'] as String?;
+    String? str(dynamic v) => v is String ? v : null;
+    bool? boolean(dynamic v) => v is bool ? v : null;
+    _accessToken = str(json['accessToken']);
+    final rawExp = str(json['expiresAt']);
     _expiresAt = rawExp != null ? DateTime.tryParse(rawExp) : null;
-    _clientId = json['clientId'] as String?;
-    _viewerId = json['viewerId'] as int?;
-    _viewerName = json['viewerName'] as String?;
-    _avatarUrl = json['avatarUrl'] as String?;
-    _bannerUrl = json['bannerUrl'] as String?;
-    _scoreFormat = json['scoreFormat'] as String? ?? 'POINT_10_DECIMAL';
-    _titleLanguage = json['titleLanguage'] as String? ?? 'ROMAJI';
-    _autoUpdateProgress = json['autoUpdateProgress'] as bool? ?? true;
-    _autoMarkCompleted = json['autoMarkCompleted'] as bool? ?? true;
-    _defaultStatus = ReadingStatus.fromKey(json['defaultStatus'] as String?);
-    _displayAdultContent = json['displayAdultContent'] as bool? ?? false;
+    _clientId = str(json['clientId']);
+    _viewerId = (json['viewerId'] as num?)?.toInt();
+    _viewerName = str(json['viewerName']);
+    _avatarUrl = str(json['avatarUrl']);
+    _bannerUrl = str(json['bannerUrl']);
+    const validScoreFormats = {
+      'POINT_100',
+      'POINT_10_DECIMAL',
+      'POINT_10',
+      'POINT_5',
+      'POINT_3',
+    };
+    final rawFormat = str(json['scoreFormat']);
+    _scoreFormat = validScoreFormats.contains(rawFormat)
+        ? rawFormat!
+        : 'POINT_10_DECIMAL';
+    const validTitleLanguages = {'ROMAJI', 'ENGLISH', 'NATIVE'};
+    final rawLang = str(json['titleLanguage']);
+    _titleLanguage =
+        validTitleLanguages.contains(rawLang) ? rawLang! : 'ROMAJI';
+    _autoUpdateProgress = boolean(json['autoUpdateProgress']) ?? true;
+    _autoMarkCompleted = boolean(json['autoMarkCompleted']) ?? true;
+    _defaultStatus = ReadingStatus.fromKey(str(json['defaultStatus']));
+    _displayAdultContent = boolean(json['displayAdultContent']) ?? false;
   }
 
   Future<void> _persist() async {

@@ -1,12 +1,21 @@
+import 'dart:async';
+
 import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/chapter_utils.dart';
 import '../../data/models/media_item.dart';
+import '../../data/models/reading_status.dart';
+import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/anilist_auth_service.dart';
+import '../../data/services/mihon_extension_service.dart';
+import '../../data/services/tracking_sync_service.dart';
 import '../content/stack_category_sheet.dart';
+import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../stack/widgets/stack_entry_sheet.dart';
 import 'reader_controller.dart';
@@ -23,6 +32,8 @@ class ChaptersScreen extends StatefulWidget {
     required this.chapters,
     this.source,
     this.prefs,
+    this.anilistAuth,
+    this.extensions,
   });
 
   final MediaItem media;
@@ -30,6 +41,8 @@ class ChaptersScreen extends StatefulWidget {
   final List<DEpisode> chapters;
   final Source? source;
   final AppPreferencesRepository? prefs;
+  final AniListAuthService? anilistAuth;
+  final MihonExtensionService? extensions;
 
   static Future<void> open(
     BuildContext context, {
@@ -38,6 +51,8 @@ class ChaptersScreen extends StatefulWidget {
     required List<DEpisode> chapters,
     Source? source,
     AppPreferencesRepository? prefs,
+    AniListAuthService? anilistAuth,
+    MihonExtensionService? extensions,
   }) {
     return Navigator.of(context).push<void>(
       MangrinPageRoute<void>(
@@ -47,6 +62,8 @@ class ChaptersScreen extends StatefulWidget {
           chapters: chapters,
           source: source,
           prefs: prefs,
+          anilistAuth: anilistAuth,
+          extensions: extensions,
         ),
       ),
     );
@@ -59,72 +76,178 @@ class ChaptersScreen extends StatefulWidget {
 class _ChaptersScreenState extends State<ChaptersScreen> {
   String _filter = 'All';
   String _sort = 'Newest';
-  final Set<String> _bookmarkedIds = {};
-  final Set<String> _downloadedIds = {};
-  final Set<String> _readIds = {};
   final Set<String> _selectedIds = {};
 
   bool get _selectionMode => _selectedIds.isNotEmpty;
 
-  String _chapterKey(DEpisode ep) => ep.url ?? ep.name ?? ep.episodeNumber;
-
-  ReaderMode _defaultReaderMode() {
-    return switch (widget.prefs?.readerDefaultMode) {
-      'pagedLeftToRight' => ReaderMode.pagedLeftToRight,
-      'pagedRightToLeft' => ReaderMode.pagedRightToLeft,
-      _ => ReaderMode.webtoonVertical,
-    };
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
-  int _nextUnreadIndex(int chaptersRead) {
-    if (widget.chapters.isEmpty) return 0;
-    final nums = widget.chapters
-        .map((e) => double.tryParse(e.episodeNumber))
-        .toList();
-    final firstNum = nums.first;
-    final lastNum = nums.last;
-    final isNewestFirst =
-        firstNum != null && lastNum != null && firstNum > lastNum;
+  Future<TrackedEntry> _ensureEntry({
+    ReadingStatus status = ReadingStatus.planToRead,
+  }) async {
+    final existing = widget.library.entryFor(widget.media.id);
+    if (existing != null) return existing;
+    return widget.library.trackMedia(widget.media, status: status);
+  }
 
-    if (chaptersRead <= 0) {
-      return isNewestFirst ? widget.chapters.length - 1 : 0;
-    }
+  Future<void> _markChaptersRead(Set<String> keys) async {
+    if (keys.isEmpty) return;
+    final scope = MangrinShellScope.maybeOf(context);
+    final prefs = widget.prefs ?? scope?.prefs;
+    final auth = widget.anilistAuth ?? scope?.anilistAuth;
 
-    int? bestIdx;
-    double bestNum = double.infinity;
-    for (var i = 0; i < widget.chapters.length; i++) {
-      final n = nums[i];
-      if (n != null && n > chaptersRead && n < bestNum) {
-        bestNum = n;
-        bestIdx = i;
+    final episodes = <DEpisode>[
+      for (final ep in widget.chapters)
+        if (keys.contains(chapterKey(ep))) ep,
+    ];
+
+    var entry = widget.library.entryFor(widget.media.id);
+    final created = entry == null;
+    var progress = entry?.chaptersRead ?? 0.0;
+    for (final ep in episodes) {
+      final number = parseEpisodeNumber(ep, title: widget.media.title);
+      if (number != null && number > progress) {
+        progress = number;
       }
     }
-    if (bestIdx != null) return bestIdx;
-    return isNewestFirst ? 0 : widget.chapters.length - 1;
+
+    final nextStatus = entry == null
+        ? ReadingStatus.reading
+        : (entry.status == ReadingStatus.planToRead && progress > 0
+            ? ReadingStatus.reading
+            : entry.status);
+
+    entry ??= await widget.library.trackMedia(
+      widget.media,
+      status: nextStatus,
+      chaptersRead: progress,
+    );
+
+    final updated = entry.copyWith(
+      status: nextStatus,
+      chaptersRead: progress,
+      readChapterKeys: {...entry.readChapterKeys, ...keys},
+      unreadChapterKeys: {...entry.unreadChapterKeys}..removeAll(keys),
+    );
+    final progressChanged =
+        entry.chaptersRead != progress || entry.status != nextStatus;
+    if (created || progressChanged) {
+      final result = await TrackingSyncService.saveAndSyncEntry(
+        entry: updated,
+        library: widget.library,
+        prefs: prefs,
+        anilistAuth: auth,
+        targetService: 'Local',
+      );
+      if (result.hasError && result.error != null) {
+        _showError(result.error!);
+      }
+    } else {
+      await widget.library.upsertEntry(updated);
+    }
+  }
+
+  Future<void> _toggleRead(DEpisode ep) async {
+    final key = chapterKey(ep);
+    final existing = widget.library.entryFor(widget.media.id);
+    final currentlyRead = isChapterMarkedRead(
+      ep,
+      chaptersRead: existing?.chaptersRead ?? 0,
+      readKeys: existing?.readChapterKeys ?? const {},
+      unreadKeys: existing?.unreadChapterKeys ?? const {},
+    );
+    if (!currentlyRead) {
+      await _markChaptersRead({key});
+      return;
+    }
+    final entry = existing ?? await _ensureEntry();
+    final updated = entry.copyWith(
+      readChapterKeys: {...entry.readChapterKeys}..remove(key),
+      unreadChapterKeys: {...entry.unreadChapterKeys, key},
+    );
+    await widget.library.upsertEntry(updated);
+  }
+
+  Future<void> _toggleBookmark(DEpisode ep) async {
+    final key = chapterKey(ep);
+    final entry = await _ensureEntry();
+    final tags = {...entry.bookmarkedChapterKeys};
+    if (!tags.add(key)) {
+      tags.remove(key);
+    }
+    await widget.library.upsertEntry(entry.copyWith(bookmarkedChapterKeys: tags));
+  }
+
+  Future<void> _toggleDownload(DEpisode ep) async {
+    final key = chapterKey(ep);
+    final entry = await _ensureEntry();
+    final tags = {...entry.downloadedChapterKeys};
+    if (!tags.add(key)) {
+      tags.remove(key);
+    }
+    await widget.library.upsertEntry(
+      entry.copyWith(downloadedChapterKeys: tags),
+    );
+  }
+
+  Future<void> _markSelectedRead() async {
+    if (_selectedIds.isEmpty) return;
+    final keys = Set<String>.from(_selectedIds);
+    setState(() => _selectedIds.clear());
+    await _markChaptersRead(keys);
+  }
+
+  Future<void> _applySelectedToKeys({required bool bookmark}) async {
+    if (_selectedIds.isEmpty) return;
+    final keys = Set<String>.from(_selectedIds);
+    final entry = await _ensureEntry();
+    final updated = bookmark
+        ? entry.copyWith(
+            bookmarkedChapterKeys: {...entry.bookmarkedChapterKeys, ...keys},
+          )
+        : entry.copyWith(
+            downloadedChapterKeys: {...entry.downloadedChapterKeys, ...keys},
+          );
+    await widget.library.upsertEntry(updated);
+    if (mounted) {
+      setState(() => _selectedIds.clear());
+    }
   }
 
   void _openReader(int index) {
     if (widget.source == null || widget.chapters.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No active extension source selected')),
-      );
+      _showError('No active extension source selected');
       return;
     }
+    final scope = MangrinShellScope.maybeOf(context);
+    final prefs = widget.prefs ?? scope?.prefs;
+    final auth = widget.anilistAuth ?? scope?.anilistAuth;
     final ctrl = ReaderController(
       source: widget.source!,
       chapters: widget.chapters,
       initialChapterIndex: index,
-      initialMode: _defaultReaderMode(),
+      initialMode: ReaderMode.fromKey(prefs?.readerDefaultMode),
+      initialFitMode: ReaderFitMode.fromKey(prefs?.readerDefaultFit),
+      prefs: prefs,
       onChapterChanged: (ep) {
-        final numVal = int.tryParse(ep.episodeNumber) ?? 0;
-        if (numVal > 0 && widget.library.isTracked(widget.media.id)) {
-          final existing = widget.library.entryFor(widget.media.id);
-          if (existing != null && numVal > existing.chaptersRead) {
-            widget.library.upsertEntry(
-              existing.copyWith(chaptersRead: numVal),
-            );
-          }
-        }
+        final chapterNumber =
+            parseEpisodeNumber(ep, title: widget.media.title);
+        if (chapterNumber == null) return;
+        unawaited(
+          TrackingSyncService.syncReadingProgress(
+            mediaId: widget.media.id,
+            chaptersRead: chapterNumber,
+            chapterKey: chapterKey(ep),
+            library: widget.library,
+            prefs: prefs,
+            anilistAuth: auth,
+          ),
+        );
       },
     );
     ReaderScreen.open(
@@ -139,6 +262,10 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final colors = MangrinColors.of(context);
     final topPad = MediaQuery.paddingOf(context).top;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final scope = MangrinShellScope.maybeOf(context);
+    final prefs = widget.prefs ?? scope?.prefs;
+    final anilistAuth = widget.anilistAuth ?? scope?.anilistAuth;
+    final extensions = widget.extensions ?? scope?.extensions;
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -147,30 +274,40 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
         builder: (context, _) {
           final tracked = widget.library.entryFor(widget.media.id);
           final chaptersReadCount = tracked?.chaptersRead ?? 0;
+          final readKeys = tracked?.readChapterKeys ?? const <String>{};
+          final unreadKeys = tracked?.unreadChapterKeys ?? const <String>{};
+          final bookmarkedKeys =
+              tracked?.bookmarkedChapterKeys ?? const <String>{};
+          final downloadedKeys =
+              tracked?.downloadedChapterKeys ?? const <String>{};
 
           final visible = widget.chapters.where((ep) {
-            final key = _chapterKey(ep);
-            final numVal = double.tryParse(ep.episodeNumber) ?? 0;
-            final isRead = _readIds.contains(key) ||
-                (numVal > 0 && numVal <= chaptersReadCount);
+            final key = chapterKey(ep);
+            final isRead = isChapterMarkedRead(
+              ep,
+              chaptersRead: chaptersReadCount,
+              readKeys: readKeys,
+              unreadKeys: unreadKeys,
+            );
             return switch (_filter) {
               'Unread' => !isRead,
               'Read' => isRead,
-              'Bookmarked' => _bookmarkedIds.contains(key),
-              'Downloaded' => _downloadedIds.contains(key),
+              'Bookmarked' => bookmarkedKeys.contains(key),
+              'Downloaded' => downloadedKeys.contains(key),
               _ => true,
             };
           }).toList();
 
+          double chapterNumber(DEpisode ep) =>
+              parseEpisodeNumber(ep, title: widget.media.title) ?? 0;
+
           if (_sort == 'Oldest') {
             visible.sort(
-              (a, b) => (double.tryParse(a.episodeNumber) ?? 0)
-                  .compareTo(double.tryParse(b.episodeNumber) ?? 0),
+              (a, b) => chapterNumber(a).compareTo(chapterNumber(b)),
             );
           } else {
             visible.sort(
-              (a, b) => (double.tryParse(b.episodeNumber) ?? 0)
-                  .compareTo(double.tryParse(a.episodeNumber) ?? 0),
+              (a, b) => chapterNumber(b).compareTo(chapterNumber(a)),
             );
           }
 
@@ -251,6 +388,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                           context,
                                           media: widget.media,
                                           library: widget.library,
+                                          prefs: prefs,
+                                          anilistAuth: anilistAuth,
+                                          extensions: extensions,
                                         );
                                       } else {
                                         StackEntrySheet.show(
@@ -258,7 +398,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                           entry: tracked,
                                           library: widget.library,
                                           showOpenDetailButton: false,
-                                          prefs: widget.prefs,
+                                          prefs: prefs,
+                                          anilistAuth: anilistAuth,
+                                          extensions: extensions,
                                         );
                                       }
                                     },
@@ -286,8 +428,11 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                   ),
                                   child: InkWell(
                                     onTap: () => _openReader(
-                                      _nextUnreadIndex(
-                                        tracked?.chaptersRead ?? 0,
+                                      nextUnreadChapterIndex(
+                                        widget.chapters,
+                                        chaptersReadCount,
+                                        readKeys: readKeys,
+                                        unreadKeys: unreadKeys,
                                       ),
                                     ),
                                     child: const Center(
@@ -367,13 +512,16 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
                         final ep = visible[index];
-                        final key = _chapterKey(ep);
+                        final key = chapterKey(ep);
                         final selected = _selectedIds.contains(key);
-                        final numVal = double.tryParse(ep.episodeNumber) ?? 0;
-                        final isRead = _readIds.contains(key) ||
-                            (numVal > 0 && numVal <= chaptersReadCount);
-                        final isBookmarked = _bookmarkedIds.contains(key);
-                        final isDownloaded = _downloadedIds.contains(key);
+                        final isRead = isChapterMarkedRead(
+                          ep,
+                          chaptersRead: chaptersReadCount,
+                          readKeys: readKeys,
+                          unreadKeys: unreadKeys,
+                        );
+                        final isBookmarked = bookmarkedKeys.contains(key);
+                        final isDownloaded = downloadedKeys.contains(key);
 
                         return Material(
                           color: selected
@@ -433,19 +581,13 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             ),
                             trailing: PopupMenuButton<String>(
                               onSelected: (act) {
-                                setState(() {
-                                  if (act == 'read') {
-                                    if (!_readIds.add(key)) {
-                                      _readIds.remove(key);
-                                    }
-                                  } else if (act == 'bookmark') {
-                                    if (!_bookmarkedIds.add(key)) {
-                                      _bookmarkedIds.remove(key);
-                                    }
-                                  } else if (act == 'download') {
-                                    _downloadedIds.add(key);
-                                  }
-                                });
+                                if (act == 'read') {
+                                  _toggleRead(ep);
+                                } else if (act == 'bookmark') {
+                                  _toggleBookmark(ep);
+                                } else if (act == 'download') {
+                                  _toggleDownload(ep);
+                                }
                               },
                               itemBuilder: (_) => [
                                 PopupMenuItem(
@@ -462,9 +604,13 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                         : 'Bookmark',
                                   ),
                                 ),
-                                const PopupMenuItem(
+                                PopupMenuItem(
                                   value: 'download',
-                                  child: Text('Download'),
+                                  child: Text(
+                                    isDownloaded
+                                        ? 'Remove Download'
+                                        : 'Download',
+                                  ),
                                 ),
                               ],
                             ),
@@ -508,28 +654,21 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             tooltip: 'Download selected',
                             icon: Icon(Icons.download_rounded,
                                 color: colors.background),
-                            onPressed: () => setState(() {
-                              _downloadedIds.addAll(_selectedIds);
-                              _selectedIds.clear();
-                            }),
+                            onPressed: () =>
+                                _applySelectedToKeys(bookmark: false),
                           ),
                           IconButton(
                             tooltip: 'Bookmark selected',
                             icon: Icon(Icons.bookmark_add_rounded,
                                 color: colors.background),
-                            onPressed: () => setState(() {
-                              _bookmarkedIds.addAll(_selectedIds);
-                              _selectedIds.clear();
-                            }),
+                            onPressed: () =>
+                                _applySelectedToKeys(bookmark: true),
                           ),
                           IconButton(
                             tooltip: 'Mark read',
                             icon: Icon(Icons.done_all_rounded,
                                 color: colors.background),
-                            onPressed: () => setState(() {
-                              _readIds.addAll(_selectedIds);
-                              _selectedIds.clear();
-                            }),
+                            onPressed: _markSelectedRead,
                           ),
                           IconButton(
                             tooltip: 'Clear selection',

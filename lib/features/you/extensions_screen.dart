@@ -1,6 +1,5 @@
 import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
@@ -9,9 +8,8 @@ import '../../data/services/permission_control_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
-/// Extensions management screen with morphed "Extensions" header, Repo Store,
-/// Extension List (installed + selected repo extensions, tags, WebView, 3-dot
-/// controls), Extension Settings (benchmark/uptime/DoH), and Install permission prompt.
+/// Minimal Extensions screen: engine switch, plugin install, repository
+/// management, and extension install / update / delete controls.
 class ExtensionsScreen extends StatefulWidget {
   const ExtensionsScreen({
     super.key,
@@ -41,13 +39,16 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   final TextEditingController _repoUrlController = TextEditingController();
 
   Repo? _selectedRepo;
-  bool _runningBenchmark = false;
+  bool _addingRepo = false;
+  bool _switchingEngine = false;
+  final Set<String> _busySources = {};
+  final Map<String, double> _sourceProgress = {};
 
   @override
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Repos', 'Installed', 'Settings'],
+      filterOptions: const ['All', 'Repos', 'Installed'],
       sortOptions: const ['Default', 'A–Z'],
     );
     widget.service.initialize();
@@ -62,189 +63,245 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
     super.dispose();
   }
 
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  void _showActionError(String prefix, Object error) {
+    _showMessage('$prefix: ${MihonExtensionService.describeError(error)}');
+  }
+
   Future<void> _addRepo() async {
+    if (_addingRepo || widget.service.isRepoLoading) return;
     final url = _repoUrlController.text.trim();
-    if (url.isEmpty) return;
-    try {
-      await widget.service.addRepo(url).drain<void>();
-      _repoUrlController.clear();
-      if (!mounted) return;
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Repository added')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Repo error: $e')),
-      );
-    }
-  }
-
-  Future<void> _installSource(Source source) async {
-    if (!_permissions.isGranted(MangrinPermissionType.installPackages)) {
-      final granted =
-          await _permissions.request(MangrinPermissionType.installPackages);
-      if (!granted || !mounted) return;
-    }
-    try {
-      await widget.service.installExtension(source).drain<void>();
-      if (!mounted) return;
-      setState(() {});
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Install failed: $e')),
-      );
-    }
-  }
-
-  Future<void> _openExtensionWebView(Source source) async {
-    final raw = source.baseUrl?.trim();
-    if (raw == null || raw.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No base URL for this extension')),
-      );
+    if (url.isEmpty) {
+      _showMessage('Enter a repository link first.');
       return;
     }
-    final uri = Uri.tryParse(raw);
-    if (uri != null) {
-      await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+    setState(() => _addingRepo = true);
+    try {
+      await widget.service.addRepo(url).drain<void>();
+      if (!mounted) return;
+      _repoUrlController.clear();
+      final added = widget.service.repos;
+      if (added.isNotEmpty) {
+        setState(() => _selectedRepo = added.last);
+      }
+      _showMessage('Repository added');
+    } catch (e) {
+      _showActionError('Repo error', e);
+    } finally {
+      if (mounted) setState(() => _addingRepo = false);
     }
   }
 
-  Future<void> _showRenameRepoDialog(Repo repo) async {
-    final ctrl = TextEditingController(
-      text: widget.service.repoDisplayName(repo),
-    );
-    await showDialog<void>(
+  Future<void> _switchEngine(String engineId) async {
+    if (_switchingEngine || widget.service.activeEngine == engineId) return;
+    setState(() {
+      _switchingEngine = true;
+      _selectedRepo = null;
+      _sourceProgress.clear();
+      _busySources.clear();
+    });
+    try {
+      await widget.service.switchEngine(engineId);
+    } catch (e) {
+      _showActionError('Unable to switch engine', e);
+    } finally {
+      if (mounted) setState(() => _switchingEngine = false);
+    }
+  }
+
+  Future<void> _selectRepo(Repo? repo) async {
+    if (repo == null) {
+      setState(() => _selectedRepo = null);
+      return;
+    }
+    setState(() => _selectedRepo = repo);
+    try {
+      await widget.service.selectRepo(repo);
+    } catch (e) {
+      _showActionError('Unable to load repository', e);
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<bool> _ensureInstallPermission() async {
+    if (_permissions.isGranted(MangrinPermissionType.installPackages)) {
+      return true;
+    }
+    final granted =
+        await _permissions.request(MangrinPermissionType.installPackages);
+    return granted;
+  }
+
+  Future<void> _runProgressStream(Stream<double> stream, String key) async {
+    setState(() => _sourceProgress[key] = 0.0);
+    await for (final progress in stream) {
+      if (!mounted) continue;
+      final clamped = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
+      setState(() => _sourceProgress[key] = clamped);
+    }
+  }
+
+  Future<void> _handleInstallOrUpdate(Source source) async {
+    final service = widget.service;
+    final key = service.extensionKey(source);
+    if (_busySources.contains(key)) return;
+    final installed = service.isSourceInstalled(source);
+    final isUpdate = installed && source.hasUpdate == true;
+
+    final granted = await _ensureInstallPermission();
+    if (!granted || !mounted) return;
+
+    setState(() => _busySources.add(key));
+    try {
+      final stream = isUpdate
+          ? service.updateExtension(source)
+          : service.installExtension(source);
+      await _runProgressStream(stream, key);
+      if (!mounted) return;
+      _showMessage(isUpdate ? 'Extension updated' : 'Extension installed');
+      setState(() {});
+    } on ExtensionUpdateConflict {
+      if (!mounted) return;
+      final shouldReinstall = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Reinstall Extension'),
+          content: Text(source.name ?? 'Extension'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Reinstall'),
+            ),
+          ],
+        ),
+      );
+      if (shouldReinstall != true || !mounted) return;
+      try {
+        await _runProgressStream(
+          service.reinstallExtension(source),
+          key,
+        );
+        if (!mounted) return;
+        _showMessage('Extension reinstalled');
+        setState(() {});
+      } catch (e) {
+        _showActionError('Reinstall failed', e);
+      }
+    } catch (e) {
+      _showActionError(isUpdate ? 'Update failed' : 'Install failed', e);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busySources.remove(key);
+          _sourceProgress.remove(key);
+        });
+      }
+    }
+  }
+
+  Future<void> _uninstallSource(Source source) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Rename Repository'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(hintText: 'Repository name'),
-        ),
+        title: const Text('Delete Extension'),
+        content: Text(source.name ?? 'Extension'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              widget.service.renameRepo(repo.url, ctrl.text);
-            },
-            child: const Text('Save'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.service.uninstallExtension(source);
+      if (!mounted) return;
+      final error = widget.service.lastError;
+      if (error != null && error.isNotEmpty) {
+        _showMessage('Delete failed: $error');
+      }
+      setState(() {});
+    } catch (e) {
+      _showActionError('Delete failed', e);
+    }
   }
 
   Future<void> _showDeleteRepoDialog(Repo repo) async {
     var deleteExts = false;
-    await showDialog<void>(
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text('Delete Repository'),
           content: CheckboxListTile(
             value: deleteExts,
-            title: const Text('Also delete its installed extensions'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Delete installed extensions'),
             onChanged: (v) => setDialogState(() => deleteExts = v ?? false),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
+              onPressed: () => Navigator.of(ctx).pop(false),
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                if (_selectedRepo?.url == repo.url) {
-                  setState(() => _selectedRepo = null);
-                }
-                widget.service.removeRepo(
-                  repo.url,
-                  deleteExtensions: deleteExts,
-                );
-              },
+              onPressed: () => Navigator.of(ctx).pop(true),
               child: const Text('Delete'),
             ),
           ],
         ),
       ),
     );
-  }
-
-  Future<void> _runBenchmark() async {
-    setState(() => _runningBenchmark = true);
-    final results = await widget.service.benchmarkPerFormat();
+    if (confirmed != true || !mounted) return;
+    if (_selectedRepo?.url == repo.url) {
+      setState(() => _selectedRepo = null);
+    }
+    await widget.service.removeRepo(repo.url, deleteExtensions: deleteExts);
     if (!mounted) return;
-    setState(() => _runningBenchmark = false);
-    final summary = results.entries
-        .map((e) => '${e.key.label}: ${e.value?.name ?? 'None'}')
-        .join('\n');
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Best Extension by Format'),
-        content: Text(summary),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
+    final error = widget.service.activeRepoError;
+    if (error != null && error.isNotEmpty) {
+      _showMessage('Repo error: $error');
+    }
+    setState(() {});
   }
 
-  Future<void> _runUptimeCheck() async {
-    setState(() => _runningBenchmark = true);
-    final results = await widget.service.checkExtensionsUptime();
-    if (!mounted) return;
-    setState(() => _runningBenchmark = false);
-    final summary = results.isEmpty
-        ? 'No extensions installed'
-        : results.entries
-            .map((e) => '${e.key}: ${e.value != null ? '${e.value}ms (UP)' : 'DOWN'}')
-            .join('\n');
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Extension Uptime & Status'),
-        content: Text(summary),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showSubExtensions(Source source) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${source.name ?? 'Extension'} Details'),
-        content: Text(
-          'Language: ${(source.lang ?? 'all').toUpperCase()}\n'
-          'Version: ${source.version ?? '1.0'}\n'
-          'Base URL: ${source.baseUrl ?? 'N/A'}\n'
-          'Repo: ${source.repo ?? 'Local'}',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
+  Future<void> _handlePluginAction(String action) async {
+    try {
+      final ok = action == 'update'
+          ? await widget.service.updateActivePlugin()
+          : await widget.service.installActivePlugin();
+      if (!mounted) return;
+      if (!ok) {
+        final error =
+            widget.service.lastError ?? widget.service.activePluginError;
+        _showMessage(
+          '${action == 'update' ? 'Plugin update' : 'Plugin install'} failed'
+          '${error != null && error.isNotEmpty ? ': $error' : ''}',
+        );
+      } else {
+        _showMessage(
+          action == 'update' ? 'Plugin updated' : 'Plugin installed',
+        );
+      }
+      setState(() {});
+    } catch (e) {
+      _showActionError('Plugin action failed', e);
+    }
   }
 
   @override
@@ -260,25 +317,41 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
           _searchController,
         ]),
         builder: (context, _) {
+          final service = widget.service;
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter;
-          final repos = widget.service.repos;
-          final installed = _selectedRepo == null
-              ? widget.service.allInstalledExtensions
-              : widget.service.installedExtensions;
-          final available = _selectedRepo == null
-              ? const <Source>[]
-              : widget.service.availableExtensions;
+          final repos = service.repos;
+          final activeRepo = service.activeRepo;
+          if (_selectedRepo != null &&
+              !repos.any((r) => r.url == _selectedRepo!.url)) {
+            _selectedRepo = null;
+          }
+          final selectedRepo = _selectedRepo;
+          final installedRaw = selectedRepo == null
+              ? service.allInstalledExtensions
+              : service.installedExtensions;
+          final availableRaw =
+              selectedRepo == null ? const <Source>[] : service.availableExtensions;
+
+          final installed = installedRaw
+              .where((s) => !s.isPlaceholder)
+              .toList(growable: false);
+          final installedKeys = installed
+              .map((s) => '${s.id ?? s.name ?? ''}|${s.lang ?? ''}')
+              .toSet();
 
           final combinedExtensions = <Source>[
             ...installed,
-            for (final a in available)
-              if (!installed.any((i) => (i.id ?? i.name) == (a.id ?? a.name)))
+            for (final a in availableRaw)
+              if (!a.isPlaceholder &&
+                  !installedKeys.contains(
+                    '${a.id ?? a.name ?? ''}|${a.lang ?? ''}',
+                  ))
                 a,
           ].where((s) {
             if (q.isEmpty) return true;
             return (s.name ?? '').toLowerCase().contains(q) ||
-                (s.lang ?? '').toLowerCase().contains(q);
+                (s.id ?? '').toLowerCase().contains(q);
           }).toList();
 
           if (_searchController.activeSort == 'A–Z') {
@@ -286,11 +359,25 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                 .sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
           }
 
-          final showRepos = filter == null || filter == 'All' || filter == 'Repos';
+          final showRepos =
+              filter == null || filter == 'All' || filter == 'Repos';
           final showExts =
               filter == null || filter == 'All' || filter == 'Installed';
-          final showSettings =
-              filter == null || filter == 'All' || filter == 'Settings';
+
+          final engineError = service.activeEngineError;
+          final repoError = service.activeRepoError;
+          final pluginError = service.activePluginError;
+          final pluginDownloading = service.activePluginDownloading;
+          final pluginProgress = service.activePluginProgress;
+          final pluginInstalled = service.activePluginInstalled;
+          final pluginHasUpdate = service.activePluginUpdateAvailable;
+          final pluginHas = service.activeEngineHasPlugin;
+          final initializing = !service.isInitialized || service.isInitializing;
+          final repoLoading = service.isRepoLoading;
+          final repoProgress = service.repoLoadProgress;
+          final loadingAvailable = service.isLoadingAvailable;
+          final loadingInstalled = service.isLoadingInstalled;
+          final placeholdersLoading = installedRaw.any((s) => s.isPlaceholder);
 
           return CustomScrollView(
             physics: const BouncingScrollPhysics(),
@@ -308,37 +395,56 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                   delegate: SliverChildListDelegate([
                     if (!_permissions
                         .isGranted(MangrinPermissionType.installPackages)) ...[
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: colors.primary.withValues(alpha: 0.12),
-                          borderRadius:
-                              BorderRadius.circular(MangrinSpecs.cardRadius),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.install_mobile_rounded,
-                                color: colors.primary),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Install permission needed for extensions',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.onBackground,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => _permissions.request(
-                                MangrinPermissionType.installPackages,
-                              ),
-                              child: const Text('Grant'),
-                            ),
-                          ],
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _permissions.request(
+                            MangrinPermissionType.installPackages,
+                          ),
+                          icon: const Icon(Icons.install_mobile_rounded),
+                          label: const Text('Grant install permission'),
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
+                    ],
+                    if (initializing) ...[
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (service.lastError != null &&
+                        service.lastError!.isNotEmpty &&
+                        engineError == null &&
+                        repoError == null) ...[
+                      _InlineErrorCard(
+                        message: service.lastError!,
+                        colors: colors,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (engineError != null &&
+                        engineError.isNotEmpty &&
+                        !(pluginHas && !pluginInstalled)) ...[
+                      _InlineErrorCard(message: engineError, colors: colors),
+                      const SizedBox(height: 12),
+                    ],
+                    if (repoError != null && repoError.isNotEmpty) ...[
+                      _InlineErrorCard(
+                        message: repoError,
+                        colors: colors,
+                        onRetry: (selectedRepo ?? activeRepo) != null
+                            ? () => _selectRepo(selectedRepo ?? activeRepo)
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
                     ],
                     if (showRepos) ...[
                       Row(
@@ -351,28 +457,137 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                               color: colors.tertiary,
                             ),
                           ),
-                          const Spacer(),
-                          SegmentedButton<String>(
-                            segments: const [
-                              ButtonSegment(
-                                value: MihonExtensionService.engineMihon,
-                                label: Text('Mihon'),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: SegmentedButton<String>(
+                                showSelectedIcon: false,
+                                style: const ButtonStyle(
+                                  visualDensity: VisualDensity.compact,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  padding: WidgetStatePropertyAll(
+                                    EdgeInsets.symmetric(horizontal: 12),
+                                  ),
+                                ),
+                                segments: const [
+                                  ButtonSegment(
+                                    value: MihonExtensionService.engineMihon,
+                                    label: Text('Mihon'),
+                                  ),
+                                  ButtonSegment(
+                                    value: MihonExtensionService.engineMangayomi,
+                                    label: Text('Mangayomi'),
+                                  ),
+                                ],
+                                selected: {service.activeEngine},
+                                onSelectionChanged: _switchingEngine
+                                    ? null
+                                    : (sel) async {
+                                        if (sel.isEmpty) return;
+                                        await _switchEngine(sel.first);
+                                      },
                               ),
-                              ButtonSegment(
-                                value: MihonExtensionService.engineMangayomi,
-                                label: Text('Mangayomi'),
-                              ),
-                            ],
-                            selected: {widget.service.activeEngine},
-                            onSelectionChanged: (sel) async {
-                              if (sel.isEmpty) return;
-                              setState(() => _selectedRepo = null);
-                              await widget.service.switchEngine(sel.first);
-                            },
+                            ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 14),
+                      if (pluginHas) ...[
+                        Text(
+                          '${service.activePluginDisplayName} Plugin',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: colors.tertiary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceElevated,
+                            borderRadius:
+                                BorderRadius.circular(MangrinSpecs.cardRadius),
+                            border: Border.all(
+                              color: colors.tertiary.withValues(alpha: 0.2),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    pluginInstalled
+                                        ? Icons.extension_rounded
+                                        : Icons.extension_off_rounded,
+                                    color: pluginInstalled
+                                        ? colors.primary
+                                        : colors.tertiary,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  if (pluginDownloading)
+                                    Expanded(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(99),
+                                        child: LinearProgressIndicator(
+                                          minHeight: 5,
+                                          value: pluginProgress > 0 &&
+                                                  pluginProgress < 1
+                                              ? pluginProgress
+                                              : null,
+                                          color: colors.primary,
+                                          backgroundColor: colors.tertiary
+                                              .withValues(alpha: 0.18),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    const Spacer(),
+                                  if (!pluginInstalled) ...[
+                                    const SizedBox(width: 10),
+                                    FilledButton(
+                                      onPressed: pluginDownloading
+                                          ? null
+                                          : () => _handlePluginAction('install'),
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: colors.primary,
+                                      ),
+                                      child: const Text('Install'),
+                                    ),
+                                  ] else if (pluginHasUpdate) ...[
+                                    const SizedBox(width: 10),
+                                    FilledButton(
+                                      onPressed: pluginDownloading
+                                          ? null
+                                          : () => _handlePluginAction('update'),
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: colors.primary,
+                                      ),
+                                      child: const Text('Update'),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              if (pluginError != null &&
+                                  pluginError.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  pluginError,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: colors.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
                       Text(
                         'Repo Store',
                         style: TextStyle(
@@ -387,24 +602,50 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                           Expanded(
                             child: TextField(
                               controller: _repoUrlController,
-                              decoration: InputDecoration(
-                                hintText: widget.service.isMangayomiEngine
-                                    ? 'Paste Mangayomi index.json URL'
-                                    : 'Paste Mihon index.min.json URL',
+                              enabled: !_addingRepo && !repoLoading,
+                              decoration: const InputDecoration(
+                                hintText: 'Repository URL',
                               ),
                               onSubmitted: (_) => _addRepo(),
                             ),
                           ),
                           const SizedBox(width: 8),
                           FilledButton(
-                            onPressed: _addRepo,
+                            onPressed:
+                                _addingRepo || repoLoading ? null : _addRepo,
                             style: FilledButton.styleFrom(
                               backgroundColor: colors.primary,
                             ),
-                            child: const Text('Add'),
+                            child: _addingRepo || repoLoading
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Text('Add'),
                           ),
                         ],
                       ),
+                      if (repoLoading) ...[
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            minHeight: 4,
+                            value: repoProgress != null &&
+                                    repoProgress > 0 &&
+                                    repoProgress < 1
+                                ? repoProgress
+                                : null,
+                            color: colors.primary,
+                            backgroundColor:
+                                colors.tertiary.withValues(alpha: 0.18),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       if (repos.isNotEmpty)
                         Container(
@@ -416,18 +657,24 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                           clipBehavior: Clip.antiAlias,
                           child: Column(
                             children: [
-                              for (final repo in repos)
+                              for (var i = 0; i < repos.length; i++) ...[
+                                if (i > 0)
+                                  Divider(
+                                    height: 1,
+                                    color:
+                                        colors.tertiary.withValues(alpha: 0.14),
+                                  ),
                                 ListTile(
-                                  selected: _selectedRepo?.url == repo.url,
-                                  onTap: () {
-                                    final next = _selectedRepo?.url == repo.url
+                                  selected: selectedRepo?.url == repos[i].url,
+                                  selectedTileColor:
+                                      colors.primary.withValues(alpha: 0.08),
+                                  onTap: () => _selectRepo(
+                                    selectedRepo?.url == repos[i].url
                                         ? null
-                                        : repo;
-                                    setState(() => _selectedRepo = next);
-                                    widget.service.selectRepo(next);
-                                  },
+                                        : repos[i],
+                                  ),
                                   title: Text(
-                                    widget.service.repoDisplayName(repo),
+                                    service.repoDisplayName(repos[i]),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -436,33 +683,29 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                                     ),
                                   ),
                                   subtitle: Text(
-                                    widget.service.isRepoPaused(repo.url)
+                                    service.isRepoPaused(repos[i].url)
                                         ? 'Paused'
-                                        : repo.url,
+                                        : repos[i].url,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: colors.tertiary,
+                                    ),
                                   ),
                                   trailing: PopupMenuButton<String>(
                                     onSelected: (action) async {
+                                      final repo = repos[i];
                                       if (action == 'pause') {
-                                        await widget.service
-                                            .togglePauseRepo(repo.url);
+                                        await service.togglePauseRepo(repo.url);
                                       } else if (action == 'check') {
-                                        final ok = await widget.service
+                                        final ok = await service
                                             .checkRepoHealth(repo.url);
-                                        if (!mounted) return;
-                                        ScaffoldMessenger.of(this.context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              ok
-                                                  ? 'Repo reachable'
-                                                  : 'Repo unreachable',
-                                            ),
-                                          ),
+                                        _showMessage(
+                                          ok
+                                              ? 'Repo reachable'
+                                              : 'Repo unreachable',
                                         );
-                                      } else if (action == 'rename') {
-                                        await _showRenameRepoDialog(repo);
                                       } else if (action == 'delete') {
                                         await _showDeleteRepoDialog(repo);
                                       }
@@ -471,7 +714,7 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                                       PopupMenuItem(
                                         value: 'pause',
                                         child: Text(
-                                          widget.service.isRepoPaused(repo.url)
+                                          service.isRepoPaused(repos[i].url)
                                               ? 'Resume Repo'
                                               : 'Stop Repo',
                                         ),
@@ -481,16 +724,13 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                                         child: Text('Run Check'),
                                       ),
                                       const PopupMenuItem(
-                                        value: 'rename',
-                                        child: Text('Rename Repo'),
-                                      ),
-                                      const PopupMenuItem(
                                         value: 'delete',
                                         child: Text('Delete Repo'),
                                       ),
                                     ],
                                   ),
                                 ),
+                              ],
                             ],
                           ),
                         ),
@@ -501,9 +741,12 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                         children: [
                           Expanded(
                             child: Text(
-                              _selectedRepo == null
-                                  ? 'Installed Extensions (${combinedExtensions.length})'
-                                  : 'Extensions (${combinedExtensions.length})',
+                              selectedRepo == null
+                                  ? 'Installed Extensions (${installed.length})'
+                                  : '${service.repoDisplayName(selectedRepo)} '
+                                      '(${combinedExtensions.length})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w800,
@@ -512,35 +755,36 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                             ),
                           ),
                           IconButton(
-                            tooltip: 'Scan installed extensions',
+                            tooltip: 'Refresh',
                             icon: Icon(
                               Icons.refresh_rounded,
                               color: colors.onBackground,
                               size: 20,
                             ),
-                            onPressed: widget.service.refreshInstalled,
+                            onPressed: () async {
+                              await service.refreshInstalled();
+                              if (mounted) setState(() {});
+                            },
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      if (combinedExtensions.isEmpty)
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceElevated,
-                            borderRadius:
-                                BorderRadius.circular(MangrinSpecs.cardRadius),
+                      if (loadingInstalled ||
+                          placeholdersLoading ||
+                          (selectedRepo != null && loadingAvailable)) ...[
+                        const SizedBox(height: 4),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            minHeight: 4,
+                            color: colors.secondary,
+                            backgroundColor:
+                                colors.tertiary.withValues(alpha: 0.18),
                           ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            'No extensions yet. Add a Mihon repo above.',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: colors.tertiary,
-                            ),
-                          ),
-                        )
-                      else
+                        ),
+                        const SizedBox(height: 8),
+                      ] else
+                        const SizedBox(height: 4),
+                      if (combinedExtensions.isNotEmpty)
                         Container(
                           decoration: BoxDecoration(
                             color: colors.surfaceElevated,
@@ -550,106 +794,87 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                           clipBehavior: Clip.antiAlias,
                           child: Column(
                             children: [
-                              for (final ext in combinedExtensions)
-                                _ExtensionRow(
-                                  source: ext,
-                                  installed: installed.any(
-                                    (i) =>
-                                        (i.id ?? i.name) ==
-                                        (ext.id ?? ext.name),
+                              for (var i = 0;
+                                  i < combinedExtensions.length;
+                                  i++) ...[
+                                if (i > 0)
+                                  Divider(
+                                    height: 1,
+                                    color:
+                                        colors.tertiary.withValues(alpha: 0.14),
                                   ),
-                                  isDefault: widget.service.defaultExtensionId ==
-                                      (ext.id ?? ext.name),
-                                  disabled: widget.service.isExtensionDisabled(
-                                    ext.id ?? ext.name ?? '',
-                                  ),
-                                  onInstall: () => _installSource(ext),
-                                  onWebView: () => _openExtensionWebView(ext),
-                                  onAction: (act) async {
-                                    if (act == 'disable') {
-                                      await widget.service
-                                          .toggleExtensionDisabled(ext);
-                                    } else if (act == 'sub') {
-                                      _showSubExtensions(ext);
-                                    } else if (act == 'default') {
-                                      await widget.service
-                                          .setDefaultExtension(ext);
-                                    } else if (act == 'delete') {
-                                      await widget.service
-                                          .uninstallExtension(ext);
-                                    }
+                                Builder(
+                                  builder: (context) {
+                                    final ext = combinedExtensions[i];
+                                    final key = service.extensionKey(ext);
+                                    final extInstalled =
+                                        service.isSourceInstalled(ext) ||
+                                            installed.contains(ext);
+                                    final busy = _busySources.contains(key);
+                                    final progress = _sourceProgress[key] ??
+                                        service.installProgressFor(ext);
+                                    final isDefault =
+                                        service.defaultExtensionId == key ||
+                                            service.defaultExtensionId ==
+                                                (ext.id ?? ext.name);
+                                    return _ExtensionRow(
+                                      source: ext,
+                                      installed: extInstalled,
+                                      disabled:
+                                          service.isExtensionDisabled(ext),
+                                      isDefault: isDefault,
+                                      hasUpdate: extInstalled &&
+                                          ext.hasUpdate == true,
+                                      busy: busy || progress != null,
+                                      progress: progress,
+                                      onInstallOrUpdate: () =>
+                                          _handleInstallOrUpdate(ext),
+                                      onAction: (act) async {
+                                        if (act == 'disable') {
+                                          await service
+                                              .toggleExtensionDisabled(ext);
+                                          if (mounted) setState(() {});
+                                        } else if (act == 'default') {
+                                          await service.setDefaultExtension(ext);
+                                          if (mounted) setState(() {});
+                                        } else if (act == 'delete') {
+                                          await _uninstallSource(ext);
+                                        }
+                                      },
+                                    );
                                   },
                                 ),
+                              ],
                             ],
+                          ),
+                        )
+                      else if (!loadingInstalled &&
+                          !placeholdersLoading &&
+                          !(selectedRepo != null && loadingAvailable))
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 22,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceElevated,
+                            borderRadius:
+                                BorderRadius.circular(MangrinSpecs.cardRadius),
+                          ),
+                          child: Text(
+                            selectedRepo == null
+                                ? 'No extensions installed yet.'
+                                : 'No extensions found in this repository.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: colors.tertiary,
+                            ),
                           ),
                         ),
                       const SizedBox(height: 18),
-                    ],
-                    if (showSettings) ...[
-                      Text(
-                        'Extension Settings',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: colors.tertiary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius:
-                              BorderRadius.circular(MangrinSpecs.cardRadius),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          children: [
-                            ListTile(
-                              title: const Text(
-                                'Choose Best Extension (Benchmark)',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              trailing: _runningBenchmark
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2),
-                                    )
-                                  : Icon(Icons.speed_rounded,
-                                      color: colors.primary),
-                              onTap: _runningBenchmark ? null : _runBenchmark,
-                            ),
-                            ListTile(
-                              title: const Text(
-                                'Check Status & Uptime',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              trailing: Icon(Icons.monitor_heart_outlined,
-                                  color: colors.primary),
-                              onTap: _runningBenchmark ? null : _runUptimeCheck,
-                            ),
-                            SwitchListTile.adaptive(
-                              value: widget.service.dohEnabled,
-                              activeThumbColor: colors.primary,
-                              title: const Text(
-                                'DNS-over-HTTPS (DoH)',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              onChanged: widget.service.setDohEnabled,
-                            ),
-                            SwitchListTile.adaptive(
-                              value: widget.service.clearCookiesOnExit,
-                              activeThumbColor: colors.primary,
-                              title: const Text(
-                                'Clear Extension Cookies on Exit',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              onChanged: widget.service.setClearCookiesOnExit,
-                            ),
-                          ],
-                        ),
-                      ),
                     ],
                   ]),
                 ),
@@ -662,94 +887,172 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   }
 }
 
+class _InlineErrorCard extends StatelessWidget {
+  const _InlineErrorCard({
+    required this.message,
+    required this.colors,
+    this.onRetry,
+  });
+
+  final String message;
+  final MangrinColors colors;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.primary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline_rounded, color: colors.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: colors.onBackground,
+              ),
+            ),
+          ),
+          if (onRetry != null)
+            TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
+    );
+  }
+}
+
 class _ExtensionRow extends StatelessWidget {
   const _ExtensionRow({
     required this.source,
     required this.installed,
-    required this.isDefault,
     required this.disabled,
-    required this.onInstall,
-    required this.onWebView,
+    required this.isDefault,
+    required this.hasUpdate,
+    required this.busy,
+    required this.progress,
+    required this.onInstallOrUpdate,
     required this.onAction,
   });
 
   final Source source;
   final bool installed;
-  final bool isDefault;
   final bool disabled;
-  final VoidCallback onInstall;
-  final VoidCallback onWebView;
+  final bool isDefault;
+  final bool hasUpdate;
+  final bool busy;
+  final double? progress;
+  final VoidCallback onInstallOrUpdate;
   final ValueChanged<String> onAction;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final tags = <String>[
-      if (isDefault) 'Default',
+    final meta = <String>[
+      if (source.lang != null && source.lang!.trim().isNotEmpty)
+        source.lang!.trim().toUpperCase(),
+      if (source.version != null && source.version!.trim().isNotEmpty)
+        'v${source.version!.trim()}',
       if (disabled) 'Disabled',
-      if (source.hasUpdate == true) 'Update',
-      if (installed && source.repo == null) 'Orphaned',
-    ];
+    ].join(' · ');
 
     return ListTile(
-      title: Text(
-        source.name ?? 'Extension',
-        style: TextStyle(
-          fontWeight: FontWeight.w800,
-          color: colors.onBackground,
-        ),
-      ),
-      subtitle: Text(
-        [
-          (source.lang ?? 'all').toUpperCase(),
-          if (source.version != null) 'v${source.version}',
-          ...tags,
-        ].join(' • '),
-        style: TextStyle(fontSize: 12, color: colors.tertiary),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
+      title: Row(
         children: [
-          IconButton(
-            icon: const Icon(Icons.public_rounded, size: 20),
-            tooltip: 'WebView Check',
-            onPressed: onWebView,
-          ),
-          if (!installed || source.hasUpdate == true)
-            IconButton(
-              icon: Icon(
-                source.hasUpdate == true
-                    ? Icons.system_update_alt_rounded
-                    : Icons.download_rounded,
-                color: colors.primary,
-                size: 20,
+          Flexible(
+            child: Text(
+              source.name ?? 'Extension',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: colors.onBackground.withValues(alpha: disabled ? 0.45 : 1),
               ),
-              onPressed: onInstall,
             ),
-          if (installed)
-            PopupMenuButton<String>(
-              onSelected: onAction,
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'disable',
-                  child: Text(disabled ? 'Enable' : 'Disable'),
+          ),
+          if (isDefault && installed) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: colors.secondary.withValues(alpha: 0.25),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                'Default',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: colors.onBackground,
                 ),
-                const PopupMenuItem(
-                  value: 'sub',
-                  child: Text('View Sub-extensions'),
-                ),
-                const PopupMenuItem(
-                  value: 'default',
-                  child: Text('Set as Default'),
-                ),
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Delete Extension'),
-                ),
-              ],
+              ),
             ),
+          ],
         ],
       ),
+      subtitle: meta.isEmpty
+          ? null
+          : Text(
+              meta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: colors.tertiary,
+              ),
+            ),
+      trailing: busy
+          ? SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                value: progress != null && progress! > 0 && progress! < 1
+                    ? progress
+                    : null,
+              ),
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!installed || hasUpdate)
+                  IconButton(
+                    icon: Icon(
+                      hasUpdate
+                          ? Icons.system_update_alt_rounded
+                          : Icons.download_rounded,
+                      color: colors.primary,
+                      size: 20,
+                    ),
+                    tooltip: hasUpdate ? 'Update' : 'Install',
+                    onPressed: onInstallOrUpdate,
+                  ),
+                if (installed)
+                  PopupMenuButton<String>(
+                    onSelected: onAction,
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'disable',
+                        child: Text(disabled ? 'Enable' : 'Disable'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'default',
+                        child: Text('Set as Default'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete Extension'),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
     );
   }
 }

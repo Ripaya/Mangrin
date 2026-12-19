@@ -1,10 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mangrin/core/constants/app_constants.dart';
 import 'package:mangrin/data/models/media_format.dart';
 import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/models/reading_status.dart';
+import 'package:mangrin/data/models/tracked_entry.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'test_helpers.dart';
 
 void main() {
   setUp(() {
@@ -48,5 +54,133 @@ void main() {
 
     await reloaded.removeEntry(manhwa.id);
     expect(reloaded.entries, isEmpty);
+  });
+
+  test('persists decimal progress, tracker states, chapter keys, and source',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:42', title: 'Decimal Story');
+    final entry = testEntry(
+      media: media,
+      status: ReadingStatus.reading,
+      chaptersRead: 12.5,
+      rating: 8.4,
+      notes: 'notes',
+      rereads: 2,
+      startDate: DateTime(2025, 1, 2),
+      endDate: DateTime(2025, 3, 4),
+      isHidden: true,
+      sourceExtensionId: 'aniyomi:en.source',
+      trackerStates: {
+        'AniList': TrackerServiceState(
+          service: 'AniList',
+          status: ReadingStatus.onHold,
+          chaptersRead: 9.5,
+          rating: 9.0,
+          startDate: DateTime(2024, 5, 6),
+          notes: 'ani note',
+        ),
+      },
+      readChapterKeys: const {'ch1', 'ch2'},
+      unreadChapterKeys: const {'ch3'},
+      bookmarkedChapterKeys: const {'ch4'},
+      downloadedChapterKeys: const {'ch5'},
+    );
+    await repo.upsertEntry(entry);
+
+    final reloaded = LibraryRepository();
+    await reloaded.load();
+    final saved = reloaded.entryFor(media.id)!;
+    expect(saved.chaptersRead, 12.5);
+    expect(saved.rating, 8.4);
+    expect(saved.notes, 'notes');
+    expect(saved.rereads, 2);
+    expect(saved.startDate, DateTime(2025, 1, 2));
+    expect(saved.endDate, DateTime(2025, 3, 4));
+    expect(saved.isHidden, isTrue);
+    expect(saved.sourceExtensionId, 'aniyomi:en.source');
+    expect(saved.readChapterKeys, {'ch1', 'ch2'});
+    expect(saved.unreadChapterKeys, {'ch3'});
+    expect(saved.bookmarkedChapterKeys, {'ch4'});
+    expect(saved.downloadedChapterKeys, {'ch5'});
+    final ani = saved.trackerStates['AniList']!;
+    expect(ani.status, ReadingStatus.onHold);
+    expect(ani.chaptersRead, 9.5);
+    expect(ani.rating, 9.0);
+    expect(ani.startDate, DateTime(2024, 5, 6));
+    expect(ani.notes, 'ani note');
+  });
+
+  test('trackMedia accepts decimal chapter progress', () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia();
+    final tracked = await repo.trackMedia(
+      media,
+      status: ReadingStatus.reading,
+      chaptersRead: 3.5,
+    );
+    expect(tracked.chaptersRead, 3.5);
+    final incremented = await repo.incrementChapter(media.id, delta: 0.5);
+    expect(incremented?.chaptersRead, 4.0);
+  });
+
+  test('backs up fully corrupt library payload before it can be overwritten',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      AppConstants.libraryStorageKey: '{not valid json',
+    });
+    final repo = LibraryRepository();
+    await repo.load();
+    expect(repo.entries, isEmpty);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString(AppConstants.libraryRecoveryKey),
+      '{not valid json',
+    );
+
+    await repo.trackMedia(testMedia());
+    expect(
+      prefs.getString(AppConstants.libraryRecoveryKey),
+      '{not valid json',
+    );
+  });
+
+  test('keeps valid entries and backs up raw data when some entries are corrupt',
+      () async {
+    final validJson = testEntry(
+      media: testMedia(id: 'anilist:1', title: 'Good One'),
+      chaptersRead: 4.5,
+    ).toJson();
+    final raw = jsonEncode([validJson, {'bad': 'entry'}]);
+    SharedPreferences.setMockInitialValues({
+      AppConstants.libraryStorageKey: raw,
+      AppConstants.customCategoriesKey: ['Favorites'],
+    });
+
+    final repo = LibraryRepository();
+    await repo.load();
+    expect(repo.entries, hasLength(1));
+    expect(repo.entryFor('anilist:1')?.chaptersRead, 4.5);
+    expect(repo.customCategories, ['Favorites']);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(AppConstants.libraryRecoveryKey), raw);
+  });
+
+  test('backs up non-list library payloads', () async {
+    SharedPreferences.setMockInitialValues({
+      AppConstants.libraryStorageKey: '{"hello":"world"}',
+    });
+    final repo = LibraryRepository();
+    await repo.load();
+    expect(repo.entries, isEmpty);
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString(AppConstants.libraryRecoveryKey),
+      '{"hello":"world"}',
+    );
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dartotsu_extension_bridge/Extensions/ExtensionSettings.dart';
 import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -8,10 +9,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../models/media_format.dart';
+import 'mangrin_bridge_network.dart';
 
-/// Mihon / Aniyomi repository & extension bridge service powered by
-/// `DartotsuExtensionBridge`, with live Rx stream subscriptions, repo/extension
-/// persistence, uptime checks, and per-format benchmarking.
+/// Mihon / Aniyomi and Mangayomi repository & extension bridge service powered
+/// by `DartotsuExtensionBridge`, with live Rx stream subscriptions, repo /
+/// extension persistence, plugin bootstrap, uptime checks, and benchmarking.
 class MihonExtensionService extends ChangeNotifier {
   MihonExtensionService({this._prefs});
 
@@ -20,10 +22,12 @@ class MihonExtensionService extends ChangeNotifier {
 
   static const String engineMihon = 'aniyomi';
   static const String engineMangayomi = 'mangayomi';
+  static const List<String> _engines = [engineMihon, engineMangayomi];
 
   SharedPreferences? _prefs;
   bool _initialized = false;
   bool _initializing = false;
+  Future<void>? _initFuture;
   String? _lastError;
   String _activeEngine = engineMihon;
 
@@ -31,6 +35,9 @@ class MihonExtensionService extends ChangeNotifier {
   final Map<String, String> _repoAliases = {};
   final Set<String> _pausedRepos = {};
   final Set<String> _disabledExtensionIds = {};
+  final Map<String, String> _formatDefaults = {};
+  final Map<String, String> _engineErrors = {};
+  final Map<String, String> _repoErrors = {};
   String? _defaultExtensionId;
   bool _dohEnabled = true;
   bool _clearCookiesOnExit = false;
@@ -48,10 +55,96 @@ class MihonExtensionService extends ChangeNotifier {
   String repoDisplayName(Repo repo) =>
       _repoAliases[repo.url] ??
       (repo.name?.trim().isNotEmpty == true ? repo.name! : repo.url);
-  bool isExtensionDisabled(String id) => _disabledExtensionIds.contains(id);
 
-  Future<void> initialize() async {
-    if (_initialized || _initializing) return;
+  String? get activeEngineError => _engineErrors[_activeEngine];
+  String? get activeRepoError => _repoErrors[_activeEngine];
+  bool get isRepoLoading =>
+      _mangaExtension?.state(ItemType.manga).loadingRepo.value ?? false;
+  double? get repoLoadProgress =>
+      _mangaExtension?.state(ItemType.manga).repoLoadProgress.value;
+  bool get isLoadingAvailable =>
+      _mangaExtension?.state(ItemType.manga).loadingAvailable.value ?? false;
+  bool get isLoadingInstalled =>
+      _mangaExtension?.state(ItemType.manga).loadingInstalled.value ?? false;
+
+  String _qualifiedKey(String engineId, Source source) =>
+      '$engineId:${source.id ?? source.name ?? ''}';
+
+  /// Stable engine-qualified identity for a source.
+  String extensionKey(Source source, {String? engineId}) {
+    final eid = engineId ?? engineIdForSource(source) ?? _activeEngine;
+    return _qualifiedKey(eid, source);
+  }
+
+  String? engineIdForSource(Source source) {
+    final ordered = _activeEngine == engineMihon
+        ? const [engineMihon, engineMangayomi]
+        : const [engineMangayomi, engineMihon];
+    // Prefer exact object identity across engines first.
+    for (final eid in ordered) {
+      final ext = _extensionFor(eid);
+      if (ext == null) continue;
+      final state = ext.state(ItemType.manga);
+      for (final list in [
+        state.installed.value,
+        state.available.value,
+        state.rawAvailable.value,
+      ]) {
+        if (list.any((s) => identical(s, source))) return eid;
+      }
+    }
+    // Fall back to matching id + language + repo metadata.
+    final sid = source.id ?? source.name;
+    for (final eid in ordered) {
+      final ext = _extensionFor(eid);
+      if (ext == null) continue;
+      final state = ext.state(ItemType.manga);
+      for (final list in [
+        state.installed.value,
+        state.available.value,
+        state.rawAvailable.value,
+      ]) {
+        for (final candidate in list) {
+          if ((candidate.id ?? candidate.name) == sid &&
+              (candidate.lang ?? '') == (source.lang ?? '') &&
+              (candidate.repo ?? '') == (source.repo ?? '')) {
+            return eid;
+          }
+        }
+      }
+    }
+    return _extensionFor(_activeEngine) != null ? _activeEngine : null;
+  }
+
+  bool isExtensionDisabled(Source source) {
+    final eid = engineIdForSource(source);
+    if (eid != null && _disabledExtensionIds.contains(extensionKey(source, engineId: eid))) {
+      return true;
+    }
+    final raw = source.id ?? source.name ?? '';
+    return _disabledExtensionIds.contains(raw);
+  }
+
+  bool isDefaultExtension(Source source) {
+    final eid = engineIdForSource(source);
+    final key = extensionKey(source, engineId: eid);
+    if (_defaultExtensionId == key) return true;
+    final raw = source.id ?? source.name ?? '';
+    return _defaultExtensionId == raw;
+  }
+
+  Future<void> initialize() {
+    if (_initialized) return Future.value();
+    final pending = _initFuture;
+    if (pending != null) return pending;
+    final future = _initializeInternal();
+    _initFuture = future;
+    return future.whenComplete(() {
+      if (identical(_initFuture, future)) _initFuture = null;
+    });
+  }
+
+  Future<void> _initializeInternal() async {
     _initializing = true;
     _lastError = null;
     notifyListeners();
@@ -59,67 +152,176 @@ class MihonExtensionService extends ChangeNotifier {
       _prefs ??= await SharedPreferences.getInstance();
       final raw = _prefs!.getString(AppConstants.extensionSettingsKey);
       if (raw != null && raw.isNotEmpty) {
-        final decoded = jsonDecode(raw) as Map<String, dynamic>;
-        final aliases = decoded['repoAliases'];
-        if (aliases is Map<String, dynamic>) {
-          _repoAliases
-              .addAll(aliases.map((k, v) => MapEntry(k, v.toString())));
-        }
-        _pausedRepos.addAll(
-          (decoded['pausedRepos'] as List<dynamic>? ?? const [])
-              .map((e) => e.toString()),
-        );
-        _disabledExtensionIds.addAll(
-          (decoded['disabledExt'] as List<dynamic>? ?? const [])
-              .map((e) => e.toString()),
-        );
-        _defaultExtensionId = decoded['defaultExtId'] as String?;
-        _dohEnabled = decoded['doh'] as bool? ?? true;
-        _clearCookiesOnExit = decoded['clearCookies'] as bool? ?? false;
-        final savedEngine = decoded['activeEngine'] as String?;
-        if (savedEngine == engineMihon || savedEngine == engineMangayomi) {
-          _activeEngine = savedEngine!;
+        try {
+          final decodedRaw = jsonDecode(raw);
+          if (decodedRaw is Map) {
+            final decoded = Map<String, dynamic>.from(decodedRaw);
+            final aliases = decoded['repoAliases'];
+            if (aliases is Map) {
+              _repoAliases.addAll(
+                aliases.map((k, v) => MapEntry(k.toString(), v.toString())),
+              );
+            }
+            final paused = decoded['pausedRepos'];
+            if (paused is List) {
+              _pausedRepos
+                  .addAll(paused.map((e) => e.toString()));
+            }
+            final disabled = decoded['disabledExt'];
+            if (disabled is List) {
+              _disabledExtensionIds
+                  .addAll(disabled.map((e) => e.toString()));
+            }
+            final formatDefaults = decoded['formatDefaults'];
+            if (formatDefaults is Map) {
+              _formatDefaults.addAll(
+                formatDefaults.map((k, v) => MapEntry(k.toString(), v.toString())),
+              );
+            }
+            _defaultExtensionId = decoded['defaultExtId'] as String?;
+            _dohEnabled = decoded['doh'] as bool? ?? true;
+            _clearCookiesOnExit = decoded['clearCookies'] as bool? ?? false;
+            final savedEngine = decoded['activeEngine'] as String?;
+            if (savedEngine == engineMihon || savedEngine == engineMangayomi) {
+              _activeEngine = savedEngine!;
+            }
+          }
+        } catch (_) {
+          // Corrupt settings JSON should never prevent extensions from loading.
         }
       }
 
-      await DartotsuExtensionBridge.init();
+      await DartotsuExtensionBridge.init(
+        network: MangrinBridgeNetwork(),
+      );
       _initialized = true;
 
-      // Initialize both Mihon (aniyomi) and Mangayomi independently so if one
-      // engine fails (e.g. APK plugin download), the other still runs cleanly.
-      await _initEngine(engineMangayomi);
-      await _initEngine(engineMihon);
+      // Initialize both engines independently so if one fails (e.g. the
+      // Aniyomi plugin is missing) the other still works cleanly.
+      for (final eid in _engines) {
+        await _initEngine(eid);
+      }
 
-      await DartotsuExtensionBridge.extensions
-          .switchManager(ItemType.manga, _activeEngine);
+      try {
+        final switchError = await DartotsuExtensionBridge.extensions
+            .switchManager(ItemType.manga, _activeEngine);
+        if (switchError != null && switchError.isNotEmpty) {
+          _engineErrors[_activeEngine] = switchError;
+        }
+      } catch (e) {
+        _engineErrors[_activeEngine] = describeError(e);
+      }
       _rebindAllEngineStreams();
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = describeError(e);
     } finally {
       _initializing = false;
       notifyListeners();
     }
   }
 
-  Future<void> _initEngine(String engineId) async {
+  Future<void> _initEngine(
+    String engineId, {
+    bool initializeAvailable = true,
+  }) async {
     final ext = _extensionFor(engineId);
     if (ext == null) return;
     try {
-      await ext.ensureInitialized();
-    } catch (e) {
-      _lastError ??= e.toString();
-    }
-    try {
-      await ext.initializeInstalled(ItemType.manga);
-    } catch (_) {}
-    try {
-      await ext.fetchInstalledMangaExtensions();
-    } catch (_) {}
-    try {
-      if (ext.loadRepos(ItemType.manga).isNotEmpty) {
-        unawaited(ext.initializeAvailable(ItemType.manga));
+      final plugin = ext.plugin;
+      if (plugin != null) {
+        try {
+          final installed = await plugin.isInstalled();
+          plugin.installed.value = installed;
+        } catch (_) {}
+        if (!plugin.installed.value) {
+          _engineErrors[engineId] =
+              'Install the Aniyomi plugin to run Mihon extensions.';
+          return;
+        }
       }
+
+      final ready = await ext.ensureInitialized();
+      if (!ready || ext.isFailed) {
+        _engineErrors[engineId] =
+            ext.initError ?? '${ext.name} failed to initialize.';
+        return;
+      }
+      _engineErrors.remove(engineId);
+
+      if (plugin != null) {
+        unawaited(_checkPluginUpdateSilently(ext));
+      }
+
+      try {
+        await ext.initializeInstalled(ItemType.manga);
+        await ext.fetchInstalledMangaExtensions();
+        final state = ext.state(ItemType.manga);
+        // Deterministically await the installed load completion even when a
+        // concurrent manager init kicked off another fetch.
+        var attempts = 0;
+        while (state.loadingInstalled.value && attempts < 100) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          attempts++;
+        }
+      } catch (e) {
+        _lastError = describeError(e);
+      }
+
+      if (initializeAvailable) {
+        final state = ext.state(ItemType.manga);
+        final repos = ext.loadRepos(ItemType.manga);
+        if (repos.isEmpty) {
+          state.rawAvailable.value = const [];
+          state.available.value = const [];
+          state.loadingAvailable.value = false;
+        } else {
+          final active = ext.loadActiveRepo(ItemType.manga) ?? repos.first;
+          final paused = isRepoPaused(active.url);
+          if (!paused && !state.loadingAvailable.value) {
+            if (!state.availableInitialized) {
+              state.availableInitialized = true;
+            }
+            unawaited(_fetchAvailableSafely(ext, engineId));
+          }
+        }
+      }
+    } catch (e) {
+      _engineErrors[engineId] = describeError(e);
+      _lastError = describeError(e);
+    }
+  }
+
+  Future<void> _fetchAvailableSafely(
+    Extension ext,
+    String engineId, {
+    bool force = false,
+  }) async {
+    final state = ext.state(ItemType.manga);
+    if (state.loadingAvailable.value && !force) return;
+    state.availableInitialized = true;
+    try {
+      _repoErrors.remove(engineId);
+      await ext.fetchExtension(ItemType.manga);
+    } catch (e) {
+      final message = describeError(e);
+      _repoErrors[engineId] = message;
+      _lastError = message;
+      state.loadingAvailable.value = false;
+    } finally {
+      if (state.loadingAvailable.value) {
+        state.loadingAvailable.value = false;
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<void> _checkPluginUpdateSilently(Extension ext) async {
+    final plugin = ext.plugin;
+    if (plugin == null) return;
+    try {
+      await plugin.checkForUpdate();
     } catch (_) {}
+    notifyListeners();
   }
 
   Extension? _extensionFor(String engineId) {
@@ -137,18 +339,34 @@ class MihonExtensionService extends ChangeNotifier {
       sub.cancel();
     }
     _rxSubs.clear();
-    for (final engineId in const [engineMihon, engineMangayomi]) {
+    for (final engineId in _engines) {
       final ext = _extensionFor(engineId);
       if (ext == null) continue;
       final state = ext.state(ItemType.manga);
       _rxSubs.addAll([
         state.installed.listen((_) => notifyListeners()),
         state.available.listen((_) => notifyListeners()),
+        state.rawAvailable.listen((_) => notifyListeners()),
         state.repos.listen((_) => notifyListeners()),
         state.activeRepo.listen((_) => notifyListeners()),
         state.loadingInstalled.listen((_) => notifyListeners()),
         state.loadingAvailable.listen((_) => notifyListeners()),
+        state.loadingRepo.listen((_) => notifyListeners()),
+        state.repoLoadProgress.listen((_) => notifyListeners()),
+        state.installProgress.listen((_) => notifyListeners()),
       ]);
+      final plugin = ext.plugin;
+      if (plugin != null) {
+        _rxSubs.addAll([
+          plugin.installed.listen((_) => notifyListeners()),
+          plugin.availableInRepo.listen((_) => notifyListeners()),
+          plugin.updateAvailable.listen((_) => notifyListeners()),
+          plugin.downloading.listen((_) => notifyListeners()),
+          plugin.progress.listen((_) => notifyListeners()),
+          plugin.error.listen((_) => notifyListeners()),
+          plugin.indexError.listen((_) => notifyListeners()),
+        ]);
+      }
     }
   }
 
@@ -157,11 +375,22 @@ class MihonExtensionService extends ChangeNotifier {
     if (_activeEngine == engineId && _initialized) return;
     _activeEngine = engineId;
     await _persistMeta();
-    if (_initialized) {
-      await DartotsuExtensionBridge.extensions
+    notifyListeners();
+    if (!_initialized) {
+      await initialize();
+      return;
+    }
+    try {
+      final error = await DartotsuExtensionBridge.extensions
           .switchManager(ItemType.manga, engineId);
+      if (error != null && error.isNotEmpty) {
+        _engineErrors[engineId] = error;
+      }
       await _initEngine(engineId);
       _rebindAllEngineStreams();
+    } catch (e) {
+      _engineErrors[engineId] = describeError(e);
+      _lastError = describeError(e);
     }
     notifyListeners();
   }
@@ -171,8 +400,25 @@ class MihonExtensionService extends ChangeNotifier {
       await initialize();
       return;
     }
-    await _initEngine(engineMihon);
-    await _initEngine(engineMangayomi);
+    for (final engineId in _engines) {
+      final ext = _extensionFor(engineId);
+      if (ext == null) continue;
+      if (!ext.isReady) {
+        await _initEngine(engineId);
+        continue;
+      }
+      try {
+        await ext.refreshInstalled();
+        await ext.fetchInstalledMangaExtensions();
+        _engineErrors.remove(engineId);
+        final repos = ext.loadRepos(ItemType.manga);
+        if (repos.isNotEmpty) {
+          await _fetchAvailableSafely(ext, engineId, force: true);
+        }
+      } catch (e) {
+        _lastError = describeError(e);
+      }
+    }
     notifyListeners();
   }
 
@@ -195,6 +441,8 @@ class MihonExtensionService extends ChangeNotifier {
     }
   }
 
+  Extension? get activeExtension => _mangaExtension;
+
   List<Repo> get repos =>
       _mangaExtension?.loadRepos(ItemType.manga) ?? const [];
 
@@ -204,49 +452,101 @@ class MihonExtensionService extends ChangeNotifier {
   List<Source> get installedExtensions =>
       _mangaExtension?.state(ItemType.manga).installed.value ?? const [];
 
-  /// Combined installed extensions from both Mihon (`aniyomi`) and Mangayomi
-  /// engines so readers & trackers can use either seamlessly.
-  List<Source> get allInstalledExtensions {
-    final seen = <String>{};
-    final merged = <Source>[];
+  Iterable<({String engineId, Source source})> _allInstalledWithEngine() sync* {
     final orderedEngines = _activeEngine == engineMihon
         ? const [engineMihon, engineMangayomi]
         : const [engineMangayomi, engineMihon];
+    final seen = <String>{};
     for (final eid in orderedEngines) {
       final list =
           _extensionFor(eid)?.state(ItemType.manga).installed.value ?? const [];
       for (final s in list) {
-        final key = '${s.id ?? s.name ?? ''}_${s.lang ?? ''}';
-        if (seen.add(key)) merged.add(s);
+        final key =
+            '$eid:${s.id ?? s.name ?? ''}:${s.lang ?? ''}:${s.repo ?? ''}';
+        if (seen.add(key)) yield (engineId: eid, source: s);
       }
     }
-    return merged;
   }
+
+  /// Combined installed extensions from both Mihon (`aniyomi`) and Mangayomi
+  /// engines so readers & trackers can use either seamlessly.
+  List<Source> get allInstalledExtensions =>
+      [for (final item in _allInstalledWithEngine()) item.source];
 
   List<Source> get availableExtensions =>
       _mangaExtension?.state(ItemType.manga).available.value ?? const [];
 
   bool get isLoadingExtensions {
-    final st = _mangaExtension?.state(ItemType.manga);
-    if (st == null) return false;
-    return st.loadingInstalled.value || st.loadingAvailable.value;
+    for (final eid in _engines) {
+      final st = _extensionFor(eid)?.state(ItemType.manga);
+      if (st == null) continue;
+      if (st.loadingInstalled.value ||
+          st.loadingAvailable.value ||
+          st.loadingRepo.value) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  Source? get activeDefaultSource {
-    final installed = allInstalledExtensions
-        .where((s) => !isExtensionDisabled(s.id ?? s.name ?? ''))
-        .toList();
+  double? installProgressFor(Source source) {
+    final eid = engineIdForSource(source) ?? _activeEngine;
+    final state = _extensionFor(eid)?.state(ItemType.manga);
+    return state?.installProgress[source.id];
+  }
+
+  bool isSourceInstalled(Source source) {
+    final eid = engineIdForSource(source) ?? _activeEngine;
+    final list = _extensionFor(eid)?.state(ItemType.manga).installed.value ?? const [];
+    return list.any((s) => (s.id ?? s.name) == (source.id ?? source.name));
+  }
+
+  Source? _defaultInstalledSource() {
+    final installed = allInstalledExtensions.where((s) {
+      return !s.isPlaceholder && !isExtensionDisabled(s);
+    }).toList();
     if (installed.isEmpty) return null;
     if (_defaultExtensionId != null) {
       for (final s in installed) {
-        if ((s.id ?? s.name) == _defaultExtensionId) return s;
+        final eid = engineIdForSource(s);
+        final key = extensionKey(s, engineId: eid);
+        if (_defaultExtensionId == key ||
+            _defaultExtensionId == (s.id ?? s.name)) {
+          return s;
+        }
       }
     }
     return installed.first;
   }
 
+  Source? get activeDefaultSource => _defaultInstalledSource();
+
+  /// Best extension for a specific format if benchmarked, else the default.
+  Source? sourceForFormat(MediaFormat format) {
+    final key = _formatDefaults[format.name];
+    if (key != null) {
+      final found = sourceById(key);
+      if (found != null && !isExtensionDisabled(found)) return found;
+    }
+    return activeDefaultSource;
+  }
+
   Source? sourceById(String? id) {
     if (id == null || id.isEmpty) return activeDefaultSource;
+    // Qualified key: <engineId>:<sourceId>.
+    for (final engineId in _engines) {
+      final prefix = '$engineId:';
+      if (id.startsWith(prefix)) {
+        final rawId = id.substring(prefix.length);
+        final installed =
+            _extensionFor(engineId)?.state(ItemType.manga).installed.value ??
+                const [];
+        for (final s in installed) {
+          if ((s.id ?? s.name) == rawId) return s;
+        }
+        return activeDefaultSource;
+      }
+    }
     for (final s in allInstalledExtensions) {
       if ((s.id ?? s.name) == id) return s;
     }
@@ -255,12 +555,42 @@ class MihonExtensionService extends ChangeNotifier {
 
   Stream<double> addRepo(String repoUrl) {
     final ext = _mangaExtension;
+    final engineId = _activeEngine;
     if (ext == null) {
       return Stream<double>.error(
         StateError('Extension bridge is not initialized.'),
       );
     }
-    return ext.addRepo(repoUrl.trim(), ItemType.manga);
+    final trimmed = repoUrl.trim();
+    if (trimmed.isEmpty) {
+      return Stream<double>.error(const RepoException('Enter a repository link.'));
+    }
+    return _trackRepoStream(
+      engineId,
+      ext.addRepo(trimmed, ItemType.manga),
+    );
+  }
+
+  Stream<double> _trackRepoStream(String engineId, Stream<double> source) {
+    final controller = StreamController<double>.broadcast();
+    StreamSubscription<double>? sub;
+    sub = source.listen(
+      controller.add,
+      onError: (Object error, StackTrace stack) {
+        _repoErrors[engineId] = describeError(error);
+        _lastError = describeError(error);
+        notifyListeners();
+        controller.addError(error, stack);
+      },
+      onDone: () {
+        _repoErrors.remove(engineId);
+        notifyListeners();
+        controller.close();
+      },
+      cancelOnError: false,
+    );
+    controller.onCancel = () => sub?.cancel();
+    return controller.stream;
   }
 
   Future<void> renameRepo(String url, String newName) async {
@@ -293,9 +623,11 @@ class MihonExtensionService extends ChangeNotifier {
     ];
     for (final candidate in candidates) {
       try {
+        final uri = Uri.tryParse(candidate);
+        if (uri == null || !uri.hasScheme) continue;
         final resp = await http
             .get(
-              Uri.parse(candidate),
+              uri,
               headers: const {'User-Agent': AppConstants.userAgent},
             )
             .timeout(const Duration(seconds: 10));
@@ -313,40 +645,58 @@ class MihonExtensionService extends ChangeNotifier {
   }) async {
     final ext = _mangaExtension;
     if (ext == null) return;
-    if (deleteExtensions) {
-      for (final s in [...installedExtensions]) {
-        if (s.repo == repoUrl) {
-          try {
-            await ext.uninstallSource(s);
-          } catch (_) {}
+    final engineId = _activeEngine;
+    try {
+      if (deleteExtensions) {
+        for (final s in [...installedExtensions]) {
+          if (s.repo == repoUrl) {
+            try {
+              await ext.uninstallSource(s);
+            } catch (_) {}
+          }
         }
       }
+      await ext.removeRepo(repoUrl, ItemType.manga);
+      _repoAliases.remove(repoUrl);
+      _pausedRepos.remove(repoUrl);
+      _repoErrors.remove(engineId);
+      await _persistMeta();
+      notifyListeners();
+    } catch (e) {
+      _lastError = describeError(e);
+      _repoErrors[engineId] = _lastError!;
+      notifyListeners();
     }
-    await ext.removeRepo(repoUrl, ItemType.manga);
-    _repoAliases.remove(repoUrl);
-    _pausedRepos.remove(repoUrl);
-    await _persistMeta();
-    notifyListeners();
   }
 
   Future<void> selectRepo(Repo? repo) async {
     final ext = _mangaExtension;
     if (ext == null) return;
+    final engineId = _activeEngine;
     if (repo == null) {
       ext.state(ItemType.manga).activeRepo.value = null;
       notifyListeners();
       return;
     }
-    await ext.selectRepo(repo, ItemType.manga);
     try {
-      final fetched = await ext.fetchRepo(repo, ItemType.manga);
-      ext.state(ItemType.manga).available.value = fetched;
-    } catch (_) {}
+      _repoErrors.remove(engineId);
+      await ext.selectRepo(repo, ItemType.manga);
+    } catch (e) {
+      _lastError = describeError(e);
+      _repoErrors[engineId] = _lastError!;
+      ext.state(ItemType.manga).loadingAvailable.value = false;
+    }
     notifyListeners();
   }
 
+  Extension? _extensionForSource(Source source) {
+    final eid = engineIdForSource(source);
+    if (eid == null) return null;
+    return _extensionFor(eid) ?? _mangaExtension;
+  }
+
   Stream<double> installExtension(Source source) {
-    final ext = _mangaExtension;
+    final ext = _extensionForSource(source);
     if (ext == null) {
       return Stream<double>.error(
         StateError('Extension bridge is not initialized.'),
@@ -355,28 +705,62 @@ class MihonExtensionService extends ChangeNotifier {
     return ext.installSource(source);
   }
 
+  Stream<double> updateExtension(Source source) {
+    final ext = _extensionForSource(source);
+    if (ext == null) {
+      return Stream<double>.error(
+        StateError('Extension bridge is not initialized.'),
+      );
+    }
+    return ext.updateSource(source);
+  }
+
+  Stream<double> reinstallExtension(Source source) {
+    final ext = _extensionForSource(source);
+    if (ext == null) {
+      return Stream<double>.error(
+        StateError('Extension bridge is not initialized.'),
+      );
+    }
+    return ext.reinstallSource(source);
+  }
+
   Future<void> uninstallExtension(Source source) async {
-    final ext = _mangaExtension;
+    final ext = _extensionForSource(source);
     if (ext == null) return;
-    await ext.uninstallSource(source);
-    final sid = source.id ?? source.name ?? '';
-    _disabledExtensionIds.remove(sid);
-    if (_defaultExtensionId == sid) _defaultExtensionId = null;
+    try {
+      await ext.uninstallSource(source);
+    } catch (e) {
+      _lastError = describeError(e);
+      notifyListeners();
+      return;
+    }
+    final eid = engineIdForSource(source);
+    final key = extensionKey(source, engineId: eid);
+    final raw = source.id ?? source.name ?? '';
+    _disabledExtensionIds.remove(key);
+    _disabledExtensionIds.remove(raw);
+    if (_defaultExtensionId == key || _defaultExtensionId == raw) {
+      _defaultExtensionId = null;
+    }
     await _persistMeta();
     notifyListeners();
   }
 
   Future<void> toggleExtensionDisabled(Source source) async {
-    final sid = source.id ?? source.name ?? '';
-    if (!_disabledExtensionIds.add(sid)) {
-      _disabledExtensionIds.remove(sid);
+    final eid = engineIdForSource(source);
+    final key = extensionKey(source, engineId: eid);
+    final raw = source.id ?? source.name ?? '';
+    if (!_disabledExtensionIds.add(key)) {
+      _disabledExtensionIds.remove(key);
+      _disabledExtensionIds.remove(raw);
     }
     await _persistMeta();
     notifyListeners();
   }
 
   Future<void> setDefaultExtension(Source source) async {
-    _defaultExtensionId = source.id ?? source.name;
+    _defaultExtensionId = extensionKey(source);
     await _persistMeta();
     notifyListeners();
   }
@@ -393,60 +777,190 @@ class MihonExtensionService extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---------------------------------------------------------------------------
+  // Plugin bootstrap/status (Aniyomi runtime plugin)
+  // ---------------------------------------------------------------------------
+
+  bool get activeEngineHasPlugin => _mangaExtension?.plugin != null;
+  bool get activePluginInstalled =>
+      _mangaExtension?.plugin?.installed.value ?? true;
+  bool get activePluginDownloading =>
+      _mangaExtension?.plugin?.downloading.value ?? false;
+  double get activePluginProgress =>
+      _mangaExtension?.plugin?.progress.value ?? 0;
+  bool get activePluginUpdateAvailable =>
+      _mangaExtension?.plugin?.updateAvailable.value ?? false;
+  bool get activePluginAvailableInRepo =>
+      _mangaExtension?.plugin?.availableInRepo.value ?? false;
+  String? get activePluginError {
+    final plugin = _mangaExtension?.plugin;
+    if (plugin == null) return null;
+    return plugin.error.value ?? plugin.indexError.value;
+  }
+
+  String get activePluginDisplayName =>
+      _mangaExtension?.plugin?.name ?? 'Aniyomi';
+
+  Future<bool> installActivePlugin() async {
+    final engineId = _activeEngine;
+    final ext = _extensionFor(engineId);
+    final plugin = ext?.plugin;
+    if (ext == null || plugin == null) return false;
+    _lastError = null;
+    notifyListeners();
+    try {
+      final ok = await plugin.download();
+      if (!ok) {
+        _lastError = plugin.error.value ?? 'Plugin download failed.';
+        notifyListeners();
+        return false;
+      }
+      await _initEngine(engineId);
+      notifyListeners();
+      return _engineErrors[engineId] == null;
+    } catch (e) {
+      _lastError = describeError(e);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> updateActivePlugin() async {
+    final engineId = _activeEngine;
+    final ext = _extensionFor(engineId);
+    final plugin = ext?.plugin;
+    if (ext == null || plugin == null) return false;
+    try {
+      await plugin.update();
+      if (ext.isReady) {
+        await ext.refreshInstalled();
+        await ext.fetchInstalledMangaExtensions();
+      } else {
+        await _initEngine(engineId);
+      }
+      notifyListeners();
+      return plugin.error.value == null;
+    } catch (e) {
+      _lastError = describeError(e);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> checkActivePluginUpdate() async {
+    final plugin = _mangaExtension?.plugin;
+    if (plugin == null) return false;
+    try {
+      final hasUpdate = await plugin.checkForUpdate(forceRefresh: true);
+      notifyListeners();
+      return hasUpdate;
+    } catch (e) {
+      _lastError = describeError(e);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  List<ExtensionSetting> activeEngineSettings(BuildContext context) {
+    final ext = _mangaExtension;
+    if (ext == null || !ext.isReady) return const [];
+    try {
+      return ext.settings(context);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Diagnostics & source calls
+  // ---------------------------------------------------------------------------
+
   /// Checks uptime & latency (ms) for every installed extension.
   Future<Map<String, int?>> checkExtensionsUptime() async {
+    final entries = _allInstalledWithEngine()
+        .where(
+          (item) =>
+              !item.source.isPlaceholder &&
+              !isExtensionDisabled(item.source) &&
+              (item.source.baseUrl ?? '').trim().isNotEmpty,
+        )
+        .toList();
     final results = <String, int?>{};
-    for (final s in installedExtensions) {
+
+    Future<void> checkOne(({String engineId, Source source}) item) async {
+      final s = item.source;
       final key = s.name ?? s.id ?? 'Extension';
-      final base = s.baseUrl?.trim();
-      if (base == null || base.isEmpty) {
-        results[key] = null;
-        continue;
-      }
+      final base = s.baseUrl!.trim();
+      final uri = Uri.tryParse(base);
+      if (uri == null || !uri.hasScheme) return;
       final sw = Stopwatch()..start();
       try {
-        final resp =
-            await http.head(Uri.parse(base)).timeout(const Duration(seconds: 6));
+        final resp = await http
+            .head(uri)
+            .timeout(const Duration(seconds: 6));
         sw.stop();
-        results[key] =
-            resp.statusCode < 500 ? sw.elapsedMilliseconds : null;
+        results[key] = resp.statusCode < 500 ? sw.elapsedMilliseconds : null;
       } catch (_) {
         results[key] = null;
       }
     }
+
+    await Future.wait(entries.map(checkOne));
     return results;
   }
 
-  /// Benchmarks installed extensions per format and picks the fastest default.
+  /// Benchmarks installed extensions per format and stores per-format defaults.
   Future<Map<MediaFormat, Source?>> benchmarkPerFormat() async {
+    final sources = _allInstalledWithEngine()
+        .map((e) => e.source)
+        .where((s) => !s.isPlaceholder && !isExtensionDisabled(s))
+        .toList();
     final bestPerFormat = <MediaFormat, Source?>{};
-    Source? overallBest;
-    var overallBestMs = 999999;
+    final latencies = <Source, int>{};
+
+    Future<int?> measure(Source source) async {
+      final cached = latencies[source];
+      if (cached != null) return cached;
+      final sw = Stopwatch()..start();
+      try {
+        await source.methods
+            .getPopular(1)
+            .timeout(const Duration(seconds: 6));
+        sw.stop();
+        latencies[source] = sw.elapsedMilliseconds;
+        return sw.elapsedMilliseconds;
+      } catch (_) {
+        return null;
+      }
+    }
 
     for (final format in MediaFormat.values) {
       Source? best;
-      var bestMs = 999999;
-      for (final s in installedExtensions) {
-        if (isExtensionDisabled(s.id ?? s.name ?? '')) continue;
-        final sw = Stopwatch()..start();
-        try {
-          await s.methods.getPopular(1).timeout(const Duration(seconds: 6));
-          sw.stop();
-          if (sw.elapsedMilliseconds < bestMs) {
-            bestMs = sw.elapsedMilliseconds;
-            best = s;
-          }
-          if (sw.elapsedMilliseconds < overallBestMs) {
-            overallBestMs = sw.elapsedMilliseconds;
-            overallBest = s;
-          }
-        } catch (_) {}
+      int? bestMs;
+      for (final s in sources) {
+        final ms = await measure(s);
+        if (ms == null) continue;
+        if (bestMs == null || ms < bestMs) {
+          bestMs = ms;
+          best = s;
+        }
       }
       bestPerFormat[format] = best;
     }
 
-    if (overallBest != null) {
-      await setDefaultExtension(overallBest);
+    var changed = false;
+    for (final entry in bestPerFormat.entries) {
+      final best = entry.value;
+      if (best == null) continue;
+      final key = extensionKey(best);
+      if (_formatDefaults[entry.key.name] != key) {
+        _formatDefaults[entry.key.name] = key;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await _persistMeta();
+      notifyListeners();
     }
     return bestPerFormat;
   }
@@ -467,6 +981,14 @@ class MihonExtensionService extends ChangeNotifier {
     return source.methods.getPageList(chapter);
   }
 
+  static String describeError(Object error) {
+    try {
+      return Extension.describeError(error);
+    } catch (_) {
+      return error.toString();
+    }
+  }
+
   Future<void> _persistMeta() async {
     _prefs ??= await SharedPreferences.getInstance();
     await _prefs!.setString(
@@ -477,6 +999,7 @@ class MihonExtensionService extends ChangeNotifier {
         'pausedRepos': _pausedRepos.toList(),
         'disabledExt': _disabledExtensionIds.toList(),
         'defaultExtId': _defaultExtensionId,
+        'formatDefaults': _formatDefaults,
         'doh': _dohEnabled,
         'clearCookies': _clearCookiesOnExit,
       }),

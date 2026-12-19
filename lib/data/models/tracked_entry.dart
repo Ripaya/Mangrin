@@ -17,7 +17,7 @@ class TrackerServiceState {
 
   final String service;
   final ReadingStatus status;
-  final int chaptersRead;
+  final double chaptersRead;
   final double? rating;
   final int rereads;
   final DateTime? startDate;
@@ -29,7 +29,7 @@ class TrackerServiceState {
     return TrackerServiceState(
       service: json['service'] as String? ?? 'Local',
       status: ReadingStatus.fromKey(json['status'] as String?),
-      chaptersRead: json['chaptersRead'] as int? ?? 0,
+      chaptersRead: (json['chaptersRead'] as num?)?.toDouble() ?? 0,
       rating: (json['rating'] as num?)?.toDouble(),
       rereads: json['rereads'] as int? ?? 0,
       startDate: DateTime.tryParse(json['startDate'] as String? ?? ''),
@@ -55,7 +55,7 @@ class TrackerServiceState {
 
   TrackerServiceState copyWith({
     ReadingStatus? status,
-    int? chaptersRead,
+    double? chaptersRead,
     double? rating,
     bool clearRating = false,
     int? rereads,
@@ -97,11 +97,15 @@ class TrackedEntry {
     this.isHidden = false,
     this.sourceExtensionId,
     this.trackerStates = const {},
+    this.readChapterKeys = const {},
+    this.unreadChapterKeys = const {},
+    this.bookmarkedChapterKeys = const {},
+    this.downloadedChapterKeys = const {},
   });
 
   final MediaItem media;
   final ReadingStatus status;
-  final int chaptersRead;
+  final double chaptersRead;
   final DateTime updatedAt;
   final double? rating;
   final String notes;
@@ -112,6 +116,10 @@ class TrackedEntry {
   final bool isHidden;
   final String? sourceExtensionId;
   final Map<String, TrackerServiceState> trackerStates;
+  final Set<String> readChapterKeys;
+  final Set<String> unreadChapterKeys;
+  final Set<String> bookmarkedChapterKeys;
+  final Set<String> downloadedChapterKeys;
 
   String get id => media.id;
 
@@ -126,17 +134,25 @@ class TrackedEntry {
         json['trackerStates'] as Map<String, dynamic>? ?? const {};
     final trackers = <String, TrackerServiceState>{};
     for (final entry in rawTrackers.entries) {
-      if (entry.value is Map<String, dynamic>) {
+      if (entry.value is Map) {
         trackers[entry.key] = TrackerServiceState.fromJson(
-          entry.value as Map<String, dynamic>,
+          Map<String, dynamic>.from(entry.value as Map),
         );
       }
     }
 
+    Set<String> stringSet(dynamic raw) => {
+          if (raw is List)
+            for (final item in raw)
+              if (item != null && item.toString().isNotEmpty) item.toString(),
+        };
+
     return TrackedEntry(
-      media: MediaItem.fromJson(json['media'] as Map<String, dynamic>),
+      media: MediaItem.fromJson(
+        Map<String, dynamic>.from(json['media'] as Map),
+      ),
       status: ReadingStatus.fromKey(json['status'] as String?),
-      chaptersRead: json['chaptersRead'] as int? ?? 0,
+      chaptersRead: (json['chaptersRead'] as num?)?.toDouble() ?? 0,
       updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
           DateTime.now(),
       rating: (json['rating'] as num?)?.toDouble(),
@@ -150,6 +166,10 @@ class TrackedEntry {
       isHidden: json['isHidden'] as bool? ?? false,
       sourceExtensionId: json['sourceExtensionId'] as String?,
       trackerStates: trackers,
+      readChapterKeys: stringSet(json['readChapterKeys']),
+      unreadChapterKeys: stringSet(json['unreadChapterKeys']),
+      bookmarkedChapterKeys: stringSet(json['bookmarkedChapterKeys']),
+      downloadedChapterKeys: stringSet(json['downloadedChapterKeys']),
     );
   }
 
@@ -171,13 +191,17 @@ class TrackedEntry {
         for (final entry in trackerStates.entries)
           entry.key: entry.value.toJson(),
       },
+      'readChapterKeys': readChapterKeys.toList(),
+      'unreadChapterKeys': unreadChapterKeys.toList(),
+      'bookmarkedChapterKeys': bookmarkedChapterKeys.toList(),
+      'downloadedChapterKeys': downloadedChapterKeys.toList(),
     };
   }
 
   TrackedEntry copyWith({
     MediaItem? media,
     ReadingStatus? status,
-    int? chaptersRead,
+    double? chaptersRead,
     DateTime? updatedAt,
     double? rating,
     bool clearRating = false,
@@ -192,6 +216,10 @@ class TrackedEntry {
     String? sourceExtensionId,
     bool clearSourceExtensionId = false,
     Map<String, TrackerServiceState>? trackerStates,
+    Set<String>? readChapterKeys,
+    Set<String>? unreadChapterKeys,
+    Set<String>? bookmarkedChapterKeys,
+    Set<String>? downloadedChapterKeys,
   }) {
     return TrackedEntry(
       media: media ?? this.media,
@@ -209,6 +237,12 @@ class TrackedEntry {
           ? null
           : (sourceExtensionId ?? this.sourceExtensionId),
       trackerStates: trackerStates ?? this.trackerStates,
+      readChapterKeys: readChapterKeys ?? this.readChapterKeys,
+      unreadChapterKeys: unreadChapterKeys ?? this.unreadChapterKeys,
+      bookmarkedChapterKeys:
+          bookmarkedChapterKeys ?? this.bookmarkedChapterKeys,
+      downloadedChapterKeys:
+          downloadedChapterKeys ?? this.downloadedChapterKeys,
     );
   }
 }

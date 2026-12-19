@@ -48,12 +48,36 @@ class LibraryRepository extends ChangeNotifier {
     final rawLibrary = _prefs!.getString(AppConstants.libraryStorageKey);
     if (rawLibrary != null && rawLibrary.isNotEmpty) {
       try {
-        final decoded = jsonDecode(rawLibrary) as List<dynamic>;
-        _entries = decoded
-            .map((e) => TrackedEntry.fromJson(e as Map<String, dynamic>))
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        final decoded = jsonDecode(rawLibrary);
+        if (decoded is List) {
+          final parsed = <TrackedEntry>[];
+          var dropped = 0;
+          for (final rawEntry in decoded) {
+            try {
+              if (rawEntry is Map) {
+                parsed.add(
+                  TrackedEntry.fromJson(Map<String, dynamic>.from(rawEntry)),
+                );
+              } else {
+                dropped++;
+              }
+            } catch (_) {
+              dropped++;
+            }
+          }
+          if (dropped > 0) {
+            // Keep the raw payload whenever any entry failed to parse so
+            // corrupt/skipped data is never silently lost on the next save.
+            await _backupCorruptLibrary(rawLibrary);
+          }
+          _entries = parsed
+            ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        } else {
+          await _backupCorruptLibrary(rawLibrary);
+          _entries = [];
+        }
       } catch (_) {
+        await _backupCorruptLibrary(rawLibrary);
         _entries = [];
       }
     }
@@ -132,7 +156,7 @@ class LibraryRepository extends ChangeNotifier {
   Future<TrackedEntry> trackMedia(
     MediaItem media, {
     ReadingStatus status = ReadingStatus.reading,
-    int chaptersRead = 0,
+    num chaptersRead = 0,
     List<String> customTags = const [],
   }) async {
     final existing = entryFor(media.id);
@@ -141,7 +165,7 @@ class LibraryRepository extends ChangeNotifier {
     final entry = TrackedEntry(
       media: media,
       status: status,
-      chaptersRead: chaptersRead,
+      chaptersRead: chaptersRead.toDouble(),
       updatedAt: DateTime.now(),
       customTags: customTags,
     );
@@ -168,16 +192,17 @@ class LibraryRepository extends ChangeNotifier {
 
   Future<TrackedEntry?> incrementChapter(
     String mediaId, {
-    int delta = 1,
+    num delta = 1,
     bool autoComplete = true,
   }) async {
     final existing = entryFor(mediaId);
     if (existing == null) return null;
 
-    var nextChapter = (existing.chaptersRead + delta).clamp(0, 99999);
+    var nextChapter =
+        (existing.chaptersRead + delta).clamp(0.0, 99999.0).toDouble();
     final total = existing.media.totalChapters;
     if (total != null && total > 0 && nextChapter > total) {
-      nextChapter = total;
+      nextChapter = total.toDouble();
     }
 
     var nextStatus = existing.status;
@@ -307,6 +332,12 @@ class LibraryRepository extends ChangeNotifier {
     _entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     notifyListeners();
     await _persistLibrary();
+  }
+
+  Future<void> _backupCorruptLibrary(String raw) async {
+    try {
+      await _prefs!.setString(AppConstants.libraryRecoveryKey, raw);
+    } catch (_) {}
   }
 
   Future<void> _persistLibrary() async {

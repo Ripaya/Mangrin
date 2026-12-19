@@ -7,6 +7,7 @@ import '../../../data/models/media_item.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../content/content_detail_screen.dart';
 import '../../content/stack_category_sheet.dart';
+import '../../shell/mangrin_shell_scope.dart';
 import '../../shell/widgets/mangrin_image.dart';
 
 /// Large sliding banner carousel of recommendations with opaque `+` Stack button,
@@ -104,6 +105,7 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final scope = MangrinShellScope.maybeOf(context);
     if (widget.items.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -177,6 +179,9 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                       context,
                                       media: item,
                                       library: widget.library,
+                                      prefs: scope?.prefs,
+                                      anilistAuth: scope?.anilistAuth,
+                                      extensions: scope?.extensions,
                                     ),
                                     customBorder: const CircleBorder(),
                                     child: SizedBox(

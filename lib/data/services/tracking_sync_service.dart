@@ -1,7 +1,19 @@
+import '../models/publishing_status.dart';
+import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
 import '../repositories/app_preferences_repository.dart';
 import '../repositories/library_repository.dart';
 import 'anilist_auth_service.dart';
+
+/// Outcome of a local save + tracker synchronization operation.
+class TrackingSyncResult {
+  const TrackingSyncResult({this.synced = true, this.error});
+
+  final bool synced;
+  final String? error;
+
+  bool get hasError => error != null && error!.isNotEmpty;
+}
 
 /// Coordinates Global vs Specific tracking synchronization between Local Stack
 /// and connected external services (e.g. AniList).
@@ -15,9 +27,162 @@ class TrackingSyncService {
     return int.tryParse(mediaId);
   }
 
+  static int _statusRank(ReadingStatus status) {
+    return switch (status) {
+      ReadingStatus.planToRead => 0,
+      ReadingStatus.reading => 1,
+      ReadingStatus.onHold => 2,
+      ReadingStatus.dropped => 2,
+      ReadingStatus.completed => 3,
+    };
+  }
+
+  static ReadingStatus _highestStatus(ReadingStatus a, ReadingStatus b) {
+    return _statusRank(b) > _statusRank(a) ? b : a;
+  }
+
+  static TrackerServiceState _stateFromLocal(TrackedEntry entry) {
+    return TrackerServiceState(
+      service: 'AniList',
+      status: entry.status,
+      chaptersRead: entry.chaptersRead,
+      rating: entry.rating,
+      rereads: entry.rereads,
+      startDate: entry.startDate,
+      endDate: entry.endDate,
+      notes: entry.notes,
+      isHidden: entry.isHidden,
+    );
+  }
+
+  static TrackedEntry _withLocalFromState(
+    TrackedEntry entry,
+    TrackerServiceState state,
+  ) {
+    return entry.copyWith(
+      status: state.status,
+      chaptersRead: state.chaptersRead,
+      rating: state.rating,
+      clearRating: state.rating == null,
+      rereads: state.rereads,
+      startDate: state.startDate,
+      clearStartDate: state.startDate == null,
+      endDate: state.endDate,
+      clearEndDate: state.endDate == null,
+      notes: state.notes,
+      isHidden: state.isHidden,
+    );
+  }
+
+  static TrackedEntry _applyAutoComplete(
+    TrackedEntry entry,
+    AppPreferencesRepository? prefs,
+  ) {
+    if (prefs != null && !prefs.autoCompleteOnFinish) return entry;
+    final total = entry.media.totalChapters;
+    if (total == null || total <= 0) return entry;
+    if (entry.chaptersRead + 1e-9 < total) return entry;
+    if (entry.media.publishingStatus != PublishingStatus.finished) {
+      return entry;
+    }
+    if (entry.status == ReadingStatus.completed) return entry;
+    return entry.copyWith(
+      status: ReadingStatus.completed,
+      endDate: entry.endDate ?? DateTime.now(),
+    );
+  }
+
+  static TrackedEntry _reconcileAutoHighest(
+    TrackedEntry local,
+    TrackerServiceState remote,
+  ) {
+    final chapters =
+        remote.chaptersRead > local.chaptersRead ? remote.chaptersRead : local.chaptersRead;
+    final rereads = remote.rereads > local.rereads ? remote.rereads : local.rereads;
+    final status = _highestStatus(local.status, remote.status);
+    final startDate = local.startDate ?? remote.startDate;
+    final endDate = local.endDate ?? remote.endDate;
+    final rating = local.rating ?? remote.rating;
+    final notes = local.notes.trim().isNotEmpty ? local.notes : remote.notes;
+    return local.copyWith(
+      status: status,
+      chaptersRead: chapters,
+      rereads: rereads,
+      startDate: startDate,
+      clearStartDate: startDate == null,
+      endDate: endDate,
+      clearEndDate: endDate == null,
+      rating: rating,
+      clearRating: rating == null,
+      notes: notes,
+    );
+  }
+
+  static TrackedEntry _reconcileRemote(
+    TrackedEntry local,
+    TrackerServiceState remote,
+  ) {
+    return local.copyWith(
+      status: remote.status,
+      chaptersRead: remote.chaptersRead,
+      rereads: remote.rereads,
+      startDate: remote.startDate,
+      clearStartDate: remote.startDate == null,
+      endDate: remote.endDate,
+      clearEndDate: remote.endDate == null,
+      rating: remote.rating,
+      clearRating: remote.rating == null,
+      notes: remote.notes,
+      isHidden: remote.isHidden,
+    );
+  }
+
+  static Future<TrackingSyncResult> _pushToAniList({
+    required int anilistMediaId,
+    required AniListAuthService auth,
+    required ReadingStatus status,
+    required double chaptersRead,
+    double? rating,
+    required int rereads,
+    DateTime? startDate,
+    DateTime? endDate,
+    required String notes,
+    required bool isHidden,
+  }) async {
+    try {
+      final ok = await auth.saveMediaListEntry(
+        anilistMediaId: anilistMediaId,
+        status: status,
+        progress: chaptersRead,
+        score: rating,
+        repeat: rereads,
+        startedAt: startDate,
+        completedAt: endDate,
+        notes: notes,
+        hiddenFromStatusLists: isHidden,
+      );
+      if (!ok) {
+        return TrackingSyncResult(
+          synced: false,
+          error: auth.lastError ?? 'AniList sync failed.',
+        );
+      }
+      return const TrackingSyncResult();
+    } catch (e) {
+      final text = e.toString();
+      final message =
+          text.startsWith('Exception: ') ? text.substring(11) : text;
+      return TrackingSyncResult(synced: false, error: message);
+    }
+  }
+
   /// Saves an edited [TrackedEntry] according to [prefs.trackingMode] and
   /// pushes updates to AniList when applicable.
-  static Future<void> saveAndSyncEntry({
+  ///
+  /// In Specific Tracking mode only [targetService] owns the edit; other
+  /// isolated services remain untouched, while services listed in
+  /// [AppPreferencesRepository.specificExceptions] mirror the edited target.
+  static Future<TrackingSyncResult> saveAndSyncEntry({
     required TrackedEntry entry,
     required LibraryRepository library,
     required AppPreferencesRepository? prefs,
@@ -29,84 +194,224 @@ class TrackingSyncService {
     final anilistId = parseAniListMediaId(entry.id);
     final aniConnected = anilistAuth != null && anilistAuth.isLoggedIn;
 
-    if (mode == TrackingMode.global) {
-      // Global mode: reconcile highest or priority, update Local + all connected services.
-      var resolved = entry;
-      if (aniConnected && anilistId != null) {
-        final remote = await anilistAuth.fetchMediaListEntry(anilistId);
-        if (remote != null &&
-            prefs?.globalStrategy == GlobalUpdateStrategy.autoHighest) {
-          final highestChapters = remote.chaptersRead > entry.chaptersRead
-              ? remote.chaptersRead
-              : entry.chaptersRead;
-          final highestRereads =
-              remote.rereads > entry.rereads ? remote.rereads : entry.rereads;
-          resolved = entry.copyWith(
-            chaptersRead: highestChapters,
-            rereads: highestRereads,
-            startDate: entry.startDate ?? remote.startDate,
-            endDate: entry.endDate ?? remote.endDate,
-            rating: entry.rating ?? remote.rating,
-          );
-        } else if (remote != null &&
-            prefs?.globalStrategy == GlobalUpdateStrategy.priority &&
-            prefs?.priorityTrackingSource == 'AniList') {
-          resolved = entry.copyWith(
-            status: remote.status,
-            chaptersRead: remote.chaptersRead,
-            rereads: remote.rereads,
-            startDate: remote.startDate,
-            endDate: remote.endDate,
-            rating: remote.rating,
-            notes: remote.notes.isNotEmpty ? remote.notes : entry.notes,
+    if (mode == TrackingMode.specific) {
+      if (targetService == 'AniList') {
+        final intendedState =
+            entry.trackerStates['AniList'] ?? _stateFromLocal(entry);
+        var next = entry.copyWith(
+          trackerStates: {
+            ...entry.trackerStates,
+            'AniList': intendedState,
+          },
+        );
+        // Only mirror into Local when Local is marked as an exception service.
+        if (exceptions.contains('Local')) {
+          next = _withLocalFromState(next, intendedState);
+        }
+        await library.upsertEntry(next);
+
+        if (!aniConnected || anilistId == null) {
+          return const TrackingSyncResult(
+            synced: false,
+            error: 'Not signed in to AniList.',
           );
         }
-
-        await anilistAuth.saveMediaListEntry(
+        final result = await _pushToAniList(
           anilistMediaId: anilistId,
-          status: resolved.status,
-          progress: resolved.chaptersRead,
-          score: resolved.rating,
-          repeat: resolved.rereads,
-          startedAt: resolved.startDate,
-          completedAt: resolved.endDate,
-          notes: resolved.notes,
-          hiddenFromStatusLists: resolved.isHidden,
+          auth: anilistAuth,
+          status: intendedState.status,
+          chaptersRead: intendedState.chaptersRead,
+          rating: intendedState.rating,
+          rereads: intendedState.rereads,
+          startDate: intendedState.startDate,
+          endDate: intendedState.endDate,
+          notes: intendedState.notes,
+          isHidden: intendedState.isHidden,
         );
+        if (result.synced) {
+          final saved = library.entryFor(entry.id) ?? next;
+          await library.upsertEntry(
+            saved.copyWith(
+              trackerStates: {
+                ...saved.trackerStates,
+                'AniList': intendedState,
+              },
+            ),
+          );
+        }
+        return result;
       }
-      await library.upsertEntry(resolved);
-      return;
-    }
 
-    // Specific Tracking mode: isolated update to targetService, plus auto-sync exceptions.
-    await library.upsertEntry(entry);
-    if (aniConnected && anilistId != null) {
-      final aniState = entry.trackerStates['AniList'];
-      if (targetService == 'AniList' && aniState != null) {
-        await anilistAuth.saveMediaListEntry(
+      // Local (or any non-AniList target): persist local fields only, keeping
+      // trackerStates (including isolated AniList state) intact.
+      await library.upsertEntry(entry);
+
+      if (aniConnected &&
+          anilistId != null &&
+          exceptions.contains('AniList')) {
+        final result = await _pushToAniList(
           anilistMediaId: anilistId,
-          status: aniState.status,
-          progress: aniState.chaptersRead,
-          score: aniState.rating,
-          repeat: aniState.rereads,
-          startedAt: aniState.startDate,
-          completedAt: aniState.endDate,
-          notes: aniState.notes,
-          hiddenFromStatusLists: aniState.isHidden,
-        );
-      } else if (exceptions.contains('AniList')) {
-        await anilistAuth.saveMediaListEntry(
-          anilistMediaId: anilistId,
+          auth: anilistAuth,
           status: entry.status,
-          progress: entry.chaptersRead,
-          score: entry.rating,
-          repeat: entry.rereads,
-          startedAt: entry.startDate,
-          completedAt: entry.endDate,
+          chaptersRead: entry.chaptersRead,
+          rating: entry.rating,
+          rereads: entry.rereads,
+          startDate: entry.startDate,
+          endDate: entry.endDate,
           notes: entry.notes,
-          hiddenFromStatusLists: entry.isHidden,
+          isHidden: entry.isHidden,
+        );
+        if (result.synced) {
+          final latest = library.entryFor(entry.id) ?? entry;
+          final localState = TrackerServiceState(
+            service: 'AniList',
+            status: latest.status,
+            chaptersRead: latest.chaptersRead,
+            rating: latest.rating,
+            rereads: latest.rereads,
+            startDate: latest.startDate,
+            endDate: latest.endDate,
+            notes: latest.notes,
+            isHidden: latest.isHidden,
+          );
+          await library.upsertEntry(
+            latest.copyWith(
+              trackerStates: {
+                ...latest.trackerStates,
+                'AniList': localState,
+              },
+            ),
+          );
+        }
+        return result;
+      }
+      return const TrackingSyncResult();
+    }
+
+    // Global Tracking mode: reconcile Local + every connected service.
+    var resolved = _applyAutoComplete(entry, prefs);
+    TrackingSyncResult result = const TrackingSyncResult();
+    TrackerServiceState? remoteState;
+
+    if (aniConnected && anilistId != null) {
+      try {
+        remoteState = await anilistAuth.fetchMediaListEntry(anilistId);
+      } catch (e) {
+        final text = e.toString();
+        result = TrackingSyncResult(
+          synced: false,
+          error: text.startsWith('Exception: ') ? text.substring(11) : text,
         );
       }
     }
+
+    if (remoteState != null) {
+      final strategy =
+          prefs?.globalStrategy ?? GlobalUpdateStrategy.autoHighest;
+      if (strategy == GlobalUpdateStrategy.priority &&
+          prefs?.priorityTrackingSource == 'AniList') {
+        resolved = _reconcileRemote(resolved, remoteState);
+      } else if (strategy == GlobalUpdateStrategy.autoHighest) {
+        resolved = _reconcileAutoHighest(resolved, remoteState);
+      }
+      resolved = _applyAutoComplete(resolved, prefs);
+    }
+
+    if (aniConnected && anilistId != null) {
+      final pushResult = await _pushToAniList(
+        anilistMediaId: anilistId,
+        auth: anilistAuth,
+        status: resolved.status,
+        chaptersRead: resolved.chaptersRead,
+        rating: resolved.rating,
+        rereads: resolved.rereads,
+        startDate: resolved.startDate,
+        endDate: resolved.endDate,
+        notes: resolved.notes,
+        isHidden: resolved.isHidden,
+      );
+      if (!pushResult.synced) {
+        result = TrackingSyncResult(
+          synced: false,
+          error: pushResult.error ?? result.error,
+        );
+      } else if (!result.hasError) {
+        final syncedState = _stateFromLocal(resolved);
+        resolved = resolved.copyWith(
+          trackerStates: {
+            ...resolved.trackerStates,
+            'AniList': syncedState,
+          },
+        );
+      }
+    }
+
+    await library.upsertEntry(resolved);
+    return result;
+  }
+
+  /// Records reader progress for a tracked entry and syncs it according to
+  /// the active tracking mode. Untracked titles are left untouched.
+  ///
+  /// [chapterKey] identifies the chapter just opened so read/unread bookkeeping
+  /// stays in sync with numeric progress. Decimal progress is preserved locally
+  /// while AniList receives its floored integer chapter count.
+  static Future<TrackingSyncResult> syncReadingProgress({
+    required String mediaId,
+    required double chaptersRead,
+    String? chapterKey,
+    required LibraryRepository library,
+    required AppPreferencesRepository? prefs,
+    required AniListAuthService? anilistAuth,
+  }) async {
+    if (!chaptersRead.isFinite || chaptersRead <= 0) {
+      return const TrackingSyncResult();
+    }
+    final existing = library.entryFor(mediaId);
+    if (existing == null) return const TrackingSyncResult();
+
+    final progressed = chaptersRead > existing.chaptersRead + 1e-9;
+    final key = chapterKey?.trim();
+    final hasKey = key != null && key.isNotEmpty;
+    final marksNewReadKey =
+        hasKey && !existing.readChapterKeys.contains(key);
+    final promotesStatus = existing.status == ReadingStatus.planToRead;
+
+    if (!progressed && !marksNewReadKey && !promotesStatus) {
+      return const TrackingSyncResult();
+    }
+
+    final readKeys = {...existing.readChapterKeys};
+    final unreadKeys = {...existing.unreadChapterKeys};
+    if (hasKey) {
+      readKeys.add(key);
+      unreadKeys.remove(key);
+    }
+
+    final updated = existing.copyWith(
+      chaptersRead: progressed ? chaptersRead : existing.chaptersRead,
+      status: promotesStatus ? ReadingStatus.reading : existing.status,
+      readChapterKeys: readKeys,
+      unreadChapterKeys: unreadKeys,
+    );
+    if (!progressed && !promotesStatus) {
+      await library.upsertEntry(updated);
+      return const TrackingSyncResult();
+    }
+    return saveAndSyncEntry(
+      entry: updated,
+      library: library,
+      prefs: prefs,
+      anilistAuth: anilistAuth,
+      targetService: 'Local',
+    );
+  }
+
+  /// Removes an entry locally and keeps local state consistent.
+  static Future<void> removeEntry({
+    required TrackedEntry entry,
+    required LibraryRepository library,
+  }) async {
+    await library.removeEntry(entry.id);
   }
 }
