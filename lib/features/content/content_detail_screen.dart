@@ -97,6 +97,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       addCandidate(preferred);
       addCandidate(extensionService.sourceForFormat(widget.media.format));
       for (final source in extensionService.allInstalledExtensions) {
+        if (candidates.length >= 5) break;
         addCandidate(source);
       }
 
@@ -128,8 +129,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         try {
           DMedia? matchedMedia;
           for (final query in queries) {
-            final searchRes =
-                await extensionService.searchManga(candidate, query);
+            final searchRes = await extensionService
+                .searchManga(candidate, query)
+                .timeout(const Duration(seconds: 12));
             if (searchRes.list.isEmpty) continue;
             final index =
                 bestMediaMatchIndex(searchRes.list, targetTitles);
@@ -138,10 +140,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             break;
           }
           if (matchedMedia == null) continue;
-          final detail = await extensionService.getMangaDetail(
-            candidate,
-            matchedMedia,
-          );
+          final detail = await extensionService
+              .getMangaDetail(candidate, matchedMedia)
+              .timeout(const Duration(seconds: 12));
           final eps = detail.episodes ?? const [];
           if (eps.isNotEmpty) {
             matchedSource = candidate;
@@ -388,8 +389,12 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                       if ((next - _pullUpProgress).abs() > 0.03) {
                         setState(() => _pullUpProgress = next);
                       }
-                      if (next >= 0.96 && !_fetchingChapters) {
-                        _triggerLoadChapters();
+                      if (next >= 0.96 && !_fetchingChapters && !_chaptersError) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && !_fetchingChapters && !_chaptersError) {
+                            _triggerLoadChapters();
+                          }
+                        });
                       }
                     } else if (_pullUpProgress > 0) {
                       setState(() => _pullUpProgress = 0.0);

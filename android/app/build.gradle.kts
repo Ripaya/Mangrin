@@ -32,8 +32,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Keep R8 disabled so dynamically loaded Mihon/Aniyomi extension APKs
+            // (DexClassLoader + reflection) don't hit native NoClassDefFoundError.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
