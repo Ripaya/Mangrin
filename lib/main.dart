@@ -53,6 +53,9 @@ void _installCrashHandlers() {
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
     if (details.silent) return;
+    // Ignore non-fatal image loading failures (handled inline by errorBuilders)
+    // so a single broken cover never hijacks the app into the crash screen.
+    if (details.library == 'image resource service') return;
     CrashGuard.instance.recordCrash(
       details.exception,
       details.stack,
