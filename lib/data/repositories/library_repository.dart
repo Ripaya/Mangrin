@@ -35,7 +35,7 @@ class LibraryRepository extends ChangeNotifier {
       .toList();
 
   List<String> get allCustomTags {
-    final set = <String>{..._customCategories};
+    final set = <String>{'Pile', ..._customCategories};
     for (final entry in _entries) {
       set.addAll(entry.customTags);
     }

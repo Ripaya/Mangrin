@@ -107,7 +107,10 @@ class AppPreferencesRepository extends ChangeNotifier {
   String _readerDefaultFit = 'fitWidth';
   bool _readerKeepScreenOn = true;
   bool _notificationPrompted = false;
+  String _defaultCategory = initialDefaultCategory;
   bool _isLoaded = false;
+
+  static const String initialDefaultCategory = 'Pile';
 
   String get displayName => _displayName;
   Uint8List? get pfpBytes => _pfpBytes;
@@ -133,7 +136,16 @@ class AppPreferencesRepository extends ChangeNotifier {
   String get readerDefaultFit => _readerDefaultFit;
   bool get readerKeepScreenOn => _readerKeepScreenOn;
   bool get notificationPrompted => _notificationPrompted;
+  String get defaultCategory => _defaultCategory;
   bool get isLoaded => _isLoaded;
+
+  Future<void> setDefaultCategory(String raw) async {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || _defaultCategory == trimmed) return;
+    _defaultCategory = trimmed;
+    notifyListeners();
+    await _persistSettings();
+  }
 
   Future<void> setGridColumns(int cols) async {
     final clamped = cols.clamp(2, 4);
@@ -523,6 +535,7 @@ class AppPreferencesRepository extends ChangeNotifier {
       'readerDefaultMode': _readerDefaultMode,
       'readerDefaultFit': _readerDefaultFit,
       'readerKeepScreenOn': _readerKeepScreenOn,
+      'defaultCategory': _defaultCategory,
       'notificationPrompted': _notificationPrompted,
     };
   }
@@ -573,6 +586,10 @@ class AppPreferencesRepository extends ChangeNotifier {
         readerFits.contains(rawReaderFit) ? rawReaderFit! : 'fitWidth';
     _readerKeepScreenOn = boolean(json['readerKeepScreenOn']) ?? true;
     _notificationPrompted = boolean(json['notificationPrompted']) ?? false;
+    final rawDefCat = str(json['defaultCategory'])?.trim();
+    _defaultCategory = (rawDefCat != null && rawDefCat.isNotEmpty)
+        ? rawDefCat
+        : initialDefaultCategory;
     final rawPriority = json['syncPriority'];
     if (rawPriority is List) {
       final normalized = <String>[];

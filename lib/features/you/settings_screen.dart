@@ -179,6 +179,85 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             (
               category: 'Reading',
+              title: 'Default category',
+              card: _SettingCard(
+                colors: colors,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () async {
+                    final controller = TextEditingController(
+                      text: widget.prefs.defaultCategory,
+                    );
+                    final next = await showDialog<String>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        backgroundColor: colors.background,
+                        title: Text(
+                          'Default category',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: colors.onBackground,
+                          ),
+                        ),
+                        content: TextField(
+                          controller: controller,
+                          autofocus: true,
+                          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: colors.primary,
+                            ),
+                            onPressed: () =>
+                                Navigator.of(ctx).pop(controller.text),
+                            child: const Text('Save'),
+                          ),
+                        ],
+                      ),
+                    );
+                    controller.dispose();
+                    if (next != null && next.trim().isNotEmpty) {
+                      await widget.prefs.setDefaultCategory(next.trim());
+                    }
+                  },
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Default category',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: colors.onBackground,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        widget.prefs.defaultCategory,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                        color: colors.tertiary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
               title: 'Auto-complete on finish',
               card: _SettingCard(
                 colors: colors,

@@ -27,6 +27,20 @@ class TrackingSyncService {
     return int.tryParse(mediaId);
   }
 
+  /// Returns true when the entry belongs to the user's configured default
+  /// category (e.g. `Pile`) where external tracking services are disabled.
+  static bool isInDefaultUntrackedCategory(
+    TrackedEntry entry,
+    AppPreferencesRepository? prefs,
+  ) {
+    final defCat =
+        (prefs?.defaultCategory ?? AppPreferencesRepository.initialDefaultCategory)
+            .trim()
+            .toLowerCase();
+    if (defCat.isEmpty) return false;
+    return entry.customTags.any((t) => t.trim().toLowerCase() == defCat);
+  }
+
   static int _statusRank(ReadingStatus status) {
     return switch (status) {
       ReadingStatus.planToRead => 0,
@@ -193,6 +207,14 @@ class TrackingSyncService {
     final exceptions = prefs?.specificExceptions ?? const <String>{};
     final anilistId = parseAniListMediaId(entry.id);
     final aniConnected = anilistAuth != null && anilistAuth.isLoggedIn;
+
+    // Entries in the configured default category (e.g. "Pile") are stored
+    // strictly locally and never synced to external tracking services.
+    if (targetService != 'AniList' &&
+        isInDefaultUntrackedCategory(entry, prefs)) {
+      await library.upsertEntry(entry);
+      return const TrackingSyncResult(synced: true);
+    }
 
     if (mode == TrackingMode.specific) {
       if (targetService == 'AniList') {

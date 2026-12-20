@@ -317,6 +317,7 @@ class AniListAuthService extends ChangeNotifier {
             headers: {
               'Content-Type': 'application/json',
               'Accept': 'application/json',
+              'User-Agent': AppConstants.userAgent,
               'Authorization': 'Bearer $_accessToken',
             },
             body: jsonEncode({'query': query}),
@@ -325,7 +326,9 @@ class AniListAuthService extends ChangeNotifier {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('AniList Viewer error (${response.statusCode})');
+      throw Exception(
+        _extractHttpError(response.body, response.statusCode, 'AniList Viewer'),
+      );
     }
 
     final decoded = jsonDecode(response.body);
@@ -368,7 +371,11 @@ class AniListAuthService extends ChangeNotifier {
 
   /// Imports the logged-in user's AniList manga lists into Mangrin's Stack.
   Future<int> importListsToStack(LibraryRepository library) async {
-    if (!isLoggedIn || _viewerId == null) return 0;
+    if (!isLoggedIn) return 0;
+    if (_viewerId == null) {
+      await fetchViewer();
+      if (_viewerId == null) return 0;
+    }
     const query = '''
       query(\$userId: Int) {
         MediaListCollection(userId: \$userId, type: MANGA) {
@@ -422,7 +429,13 @@ class AniListAuthService extends ChangeNotifier {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Failed to import AniList lists (${response.statusCode})');
+      throw Exception(
+        _extractHttpError(
+          response.body,
+          response.statusCode,
+          'AniList list import',
+        ),
+      );
     }
 
     final rawDecoded = jsonDecode(response.body);
@@ -547,15 +560,25 @@ class AniListAuthService extends ChangeNotifier {
           )
           .timeout(const Duration(seconds: 15)),
     );
+    if (response.statusCode == 404) return null;
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Failed to fetch AniList entry (${response.statusCode})');
+      final msg = _extractHttpError(
+        response.body,
+        response.statusCode,
+        'AniList entry fetch',
+      );
+      if (msg.toLowerCase().contains('not found')) return null;
+      throw Exception(msg);
     }
     final decodedRaw = jsonDecode(response.body);
     if (decodedRaw is! Map<String, dynamic>) {
       throw Exception('AniList returned an invalid entry response.');
     }
     final error = _graphqlError(decodedRaw);
-    if (error != null) throw Exception(error);
+    if (error != null) {
+      if (error.toLowerCase().contains('not found')) return null;
+      throw Exception(error);
+    }
     final data = decodedRaw['data'];
     final raw = data is Map ? data['MediaList'] : null;
     if (raw is! Map) return null;
@@ -630,12 +653,12 @@ class AniListAuthService extends ChangeNotifier {
       'mediaId': anilistMediaId,
       'status': _toAniListStatus(status, rereads: safeRepeat),
       'progress': progress.isFinite ? progress.floor().clamp(0, 999999) : 0,
-      'scoreRaw': scoreRaw,
       'repeat': safeRepeat,
       'notes': notes,
       'hiddenFromStatusLists': hiddenFromStatusLists,
-      'startedAt': startedAt != null ? _toFuzzyDate(startedAt) : null,
-      'completedAt': completedAt != null ? _toFuzzyDate(completedAt) : null,
+      'scoreRaw': ?scoreRaw,
+      if (startedAt != null) 'startedAt': _toFuzzyDate(startedAt),
+      if (completedAt != null) 'completedAt': _toFuzzyDate(completedAt),
     };
 
     try {
@@ -646,6 +669,7 @@ class AniListAuthService extends ChangeNotifier {
               headers: {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
+                'User-Agent': AppConstants.userAgent,
                 'Authorization': 'Bearer $_accessToken',
               },
               body: jsonEncode({'query': mutation, 'variables': variables}),
@@ -653,7 +677,11 @@ class AniListAuthService extends ChangeNotifier {
             .timeout(const Duration(seconds: 15)),
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        _lastError = 'AniList sync failed (${response.statusCode})';
+        _lastError = _extractHttpError(
+          response.body,
+          response.statusCode,
+          'AniList sync',
+        );
         return false;
       }
       final decoded = jsonDecode(response.body);
@@ -678,6 +706,19 @@ class AniListAuthService extends ChangeNotifier {
       _lastError = _describeError(e);
       return false;
     }
+  }
+
+  String _extractHttpError(String body, int statusCode, String context) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        final errors = decoded['errors'];
+        if (errors is List && errors.isNotEmpty) {
+          return _readGraphqlErrorMessage(errors);
+        }
+      }
+    } catch (_) {}
+    return '$context failed ($statusCode)';
   }
 
   int? _toScoreRaw(double? rating) {

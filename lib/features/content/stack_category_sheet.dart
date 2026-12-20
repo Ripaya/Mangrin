@@ -94,6 +94,34 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
     super.dispose();
   }
 
+  Future<void> _addToDefaultCategory() async {
+    if (_saving) return;
+    final defaultCat =
+        widget.prefs?.defaultCategory ?? AppPreferencesRepository.initialDefaultCategory;
+    setState(() => _saving = true);
+    try {
+      await widget.library.addCustomCategory(defaultCat);
+      final existing = widget.library.entryFor(widget.media.id);
+      if (existing == null) {
+        await widget.library.trackMedia(
+          widget.media,
+          status: ReadingStatus.planToRead,
+          customTags: [defaultCat],
+        );
+      } else {
+        final nextTags = existing.customTags.contains(defaultCat)
+            ? existing.customTags
+            : [...existing.customTags, defaultCat];
+        await widget.library.upsertEntry(
+          existing.copyWith(customTags: nextTags),
+        );
+      }
+      if (mounted) Navigator.of(context).pop(ReadingStatus.planToRead);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _selectStatus(ReadingStatus status) async {
     if (_saving) return;
     final specific = _isSpecific;
@@ -256,6 +284,24 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           fontSize: 18,
                           fontWeight: FontWeight.w900,
                           color: colors.onBackground,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: _saving ? null : _addToDefaultCategory,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: colors.secondary,
+                            foregroundColor: Colors.black,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          icon: const Icon(Icons.layers_rounded, size: 18),
+                          label: Text(
+                            'Quick Add to ${widget.prefs?.defaultCategory ?? AppPreferencesRepository.initialDefaultCategory}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 16),
