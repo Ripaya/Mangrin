@@ -259,6 +259,12 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openExtensions,
       ),
       _YouSearchItem(
+        title: 'Mahomi',
+        section: 'Mahomi',
+        icon: Icons.auto_awesome_mosaic_outlined,
+        onTap: () {},
+      ),
+      _YouSearchItem(
         title: 'Settings',
         section: 'Settings',
         icon: Icons.tune_rounded,
@@ -480,6 +486,14 @@ class _YouTabViewState extends State<YouTabView> {
                               context,
                               service: _extensionService,
                             ),
+                          ),
+                          const SizedBox(height: 12),
+                          _YouMenuButton(
+                            colors: colors,
+                            icon: Icons.auto_awesome_mosaic_outlined,
+                            title: 'Mahomi',
+                            enabled: false,
+                            onTap: null,
                           ),
                           const SizedBox(height: 12),
                           _YouMenuButton(

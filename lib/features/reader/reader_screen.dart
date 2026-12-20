@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../data/services/mihon_extension_service.dart';
 import 'reader_controller.dart';
 
 /// Full-screen manga/manhwa/webtoon reader view supporting vertical webtoon
@@ -507,8 +508,7 @@ class _ReaderPageView extends StatefulWidget {
 }
 
 class _ReaderPageViewState extends State<_ReaderPageView> {
-  Future<Uint8List>? _processedFuture;
-  int _retryToken = 0;
+  Future<Uint8List>? _imageFuture;
 
   @override
   void initState() {
@@ -527,57 +527,78 @@ class _ReaderPageViewState extends State<_ReaderPageView> {
   }
 
   void _resetFuture() {
-    _processedFuture =
-        widget.page.process != null ? _downloadAndProcess() : null;
+    _imageFuture = _downloadAndProcess();
   }
 
   Future<Uint8List> _downloadAndProcess() async {
-    final uri = Uri.tryParse(widget.page.url);
-    if (uri == null) {
+    final rawUrl = widget.page.url.trim();
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !uri.hasScheme) {
       throw Exception('Invalid page URL');
     }
-    final response = await http
-        .get(uri, headers: widget.page.headers)
-        .timeout(const Duration(seconds: 30));
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Failed to load page (${response.statusCode})');
+    final isLocalProxy = uri.host == '127.0.0.1' || uri.host == 'localhost';
+    final headers = <String, String>{
+      if (!isLocalProxy && widget.page.headers != null) ...widget.page.headers!,
+    };
+    final client = isLocalProxy
+        ? http.Client()
+        : MihonExtensionService.shared.network.httpClient;
+    try {
+      final response = await client
+          .get(uri, headers: headers.isEmpty ? null : headers)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+      final bytes = response.bodyBytes;
+      if (bytes.isEmpty) {
+        throw Exception('Empty image response');
+      }
+      final processor = widget.page.process;
+      if (processor != null) {
+        return await processor(bytes);
+      }
+      return bytes;
+    } finally {
+      if (isLocalProxy) client.close();
     }
-    final processor = widget.page.process;
-    if (processor != null) {
-      return processor(response.bodyBytes);
-    }
-    return response.bodyBytes;
   }
 
   void _retry() {
-    setState(() {
-      _retryToken++;
-      _resetFuture();
-    });
+    setState(_resetFuture);
   }
 
-  Widget _errorView() {
+  Widget _errorView(Object? error) {
+    final msg = error == null
+        ? 'Failed to load page'
+        : error.toString().replaceFirst('Exception: ', '');
     return SizedBox(
       height: 220,
       child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.broken_image_rounded,
-              color: Colors.white54,
-              size: 32,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Failed to load page',
-              style: TextStyle(color: Colors.white70, fontSize: 12.5),
-            ),
-            TextButton(
-              onPressed: _retry,
-              child: const Text('Retry'),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.broken_image_rounded,
+                color: Colors.white54,
+                size: 32,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                msg,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+              ),
+              TextButton(
+                onPressed: _retry,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -585,41 +606,23 @@ class _ReaderPageViewState extends State<_ReaderPageView> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.page.process != null) {
-      return FutureBuilder<Uint8List>(
-        future: _processedFuture,
-        builder: (context, snap) {
-          if (snap.hasError) return _errorView();
-          if (snap.hasData) {
-            return Image.memory(
-              snap.data!,
-              fit: widget.fit,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => _errorView(),
-            );
-          }
-          return const SizedBox(
-            height: 260,
-            child: Center(child: CircularProgressIndicator()),
+    return FutureBuilder<Uint8List>(
+      future: _imageFuture,
+      builder: (context, snap) {
+        if (snap.hasError) return _errorView(snap.error);
+        if (snap.hasData) {
+          return Image.memory(
+            snap.data!,
+            fit: widget.fit,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => _errorView('Corrupt image data'),
           );
-        },
-      );
-    }
-
-    return Image.network(
-      widget.page.url,
-      key: ValueKey('${widget.page.url}-$_retryToken'),
-      headers: widget.page.headers,
-      fit: widget.fit,
-      gaplessPlayback: true,
-      loadingBuilder: (context, child, progress) {
-        if (progress == null) return child;
+        }
         return const SizedBox(
           height: 260,
           child: Center(child: CircularProgressIndicator()),
         );
       },
-      errorBuilder: (_, _, _) => _errorView(),
     );
   }
 }

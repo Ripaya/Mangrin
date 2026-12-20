@@ -24,8 +24,13 @@ class MihonExtensionService extends ChangeNotifier {
   static const String engineMangayomi = 'mangayomi';
   static const List<String> _engines = [engineMihon, engineMangayomi];
 
+  final MangrinBridgeNetwork _network = MangrinBridgeNetwork();
   SharedPreferences? _prefs;
   bool _initialized = false;
+
+  /// Shared bridge network client (browser User-Agent + cookie jar) reused by
+  /// the reader so protected Mihon/Mangayomi page images load reliably.
+  MangrinBridgeNetwork get network => _network;
   bool _initializing = false;
   Future<void>? _initFuture;
   String? _lastError;
@@ -192,7 +197,7 @@ class MihonExtensionService extends ChangeNotifier {
       }
 
       await DartotsuExtensionBridge.init(
-        network: MangrinBridgeNetwork(),
+        network: _network,
       );
       _initialized = true;
 

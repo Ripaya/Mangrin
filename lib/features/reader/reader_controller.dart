@@ -102,7 +102,9 @@ class ReaderController extends ChangeNotifier {
 
     try {
       final chapter = chapters[index];
-      final fetched = await source.methods.getPageList(chapter);
+      final fetched = (await source.methods.getPageList(chapter))
+          .where((p) => p.url.trim().isNotEmpty)
+          .toList();
       if (_disposed || token != _loadToken) return;
       if (fetched.isEmpty) {
         _pages = const [];
