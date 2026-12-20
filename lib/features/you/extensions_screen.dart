@@ -47,6 +47,12 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   final Set<String> _expandedGroups = {};
   bool _combineSubextensions = true;
 
+  // Lightweight memoization so thousands of extensions aren't re-grouped/sorted
+  // on every unrelated tick or expand/collapse tap.
+  String? _cacheKey;
+  List<Source> _cachedCombined = const [];
+  List<ExtensionGroup> _cachedGroups = const [];
+
   @override
   void initState() {
     super.initState();
@@ -343,30 +349,45 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
               .map((s) => '${s.id ?? s.name ?? ''}|${s.lang ?? ''}')
               .toSet();
 
-          final combinedExtensions = <Source>[
-            ...installed,
-            for (final a in availableRaw)
-              if (!a.isPlaceholder &&
-                  !installedKeys.contains(
-                    '${a.id ?? a.name ?? ''}|${a.lang ?? ''}',
-                  ))
-                a,
-          ].where((s) {
-            if (q.isEmpty) return true;
-            return (s.name ?? '').toLowerCase().contains(q) ||
-                (s.id ?? '').toLowerCase().contains(q);
-          }).toList();
+          final sortMode = _searchController.activeSort;
+          final nextCacheKey =
+              '${service.activeEngine}|${selectedRepo?.url ?? ''}|'
+              '${installed.length}|${availableRaw.length}|'
+              '${service.defaultExtensionId ?? ''}|$q|$sortMode';
+          final List<Source> combinedExtensions;
+          final List<ExtensionGroup> groups;
+          if (_cacheKey == nextCacheKey) {
+            combinedExtensions = _cachedCombined;
+            groups = _cachedGroups;
+          } else {
+            combinedExtensions = <Source>[
+              ...installed,
+              for (final a in availableRaw)
+                if (!a.isPlaceholder &&
+                    !installedKeys.contains(
+                      '${a.id ?? a.name ?? ''}|${a.lang ?? ''}',
+                    ))
+                  a,
+            ].where((s) {
+              if (q.isEmpty) return true;
+              return (s.name ?? '').toLowerCase().contains(q) ||
+                  (s.id ?? '').toLowerCase().contains(q);
+            }).toList();
 
-          if (_searchController.activeSort == 'A–Z') {
-            combinedExtensions
-                .sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
+            if (sortMode == 'A–Z') {
+              combinedExtensions
+                  .sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
+            }
+
+            groups = service.groupExtensions(
+              combinedExtensions,
+              installedKeys: installedKeys,
+              sortAlphabetically: sortMode == 'A–Z',
+            );
+            _cacheKey = nextCacheKey;
+            _cachedCombined = combinedExtensions;
+            _cachedGroups = groups;
           }
-
-          final groups = service.groupExtensions(
-            combinedExtensions,
-            installedKeys: installedKeys,
-            sortAlphabetically: _searchController.activeSort == 'A–Z',
-          );
 
           final showRepos =
               filter == null || filter == 'All' || filter == 'Repos';
@@ -811,61 +832,8 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                         const SizedBox(height: 8),
                       ] else
                         const SizedBox(height: 4),
-                      if (combinedExtensions.isNotEmpty)
-                        Container(
-                          decoration: BoxDecoration(
-                            color: colors.surfaceElevated,
-                            borderRadius:
-                                BorderRadius.circular(MangrinSpecs.cardRadius),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: _combineSubextensions
-                              ? Column(
-                                  children: [
-                                    for (var i = 0; i < groups.length; i++) ...[
-                                      if (i > 0)
-                                        Divider(
-                                          height: 1,
-                                          color: colors.tertiary
-                                              .withValues(alpha: 0.14),
-                                        ),
-                                      if (!groups[i].isMulti)
-                                        _buildSingleRow(
-                                          groups[i].primary,
-                                          service,
-                                          installed,
-                                        )
-                                      else
-                                        _buildGroupRow(
-                                          groups[i],
-                                          service,
-                                          installed,
-                                          colors,
-                                        ),
-                                    ],
-                                  ],
-                                )
-                              : Column(
-                                  children: [
-                                    for (var i = 0;
-                                        i < combinedExtensions.length;
-                                        i++) ...[
-                                      if (i > 0)
-                                        Divider(
-                                          height: 1,
-                                          color: colors.tertiary
-                                              .withValues(alpha: 0.14),
-                                        ),
-                                      _buildSingleRow(
-                                        combinedExtensions[i],
-                                        service,
-                                        installed,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                        )
-                      else if (!loadingInstalled &&
+                      if (combinedExtensions.isEmpty &&
+                          !loadingInstalled &&
                           !placeholdersLoading &&
                           !(selectedRepo != null && loadingAvailable))
                         Container(
@@ -891,11 +859,73 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                             ),
                           ),
                         ),
-                      const SizedBox(height: 18),
                     ],
                   ]),
                 ),
               ),
+              if (showExts && combinedExtensions.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 44),
+                  sliver: SliverList.builder(
+                    itemCount: _combineSubextensions
+                        ? groups.length
+                        : combinedExtensions.length,
+                    itemBuilder: (context, i) {
+                      final total = _combineSubextensions
+                          ? groups.length
+                          : combinedExtensions.length;
+                      final isFirst = i == 0;
+                      final isLast = i == total - 1;
+                      final radius = BorderRadius.vertical(
+                        top: isFirst
+                            ? const Radius.circular(MangrinSpecs.cardRadius)
+                            : Radius.zero,
+                        bottom: isLast
+                            ? const Radius.circular(MangrinSpecs.cardRadius)
+                            : Radius.zero,
+                      );
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: colors.surfaceElevated,
+                          borderRadius: radius,
+                        ),
+                        clipBehavior:
+                            isFirst || isLast ? Clip.antiAlias : Clip.none,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (i > 0)
+                              Divider(
+                                height: 1,
+                                color: colors.tertiary.withValues(alpha: 0.14),
+                              ),
+                            if (_combineSubextensions)
+                              (!groups[i].isMulti
+                                  ? _buildSingleRow(
+                                      groups[i].primary,
+                                      service,
+                                      installedKeys,
+                                    )
+                                  : _buildGroupRow(
+                                      groups[i],
+                                      service,
+                                      installedKeys,
+                                      colors,
+                                    ))
+                            else
+                              _buildSingleRow(
+                                combinedExtensions[i],
+                                service,
+                                installedKeys,
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                )
+              else
+                const SliverToBoxAdapter(child: SizedBox(height: 36)),
             ],
           );
         },
@@ -905,12 +935,13 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   Widget _buildSingleRow(
     Source ext,
     MihonExtensionService service,
-    List<Source> installed, {
+    Set<String> installedKeys, {
     bool indent = false,
   }) {
     final key = service.extensionKey(ext);
     final extInstalled =
-        service.isSourceInstalled(ext) || installed.contains(ext);
+        installedKeys.contains('${ext.id ?? ext.name ?? ''}|${ext.lang ?? ''}') ||
+            service.isSourceInstalled(ext);
     final busy = _busySources.contains(key);
     final progress = _sourceProgress[key] ?? service.installProgressFor(ext);
     final isDefault = service.defaultExtensionId == key ||
@@ -953,7 +984,7 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   Widget _buildGroupRow(
     ExtensionGroup group,
     MihonExtensionService service,
-    List<Source> installed,
+    Set<String> installedKeys,
     MangrinColors colors,
   ) {
     final expanded = _expandedGroups.contains(group.key);
@@ -1054,7 +1085,7 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                         indent: 28,
                         color: colors.tertiary.withValues(alpha: 0.10),
                       ),
-                      _buildSingleRow(sub, service, installed, indent: true),
+                      _buildSingleRow(sub, service, installedKeys, indent: true),
                     ],
                   ],
                 )

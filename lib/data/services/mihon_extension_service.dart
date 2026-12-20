@@ -1002,20 +1002,24 @@ class MihonExtensionService extends ChangeNotifier {
     return source.methods.openNativeSettings();
   }
 
+  static final RegExp _langSuffixRe = RegExp(
+    r'\s*[\(\[](?:[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?|all|multi)[\)\]]\s*$',
+  );
+  static final RegExp _multiSpaceRe = RegExp(r'\s+');
+
   /// Strips trailing language tags like `(EN)`, `[ES]`, `(All)` so multi-lang
   /// subextensions combine cleanly into a single group.
   static String normalizeBaseName(String rawName) {
     var cleaned = rawName.trim();
-    cleaned = cleaned.replaceAll(
-      RegExp(r'\s*[\(\[](?:[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?|all|multi)[\)\]]\s*$'),
-      '',
-    );
-    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    cleaned = cleaned.replaceAll(_langSuffixRe, '');
+    cleaned = cleaned.replaceAll(_multiSpaceRe, ' ').trim();
     return cleaned.isEmpty ? rawName.trim() : cleaned;
   }
 
   /// Groups extensions sharing the same normalized name (e.g. multi-language
   /// subextensions) while keeping installed and default entries first.
+  /// Optimized with pre-compiled regexes and O(1) installed lookups so
+  /// repositories with thousands of extensions stay responsive.
   List<ExtensionGroup> groupExtensions(
     List<Source> sources, {
     Set<String> installedKeys = const {},
@@ -1023,6 +1027,21 @@ class MihonExtensionService extends ChangeNotifier {
   }) {
     final buckets = <String, List<Source>>{};
     final displayNames = <String, String>{};
+    // Build O(1) installed lookup set instead of calling isSourceInstalled per item.
+    final installedIdSet = <String>{...installedKeys};
+    for (final eid in _engines) {
+      final list = _extensionFor(eid)?.state(ItemType.manga).installed.value;
+      if (list == null) continue;
+      for (final s in list) {
+        installedIdSet.add('${s.id ?? s.name ?? ''}|${s.lang ?? ''}');
+        installedIdSet.add(s.id ?? s.name ?? '');
+      }
+    }
+
+    bool isInst(Source s) =>
+        installedIdSet.contains('${s.id ?? s.name ?? ''}|${s.lang ?? ''}') ||
+        installedIdSet.contains(s.id ?? s.name ?? '');
+
     for (final s in sources) {
       final rawName = (s.name ?? 'Extension').trim();
       final base = normalizeBaseName(rawName);
@@ -1041,41 +1060,33 @@ class MihonExtensionService extends ChangeNotifier {
 
     final groups = <ExtensionGroup>[];
     for (final entry in buckets.entries) {
-      final members = [...entry.value];
-      members.sort((a, b) {
-        final aKey = extensionKey(a);
-        final bKey = extensionKey(b);
-        final aDef =
-            _defaultExtensionId == aKey || _defaultExtensionId == (a.id ?? a.name);
-        final bDef =
-            _defaultExtensionId == bKey || _defaultExtensionId == (b.id ?? b.name);
-        if (aDef != bDef) return aDef ? -1 : 1;
+      final members = entry.value;
+      if (members.length > 1) {
+        members.sort((a, b) {
+          final aKey = extensionKey(a);
+          final bKey = extensionKey(b);
+          final aDef = _defaultExtensionId == aKey ||
+              _defaultExtensionId == (a.id ?? a.name);
+          final bDef = _defaultExtensionId == bKey ||
+              _defaultExtensionId == (b.id ?? b.name);
+          if (aDef != bDef) return aDef ? -1 : 1;
 
-        final aInst = installedKeys.contains(
-              '${a.id ?? a.name ?? ''}|${a.lang ?? ''}',
-            ) ||
-            isSourceInstalled(a);
-        final bInst = installedKeys.contains(
-              '${b.id ?? b.name ?? ''}|${b.lang ?? ''}',
-            ) ||
-            isSourceInstalled(b);
-        if (aInst != bInst) return aInst ? -1 : 1;
+          final aInst = isInst(a);
+          final bInst = isInst(b);
+          if (aInst != bInst) return aInst ? -1 : 1;
 
-        final lr = langRank(a.lang).compareTo(langRank(b.lang));
-        if (lr != 0) return lr;
+          final lr = langRank(a.lang).compareTo(langRank(b.lang));
+          if (lr != 0) return lr;
 
-        return (a.lang ?? '').compareTo(b.lang ?? '');
-      });
+          return (a.lang ?? '').compareTo(b.lang ?? '');
+        });
+      }
 
       var installedCount = 0;
       var hasUpdate = false;
       var allDisabled = true;
       for (final m in members) {
-        final inst = installedKeys.contains(
-              '${m.id ?? m.name ?? ''}|${m.lang ?? ''}',
-            ) ||
-            isSourceInstalled(m);
-        if (inst) {
+        if (isInst(m)) {
           installedCount++;
           if (m.hasUpdate == true) hasUpdate = true;
           if (!isExtensionDisabled(m)) allDisabled = false;
