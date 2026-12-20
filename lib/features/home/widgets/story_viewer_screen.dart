@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/text_utils.dart';
+import '../../../data/models/media_item.dart';
 import '../../../data/models/media_update_event.dart';
 import '../../../data/models/news_item.dart';
 import '../../../data/models/tracked_entry.dart';
@@ -81,17 +82,7 @@ class StoryBundle {
         if (pub == null) return false;
         final newsAge = reference.difference(pub);
         if (newsAge > newsExpiry || newsAge.isNegative) return false;
-        final hay = '${n.title} ${n.summary} ${n.url}'.toLowerCase();
-        if (media.idMal != null &&
-            RegExp('(?:/manga/|id=)${media.idMal}\\b').hasMatch(hay)) {
-          return true;
-        }
-        return _matchesTitle(
-          hay,
-          media.title,
-          media.subtitle,
-          media.synonyms,
-        );
+        return matchesNewsItem(media, n);
       }).toList()
         ..sort((a, b) {
           final da = a.publishedAt ?? DateTime(1970);
@@ -146,40 +137,45 @@ class StoryBundle {
     'series',
   };
 
-  static bool _matchesTitle(
-    String hay,
-    String title,
-    String? subtitle,
-    List<String> synonyms,
-  ) {
-    final candidates = [
-      title.trim().toLowerCase(),
-      if (subtitle != null && subtitle.trim().isNotEmpty)
-        subtitle.trim().toLowerCase(),
-      ...synonyms.map((s) => s.trim().toLowerCase()).where((s) => s.isNotEmpty),
-    ];
-    for (final phrase in candidates) {
-      if (phrase.length >= 4 &&
-          RegExp(r'\b' + RegExp.escape(phrase) + r'\b').hasMatch(hay)) {
+  /// Strictly matches a MAL RSS news item to [media] using either the exact
+  /// MAL ID in the article URL or a full normalized title/synonym phrase in
+  /// the **headline** (never loose word-bag matching against the summary body,
+  /// which caused unrelated series like Jujutsu Kaisen to leak onto Chainsaw Man).
+  static bool matchesNewsItem(MediaItem media, NewsItem news) {
+    final url = news.url.toLowerCase();
+    if (media.idMal != null &&
+        RegExp('(?:/manga/|id=)${media.idMal}\\b').hasMatch(url)) {
+      return true;
+    }
+
+    final headline = _normalizeText(news.title);
+    if (headline.isEmpty) return false;
+
+    final candidates = <String>{
+      media.title,
+      if (media.subtitle != null) media.subtitle!,
+      ...media.synonyms,
+    };
+
+    for (final raw in candidates) {
+      final phrase = _normalizeText(raw);
+      if (phrase.length < 4) continue;
+      final words = phrase.split(' ').where((w) => w.isNotEmpty).toList();
+      if (words.isEmpty) continue;
+      // Ignore phrases that consist solely of generic stop words.
+      if (words.every((w) => _stopWords.contains(w))) continue;
+      if (RegExp(r'\b' + RegExp.escape(phrase) + r'\b').hasMatch(headline)) {
         return true;
       }
     }
-    final tokens = candidates
-        .expand((c) => c.split(RegExp(r'[^a-z0-9]+')))
-        .where((w) => w.length >= 4 && !_stopWords.contains(w))
-        .toSet()
-        .toList();
-    if (tokens.isEmpty) return false;
-    var hits = 0;
-    for (final t in tokens) {
-      if (RegExp(r'\b' + RegExp.escape(t) + r'\b').hasMatch(hay)) {
-        hits++;
-      }
-    }
-    if (tokens.length == 1) {
-      return tokens.first.length >= 5 && hits == 1;
-    }
-    return hits >= 2;
+    return false;
+  }
+
+  static String _normalizeText(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
   }
 }
 
