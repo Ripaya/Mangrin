@@ -722,6 +722,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           key: _inlinePillKey,
                           child: _SnappedActionPill(
                             tracked: tracked,
+                            loading: _fetchingChapters,
                             onAddTap: () => _handleStackAction(tracked),
                             onReadTap: () =>
                                 _triggerLoadChapters(openReaderDirectly: true),
@@ -846,11 +847,24 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                     child: AnimatedOpacity(
                       opacity: _showFloatingPill ? 1.0 : 0.0,
                       duration: const Duration(milliseconds: 220),
-                      child: _SnappedActionPill(
-                        tracked: tracked,
-                        onAddTap: () => _handleStackAction(tracked),
-                        onReadTap: () =>
-                            _triggerLoadChapters(openReaderDirectly: true),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(28),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.28),
+                              blurRadius: 18,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: _SnappedActionPill(
+                          tracked: tracked,
+                          loading: _fetchingChapters,
+                          onAddTap: () => _handleStackAction(tracked),
+                          onReadTap: () =>
+                              _triggerLoadChapters(openReaderDirectly: true),
+                        ),
                       ),
                     ),
                   ),
@@ -1178,17 +1192,25 @@ class _SlidingMarqueeTitleState extends State<_SlidingMarqueeTitle> {
 class _SnappedActionPill extends StatelessWidget {
   const _SnappedActionPill({
     required this.tracked,
+    required this.loading,
     required this.onAddTap,
     required this.onReadTap,
   });
 
   final TrackedEntry? tracked;
+  final bool loading;
   final VoidCallback onAddTap;
   final VoidCallback onReadTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final chaptersRead = tracked?.chaptersRead ?? 0;
+    final label = loading
+        ? 'Loading...'
+        : chaptersRead > 0
+            ? 'Continue · Ch ${chaptersRead % 1 == 0 ? chaptersRead.toInt() : chaptersRead}'
+            : 'Read';
     return SizedBox(
       height: 54,
       child: Row(
@@ -1225,11 +1247,11 @@ class _SnappedActionPill extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 5),
-          // Right 3 parts: "Read" button in primary color (inaccessible for now)
+          // Right 3 parts: solid opaque "Read" / "Continue" button in primary color
           Expanded(
             flex: 3,
             child: Material(
-              color: colors.primary.withValues(alpha: 0.78),
+              color: colors.primary,
               borderRadius: const BorderRadius.only(
                 topLeft: Radius.circular(9),
                 bottomLeft: Radius.circular(9),
@@ -1237,29 +1259,43 @@ class _SnappedActionPill extends StatelessWidget {
                 bottomRight: Radius.circular(27),
               ),
               child: InkWell(
-                onTap: onReadTap,
+                onTap: loading ? null : onReadTap,
                 borderRadius: const BorderRadius.only(
                   topLeft: Radius.circular(9),
                   bottomLeft: Radius.circular(9),
                   topRight: Radius.circular(27),
                   bottomRight: Radius.circular(27),
                 ),
-                child: const Center(
+                child: Center(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        Icons.menu_book_rounded,
-                        color: Colors.white,
-                        size: 19,
-                      ),
-                      SizedBox(width: 8),
-                      Text(
-                        'Read',
-                        style: TextStyle(
+                      if (loading)
+                        const SizedBox(
+                          width: 17,
+                          height: 17,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      else
+                        const Icon(
+                          Icons.menu_book_rounded,
                           color: Colors.white,
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
+                          size: 19,
+                        ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                     ],

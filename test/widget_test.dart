@@ -382,7 +382,10 @@ void main() {
     await tester.tap(find.text('Series 1').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Read'), findsWidgets);
+    expect(
+      find.textContaining(RegExp(r'^(Read|Continue)')),
+      findsWidgets,
+    );
   });
 
   test('AniListAuthService parses OAuth fragment, formats timer, and logs out',

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui';
 
 import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:http/http.dart' as http;
@@ -300,6 +301,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ),
 
               // Top Overlay Bar
+              // Top Overlay Bar (frosted curved editorial header)
               Positioned(
                 top: 0,
                 left: 0,
@@ -315,94 +317,128 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     child: AnimatedOpacity(
                       opacity: ctrl.overlayVisible ? 1.0 : 0.0,
                       duration: MangrinSpecs.fastAnim,
-                      child: Container(
-                        padding: EdgeInsets.fromLTRB(16, topPad + 10, 16, 12),
-                        color: Colors.black.withValues(alpha: 0.78),
-                        child: Row(
-                          children: [
-                            Material(
-                              color: colors.background,
-                              shape: const CircleBorder(),
-                              child: InkWell(
-                                onTap: () => Navigator.of(context).pop(),
-                                customBorder: const CircleBorder(),
-                                child: SizedBox(
-                                  width: 40,
-                                  height: 40,
-                                  child: Icon(
-                                    Icons.arrow_back_rounded,
-                                    color: colors.onBackground,
-                                    size: 20,
-                                  ),
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(26),
+                        ),
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                          child: Container(
+                            padding:
+                                EdgeInsets.fromLTRB(16, topPad + 10, 14, 14),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: const BorderRadius.vertical(
+                                bottom: Radius.circular(26),
+                              ),
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.14),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    widget.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  if (chapter != null)
-                                    Text(
-                                      chapter.name ??
-                                          'Chapter ${chapter.episodeNumber}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
+                            child: Row(
+                              children: [
+                                Material(
+                                  color: colors.background,
+                                  shape: const CircleBorder(),
+                                  child: InkWell(
+                                    onTap: () => Navigator.of(context).pop(),
+                                    customBorder: const CircleBorder(),
+                                    child: SizedBox(
+                                      width: 40,
+                                      height: 40,
+                                      child: Icon(
+                                        Icons.arrow_back_rounded,
+                                        color: colors.onBackground,
+                                        size: 20,
                                       ),
                                     ),
-                                ],
-                              ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        widget.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      if (chapter != null)
+                                        Text(
+                                          chapter.name ??
+                                              'Chapter ${chapter.episodeNumber}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: colors.secondary,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  margin: const EdgeInsets.only(left: 6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      PopupMenuButton<ReaderFitMode>(
+                                        tooltip: 'Page fit',
+                                        icon: const Icon(
+                                          Icons.fit_screen_rounded,
+                                          color: Colors.white,
+                                          size: 20,
+                                        ),
+                                        initialValue: ctrl.fitMode,
+                                        onSelected: ctrl.setFitMode,
+                                        itemBuilder: (_) => ReaderFitMode.values
+                                            .map(
+                                              (m) => PopupMenuItem(
+                                                value: m,
+                                                child: Text(m.label),
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                                      PopupMenuButton<ReaderMode>(
+                                        tooltip: 'Reading mode',
+                                        icon: const Icon(
+                                          Icons.auto_stories_rounded,
+                                          color: Colors.white,
+                                          size: 20,
+                                        ),
+                                        initialValue: ctrl.readerMode,
+                                        onSelected: ctrl.setReaderMode,
+                                        itemBuilder: (_) => ReaderMode.values
+                                            .map(
+                                              (m) => PopupMenuItem(
+                                                value: m,
+                                                child: Text(m.label),
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                            PopupMenuButton<ReaderFitMode>(
-                              tooltip: 'Page fit',
-                              icon: const Icon(
-                                Icons.fit_screen_rounded,
-                                color: Colors.white,
-                              ),
-                              initialValue: ctrl.fitMode,
-                              onSelected: ctrl.setFitMode,
-                              itemBuilder: (_) => ReaderFitMode.values
-                                  .map(
-                                    (m) => PopupMenuItem(
-                                      value: m,
-                                      child: Text(m.label),
-                                    ),
-                                  )
-                                  .toList(),
-                            ),
-                            PopupMenuButton<ReaderMode>(
-                              tooltip: 'Reading mode',
-                              icon: const Icon(
-                                Icons.auto_stories_rounded,
-                                color: Colors.white,
-                              ),
-                              initialValue: ctrl.readerMode,
-                              onSelected: ctrl.setReaderMode,
-                              itemBuilder: (_) => ReaderMode.values
-                                  .map(
-                                    (m) => PopupMenuItem(
-                                      value: m,
-                                      child: Text(m.label),
-                                    ),
-                                  )
-                                  .toList(),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -410,11 +446,25 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 ),
               ),
 
-              // Bottom Overlay Bar
+              // Subtle reading progress bar along bottom edge when overlay is hidden
+              if (!ctrl.overlayVisible && ctrl.pages.isNotEmpty)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: LinearProgressIndicator(
+                    minHeight: 3,
+                    value: (ctrl.currentPageIndex + 1) / ctrl.pages.length,
+                    color: colors.primary,
+                    backgroundColor: Colors.white.withValues(alpha: 0.12),
+                  ),
+                ),
+
+              // Bottom Floating Capsule Bar (matches Mangrin nav bar vibe)
               Positioned(
                 left: 16,
                 right: 16,
-                bottom: bottomPad + 14,
+                bottom: bottomPad + 16,
                 child: IgnorePointer(
                   ignoring: !ctrl.overlayVisible,
                   child: AnimatedSlide(
@@ -426,59 +476,100 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     child: AnimatedOpacity(
                       opacity: ctrl.overlayVisible ? 1.0 : 0.0,
                       duration: MangrinSpecs.fastAnim,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.84),
-                          borderRadius: BorderRadius.circular(28),
-                        ),
-                        child: Row(
-                          children: [
-                            IconButton(
-                              onPressed: ctrl.hasPreviousChapter
-                                  ? ctrl.previousChapter
-                                  : null,
-                              icon: const Icon(
-                                Icons.skip_previous_rounded,
-                                color: Colors.white,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(32),
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.78),
+                              borderRadius: BorderRadius.circular(32),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.16),
                               ),
                             ),
-                            Expanded(
-                              child: ctrl.pages.length > 1
-                                  ? Slider(
-                                      value: ctrl.currentPageIndex
-                                          .clamp(0, ctrl.pages.length - 1)
-                                          .toDouble(),
-                                      min: 0,
-                                      max: (ctrl.pages.length - 1).toDouble(),
-                                      activeColor: colors.primary,
-                                      onChanged: (v) =>
-                                          _jumpToPage(v.round()),
-                                    )
-                                  : const SizedBox.shrink(),
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  onPressed: ctrl.hasPreviousChapter
+                                      ? ctrl.previousChapter
+                                      : null,
+                                  icon: Icon(
+                                    Icons.skip_previous_rounded,
+                                    color: ctrl.hasPreviousChapter
+                                        ? Colors.white
+                                        : Colors.white30,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: ctrl.pages.length > 1
+                                      ? SliderTheme(
+                                          data: SliderTheme.of(context).copyWith(
+                                            trackHeight: 4,
+                                            thumbShape:
+                                                const RoundSliderThumbShape(
+                                              enabledThumbRadius: 7,
+                                            ),
+                                            overlayShape:
+                                                const RoundSliderOverlayShape(
+                                              overlayRadius: 14,
+                                            ),
+                                            activeTrackColor: colors.primary,
+                                            inactiveTrackColor: Colors.white
+                                                .withValues(alpha: 0.2),
+                                            thumbColor: colors.secondary,
+                                          ),
+                                          child: Slider(
+                                            value: ctrl.currentPageIndex
+                                                .clamp(0, ctrl.pages.length - 1)
+                                                .toDouble(),
+                                            min: 0,
+                                            max: (ctrl.pages.length - 1)
+                                                .toDouble(),
+                                            onChanged: (v) =>
+                                                _jumpToPage(v.round()),
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.primary,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    ctrl.pages.isEmpty
+                                        ? '0/0'
+                                        : '${ctrl.currentPageIndex + 1}/${ctrl.pages.length}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: ctrl.hasNextChapter
+                                      ? ctrl.nextChapter
+                                      : null,
+                                  icon: Icon(
+                                    Icons.skip_next_rounded,
+                                    color: ctrl.hasNextChapter
+                                        ? Colors.white
+                                        : Colors.white30,
+                                  ),
+                                ),
+                              ],
                             ),
-                            Text(
-                              ctrl.pages.isEmpty
-                                  ? '0/0'
-                                  : '${ctrl.currentPageIndex + 1}/${ctrl.pages.length}',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            IconButton(
-                              onPressed:
-                                  ctrl.hasNextChapter ? ctrl.nextChapter : null,
-                              icon: const Icon(
-                                Icons.skip_next_rounded,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
