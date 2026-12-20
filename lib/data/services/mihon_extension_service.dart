@@ -981,6 +981,122 @@ class MihonExtensionService extends ChangeNotifier {
     return source.methods.getPageList(chapter);
   }
 
+  Future<List<SourcePreference>> getSourcePreferences(Source source) {
+    return source.methods.getPreference();
+  }
+
+  Future<bool> setSourcePreference(
+    Source source,
+    SourcePreference preference,
+    dynamic value,
+  ) {
+    return source.methods.setPreference(preference, value);
+  }
+
+  Future<bool> openSourceNativeSettings(Source source) {
+    return source.methods.openNativeSettings();
+  }
+
+  /// Strips trailing language tags like `(EN)`, `[ES]`, `(All)` so multi-lang
+  /// subextensions combine cleanly into a single group.
+  static String normalizeBaseName(String rawName) {
+    var cleaned = rawName.trim();
+    cleaned = cleaned.replaceAll(
+      RegExp(r'\s*[\(\[](?:[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?|all|multi)[\)\]]\s*$'),
+      '',
+    );
+    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return cleaned.isEmpty ? rawName.trim() : cleaned;
+  }
+
+  /// Groups extensions sharing the same normalized name (e.g. multi-language
+  /// subextensions) while keeping installed and default entries first.
+  List<ExtensionGroup> groupExtensions(
+    List<Source> sources, {
+    Set<String> installedKeys = const {},
+    bool sortAlphabetically = false,
+  }) {
+    final buckets = <String, List<Source>>{};
+    final displayNames = <String, String>{};
+    for (final s in sources) {
+      final rawName = (s.name ?? 'Extension').trim();
+      final base = normalizeBaseName(rawName);
+      final groupKey = '${base.toLowerCase()}|${s.itemType?.index ?? 0}';
+      buckets.putIfAbsent(groupKey, () => []).add(s);
+      displayNames.putIfAbsent(groupKey, () => base);
+    }
+
+    int langRank(String? lang) {
+      final l = (lang ?? '').trim().toLowerCase();
+      if (l == 'en' || l == 'eng') return 0;
+      if (l == 'all' || l == 'multi') return 1;
+      if (l.isEmpty) return 3;
+      return 2;
+    }
+
+    final groups = <ExtensionGroup>[];
+    for (final entry in buckets.entries) {
+      final members = [...entry.value];
+      members.sort((a, b) {
+        final aKey = extensionKey(a);
+        final bKey = extensionKey(b);
+        final aDef =
+            _defaultExtensionId == aKey || _defaultExtensionId == (a.id ?? a.name);
+        final bDef =
+            _defaultExtensionId == bKey || _defaultExtensionId == (b.id ?? b.name);
+        if (aDef != bDef) return aDef ? -1 : 1;
+
+        final aInst = installedKeys.contains(
+              '${a.id ?? a.name ?? ''}|${a.lang ?? ''}',
+            ) ||
+            isSourceInstalled(a);
+        final bInst = installedKeys.contains(
+              '${b.id ?? b.name ?? ''}|${b.lang ?? ''}',
+            ) ||
+            isSourceInstalled(b);
+        if (aInst != bInst) return aInst ? -1 : 1;
+
+        final lr = langRank(a.lang).compareTo(langRank(b.lang));
+        if (lr != 0) return lr;
+
+        return (a.lang ?? '').compareTo(b.lang ?? '');
+      });
+
+      var installedCount = 0;
+      var hasUpdate = false;
+      var allDisabled = true;
+      for (final m in members) {
+        final inst = installedKeys.contains(
+              '${m.id ?? m.name ?? ''}|${m.lang ?? ''}',
+            ) ||
+            isSourceInstalled(m);
+        if (inst) {
+          installedCount++;
+          if (m.hasUpdate == true) hasUpdate = true;
+          if (!isExtensionDisabled(m)) allDisabled = false;
+        }
+      }
+      if (installedCount == 0) allDisabled = false;
+
+      groups.add(
+        ExtensionGroup(
+          key: entry.key,
+          name: displayNames[entry.key] ?? 'Extension',
+          sources: members,
+          primary: members.first,
+          installedCount: installedCount,
+          hasUpdate: hasUpdate,
+          allDisabled: allDisabled,
+        ),
+      );
+    }
+
+    if (sortAlphabetically) {
+      groups.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
+    return groups;
+  }
+
   static String describeError(Object error) {
     try {
       return Extension.describeError(error);
@@ -1004,5 +1120,40 @@ class MihonExtensionService extends ChangeNotifier {
         'clearCookies': _clearCookiesOnExit,
       }),
     );
+  }
+}
+
+/// Smartly grouped extension entry combining subextensions (e.g. multiple
+/// language variants of the same site) under one collapsible row.
+class ExtensionGroup {
+  const ExtensionGroup({
+    required this.key,
+    required this.name,
+    required this.sources,
+    required this.primary,
+    required this.installedCount,
+    required this.hasUpdate,
+    required this.allDisabled,
+  });
+
+  final String key;
+  final String name;
+  final List<Source> sources;
+  final Source primary;
+  final int installedCount;
+  final bool hasUpdate;
+  final bool allDisabled;
+
+  bool get isMulti => sources.length > 1;
+  bool get hasInstalled => installedCount > 0;
+
+  List<String> get langs {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final s in sources) {
+      final l = (s.lang ?? '').trim().toUpperCase();
+      if (l.isNotEmpty && seen.add(l)) out.add(l);
+    }
+    return out;
   }
 }

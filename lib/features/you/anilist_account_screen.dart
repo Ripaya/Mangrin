@@ -59,6 +59,11 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
     _countdownTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
+    if (widget.anilistAuth.isLoggedIn &&
+        (widget.anilistAuth.viewerName == null ||
+            widget.anilistAuth.viewerName!.isEmpty)) {
+      unawaited(widget.anilistAuth.fetchViewer().catchError((_) {}));
+    }
   }
 
   @override
@@ -70,6 +75,53 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
 
   Future<void> _handleLogIn() async {
     final ok = await widget.anilistAuth.logIn();
+    if (!mounted) return;
+    if (!ok && widget.anilistAuth.lastError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.anilistAuth.lastError!)),
+      );
+    }
+  }
+
+  Future<void> _handleTokenLogIn() async {
+    final colors = MangrinColors.of(context);
+    final controller = TextEditingController();
+    final token = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colors.background,
+        title: Text(
+          'Paste AniList Token',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: colors.onBackground,
+          ),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          obscureText: true,
+          decoration: const InputDecoration(
+            hintText: 'Access token',
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: colors.primary),
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: const Text('Sign In'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (token == null || token.trim().isEmpty || !mounted) return;
+    final ok = await widget.anilistAuth.logInWithToken(token);
     if (!mounted) return;
     if (!ok && widget.anilistAuth.lastError != null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -257,7 +309,39 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                       _AniListProfileHero(
                         auth: auth,
                         onLogIn: auth.busy ? null : _handleLogIn,
+                        onTokenLogIn: auth.busy ? null : _handleTokenLogIn,
                       ),
+                      if (auth.lastError != null &&
+                          auth.lastError!.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: colors.primary.withValues(alpha: 0.12),
+                            borderRadius:
+                                BorderRadius.circular(MangrinSpecs.cardRadius),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.error_outline_rounded,
+                                color: colors.primary,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  auth.lastError!,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.onBackground,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 18),
                     ],
                     // Service-specific settings (unavailable until logged in)
@@ -380,10 +464,12 @@ class _AniListProfileHero extends StatelessWidget {
   const _AniListProfileHero({
     required this.auth,
     required this.onLogIn,
+    required this.onTokenLogIn,
   });
 
   final AniListAuthService auth;
   final VoidCallback? onLogIn;
+  final VoidCallback? onTokenLogIn;
 
   @override
   Widget build(BuildContext context) {
@@ -500,42 +586,63 @@ class _AniListProfileHero extends StatelessWidget {
             ),
             if (!loggedIn)
               Positioned.fill(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                  child: Container(
-                    color: colors.background.withValues(alpha: 0.56),
-                    padding: const EdgeInsets.all(24),
-                    alignment: Alignment.center,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Log in your AniList account to access the features',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: colors.onBackground,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton(
-                          onPressed: onLogIn,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: colors.primary,
-                            foregroundColor: Colors.white,
-                            shape: const StadiumBorder(),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 26,
-                              vertical: 12,
+                child: ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: Container(
+                      color: colors.background.withValues(alpha: 0.56),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 16,
+                      ),
+                      alignment: Alignment.center,
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Log in your AniList account to access the features',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
                             ),
-                          ),
-                          child: Text(
-                            auth.busy ? 'Connecting...' : 'Log In',
-                            style: const TextStyle(fontWeight: FontWeight.w800),
-                          ),
+                            const SizedBox(height: 12),
+                            FilledButton(
+                              onPressed: onLogIn,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: colors.primary,
+                                foregroundColor: Colors.white,
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 26,
+                                  vertical: 12,
+                                ),
+                              ),
+                              child: Text(
+                                auth.busy ? 'Connecting...' : 'Log In',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: onTokenLogIn,
+                              child: Text(
+                                'Use Access Token',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.onBackground
+                                      .withValues(alpha: 0.8),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -573,20 +680,27 @@ class _OptionPickerRow extends StatelessWidget {
         label,
         style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: colors.tertiary,
+      trailing: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 160),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: colors.tertiary,
+                ),
+              ),
             ),
-          ),
-          const SizedBox(width: 4),
-          Icon(Icons.chevron_right_rounded, color: colors.tertiary),
-        ],
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, color: colors.tertiary),
+          ],
+        ),
       ),
       onTap: !enabled
           ? null

@@ -7,6 +7,7 @@ import '../../data/services/mihon_extension_service.dart';
 import '../../data/services/permission_control_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
+import 'extension_settings_screen.dart';
 
 /// Minimal Extensions screen: engine switch, plugin install, repository
 /// management, and extension install / update / delete controls.
@@ -43,6 +44,8 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   bool _switchingEngine = false;
   final Set<String> _busySources = {};
   final Map<String, double> _sourceProgress = {};
+  final Set<String> _expandedGroups = {};
+  bool _combineSubextensions = true;
 
   @override
   void initState() {
@@ -358,6 +361,12 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
             combinedExtensions
                 .sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
           }
+
+          final groups = service.groupExtensions(
+            combinedExtensions,
+            installedKeys: installedKeys,
+            sortAlphabetically: _searchController.activeSort == 'A–Z',
+          );
 
           final showRepos =
               filter == null || filter == 'All' || filter == 'Repos';
@@ -755,6 +764,24 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                             ),
                           ),
                           IconButton(
+                            tooltip: _combineSubextensions
+                                ? 'Show subextensions separately'
+                                : 'Combine subextensions',
+                            icon: Icon(
+                              _combineSubextensions
+                                  ? Icons.layers_rounded
+                                  : Icons.layers_outlined,
+                              color: _combineSubextensions
+                                  ? colors.primary
+                                  : colors.onBackground,
+                              size: 20,
+                            ),
+                            onPressed: () => setState(
+                              () => _combineSubextensions =
+                                  !_combineSubextensions,
+                            ),
+                          ),
+                          IconButton(
                             tooltip: 'Refresh',
                             icon: Icon(
                               Icons.refresh_rounded,
@@ -792,61 +819,51 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                                 BorderRadius.circular(MangrinSpecs.cardRadius),
                           ),
                           clipBehavior: Clip.antiAlias,
-                          child: Column(
-                            children: [
-                              for (var i = 0;
-                                  i < combinedExtensions.length;
-                                  i++) ...[
-                                if (i > 0)
-                                  Divider(
-                                    height: 1,
-                                    color:
-                                        colors.tertiary.withValues(alpha: 0.14),
-                                  ),
-                                Builder(
-                                  builder: (context) {
-                                    final ext = combinedExtensions[i];
-                                    final key = service.extensionKey(ext);
-                                    final extInstalled =
-                                        service.isSourceInstalled(ext) ||
-                                            installed.contains(ext);
-                                    final busy = _busySources.contains(key);
-                                    final progress = _sourceProgress[key] ??
-                                        service.installProgressFor(ext);
-                                    final isDefault =
-                                        service.defaultExtensionId == key ||
-                                            service.defaultExtensionId ==
-                                                (ext.id ?? ext.name);
-                                    return _ExtensionRow(
-                                      source: ext,
-                                      installed: extInstalled,
-                                      disabled:
-                                          service.isExtensionDisabled(ext),
-                                      isDefault: isDefault,
-                                      hasUpdate: extInstalled &&
-                                          ext.hasUpdate == true,
-                                      busy: busy || progress != null,
-                                      progress: progress,
-                                      onInstallOrUpdate: () =>
-                                          _handleInstallOrUpdate(ext),
-                                      onAction: (act) async {
-                                        if (act == 'disable') {
-                                          await service
-                                              .toggleExtensionDisabled(ext);
-                                          if (mounted) setState(() {});
-                                        } else if (act == 'default') {
-                                          await service.setDefaultExtension(ext);
-                                          if (mounted) setState(() {});
-                                        } else if (act == 'delete') {
-                                          await _uninstallSource(ext);
-                                        }
-                                      },
-                                    );
-                                  },
+                          child: _combineSubextensions
+                              ? Column(
+                                  children: [
+                                    for (var i = 0; i < groups.length; i++) ...[
+                                      if (i > 0)
+                                        Divider(
+                                          height: 1,
+                                          color: colors.tertiary
+                                              .withValues(alpha: 0.14),
+                                        ),
+                                      if (!groups[i].isMulti)
+                                        _buildSingleRow(
+                                          groups[i].primary,
+                                          service,
+                                          installed,
+                                        )
+                                      else
+                                        _buildGroupRow(
+                                          groups[i],
+                                          service,
+                                          installed,
+                                          colors,
+                                        ),
+                                    ],
+                                  ],
+                                )
+                              : Column(
+                                  children: [
+                                    for (var i = 0;
+                                        i < combinedExtensions.length;
+                                        i++) ...[
+                                      if (i > 0)
+                                        Divider(
+                                          height: 1,
+                                          color: colors.tertiary
+                                              .withValues(alpha: 0.14),
+                                        ),
+                                      _buildSingleRow(
+                                        combinedExtensions[i],
+                                        service,
+                                        installed,
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                              ],
-                            ],
-                          ),
                         )
                       else if (!loadingInstalled &&
                           !placeholdersLoading &&
@@ -883,6 +900,167 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
           );
         },
       ),
+    );
+  }
+  Widget _buildSingleRow(
+    Source ext,
+    MihonExtensionService service,
+    List<Source> installed, {
+    bool indent = false,
+  }) {
+    final key = service.extensionKey(ext);
+    final extInstalled =
+        service.isSourceInstalled(ext) || installed.contains(ext);
+    final busy = _busySources.contains(key);
+    final progress = _sourceProgress[key] ?? service.installProgressFor(ext);
+    final isDefault = service.defaultExtensionId == key ||
+        service.defaultExtensionId == (ext.id ?? ext.name);
+    return _ExtensionRow(
+      source: ext,
+      installed: extInstalled,
+      disabled: service.isExtensionDisabled(ext),
+      isDefault: isDefault,
+      hasUpdate: extInstalled && ext.hasUpdate == true,
+      busy: busy || progress != null,
+      progress: progress,
+      indent: indent,
+      onInstallOrUpdate: () => _handleInstallOrUpdate(ext),
+      onSettings: () => ExtensionSettingsScreen.open(
+        context,
+        source: ext,
+        service: service,
+      ),
+      onAction: (act) async {
+        if (act == 'settings') {
+          await ExtensionSettingsScreen.open(
+            context,
+            source: ext,
+            service: service,
+          );
+        } else if (act == 'disable') {
+          await service.toggleExtensionDisabled(ext);
+          if (mounted) setState(() {});
+        } else if (act == 'default') {
+          await service.setDefaultExtension(ext);
+          if (mounted) setState(() {});
+        } else if (act == 'delete') {
+          await _uninstallSource(ext);
+        }
+      },
+    );
+  }
+
+  Widget _buildGroupRow(
+    ExtensionGroup group,
+    MihonExtensionService service,
+    List<Source> installed,
+    MangrinColors colors,
+  ) {
+    final expanded = _expandedGroups.contains(group.key);
+    final langs = group.langs;
+    final langPreview = langs.length <= 3
+        ? langs.join(', ')
+        : '${langs.take(3).join(', ')} +${langs.length - 3}';
+    final summary = <String>[
+      if (langPreview.isNotEmpty) langPreview,
+      if (group.hasInstalled) '${group.installedCount}/${group.sources.length} installed'
+      else '${group.sources.length} sources',
+    ].join(' · ');
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          onTap: () => setState(() {
+            if (!_expandedGroups.add(group.key)) {
+              _expandedGroups.remove(group.key);
+            }
+          }),
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  group.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: colors.onBackground.withValues(
+                      alpha: group.allDisabled ? 0.45 : 1,
+                    ),
+                  ),
+                ),
+              ),
+              if (group.hasUpdate) ...[
+                const SizedBox(width: 6),
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: colors.primary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          subtitle: Text(
+            summary,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: colors.tertiary),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: group.hasInstalled
+                      ? colors.secondary.withValues(alpha: 0.25)
+                      : colors.tertiary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${group.sources.length}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onBackground,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              AnimatedRotation(
+                turns: expanded ? 0.5 : 0.0,
+                duration: const Duration(milliseconds: 200),
+                child: Icon(
+                  Icons.expand_more_rounded,
+                  color: colors.tertiary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: expanded
+              ? Column(
+                  children: [
+                    for (final sub in group.sources) ...[
+                      Divider(
+                        height: 1,
+                        indent: 28,
+                        color: colors.tertiary.withValues(alpha: 0.10),
+                      ),
+                      _buildSingleRow(sub, service, installed, indent: true),
+                    ],
+                  ],
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
     );
   }
 }
@@ -938,7 +1116,9 @@ class _ExtensionRow extends StatelessWidget {
     required this.busy,
     required this.progress,
     required this.onInstallOrUpdate,
+    required this.onSettings,
     required this.onAction,
+    this.indent = false,
   });
 
   final Source source;
@@ -949,7 +1129,9 @@ class _ExtensionRow extends StatelessWidget {
   final bool busy;
   final double? progress;
   final VoidCallback onInstallOrUpdate;
+  final VoidCallback onSettings;
   final ValueChanged<String> onAction;
+  final bool indent;
 
   @override
   Widget build(BuildContext context) {
@@ -963,6 +1145,7 @@ class _ExtensionRow extends StatelessWidget {
     ].join(' · ');
 
     return ListTile(
+      contentPadding: EdgeInsets.only(left: indent ? 28 : 16, right: 8),
       title: Row(
         children: [
           Flexible(
@@ -1034,9 +1217,23 @@ class _ExtensionRow extends StatelessWidget {
                     onPressed: onInstallOrUpdate,
                   ),
                 if (installed)
+                  IconButton(
+                    icon: Icon(
+                      Icons.tune_rounded,
+                      color: colors.onBackground.withValues(alpha: 0.78),
+                      size: 19,
+                    ),
+                    tooltip: 'Extension Settings',
+                    onPressed: onSettings,
+                  ),
+                if (installed)
                   PopupMenuButton<String>(
                     onSelected: onAction,
                     itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'settings',
+                        child: Text('Extension Settings'),
+                      ),
                       PopupMenuItem(
                         value: 'disable',
                         child: Text(disabled ? 'Enable' : 'Disable'),

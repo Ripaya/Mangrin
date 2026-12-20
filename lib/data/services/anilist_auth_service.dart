@@ -200,7 +200,7 @@ class AniListAuthService extends ChangeNotifier {
           .trim();
       if (cid.isEmpty) {
         throw const FormatException(
-          'Enter your AniList Developer Client ID (redirect: mangrin://auth).',
+          'Enter your AniList Developer Client ID (redirect: mangrin://auth/anilist).',
         );
       }
       _clientId = cid;
