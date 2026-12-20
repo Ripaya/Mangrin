@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/constants/app_constants.dart';
+import 'core/crash/crash_guard.dart';
 import 'core/theme/mangrin_theme.dart';
 import 'data/repositories/app_preferences_repository.dart';
 import 'data/repositories/library_repository.dart';
@@ -12,23 +16,69 @@ import 'data/services/mihon_extension_service.dart';
 import 'features/shell/mangrin_shell.dart';
 import 'features/shell/mangrin_shell_scope.dart';
 import 'features/you/app_lock_screen.dart';
+import 'features/you/crash_fallback_screen.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  final library = LibraryRepository();
-  final prefs = AppPreferencesRepository();
-  final anilistAuth = AniListAuthService();
-  await Future.wait([library.load(), prefs.load(), anilistAuth.load()]);
-  runApp(
-    MangrinApp(
-      library: library,
-      prefs: prefs,
-      metadata: MetadataRepository(),
-      newsRepository: NewsRepository(),
-      authenticator: LocalAuthAuthenticator(),
-      anilistAuth: anilistAuth,
-    ),
+  runZonedGuarded(
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      _installCrashHandlers();
+
+      final library = LibraryRepository();
+      final prefs = AppPreferencesRepository();
+      final anilistAuth = AniListAuthService();
+      await Future.wait([library.load(), prefs.load(), anilistAuth.load()]);
+      runApp(
+        MangrinApp(
+          library: library,
+          prefs: prefs,
+          metadata: MetadataRepository(),
+          newsRepository: NewsRepository(),
+          authenticator: LocalAuthAuthenticator(),
+          anilistAuth: anilistAuth,
+        ),
+      );
+    },
+    (error, stack) {
+      CrashGuard.instance.recordCrash(
+        error,
+        stack,
+        context: 'Uncaught async error',
+      );
+    },
   );
+}
+
+void _installCrashHandlers() {
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    if (details.silent) return;
+    CrashGuard.instance.recordCrash(
+      details.exception,
+      details.stack,
+      context: details.context?.toDescription(),
+    );
+  };
+
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    CrashGuard.instance.recordCrash(
+      error,
+      stack,
+      context: 'Uncaught platform error',
+    );
+    return true;
+  };
+
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      CrashGuard.instance.recordCrash(
+        details.exception,
+        details.stack,
+        context: details.context?.toDescription() ?? 'Widget build error',
+      );
+    });
+    return const SizedBox.shrink();
+  };
 }
 
 class MangrinApp extends StatefulWidget {
@@ -56,6 +106,9 @@ class MangrinApp extends StatefulWidget {
 class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
   late bool _unlocked;
   final HomeFilterBridge _filterBridge = HomeFilterBridge();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  late final CrashRouteObserver _crashObserver =
+      CrashRouteObserver(CrashGuard.instance);
   late final AniListAuthService _anilistAuth =
       widget.anilistAuth ?? AniListAuthService();
 
@@ -92,11 +145,35 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
         builder: (context, _) {
           final showLock = widget.prefs.isLockEnabled && !_unlocked;
           return MaterialApp(
+            navigatorKey: _navigatorKey,
+            navigatorObservers: [_crashObserver],
             title: AppConstants.appName,
             debugShowCheckedModeBanner: false,
             themeMode: widget.prefs.themeMode,
             theme: MangrinTheme.light(),
             darkTheme: MangrinTheme.dark(),
+            builder: (context, child) {
+              return ListenableBuilder(
+                listenable: CrashGuard.instance,
+                builder: (context, _) {
+                  final crash = CrashGuard.instance.activeCrash;
+                  return Stack(
+                    children: [
+                      ?child,
+                      if (crash != null)
+                        Positioned.fill(
+                          child: CrashFallbackScreen(
+                            report: crash,
+                            onClose: () => CrashGuard.instance.dismissCrash(
+                              navigator: _navigatorKey.currentState,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              );
+            },
             home: showLock
                 ? AppLockScreen(
                     prefs: widget.prefs,
