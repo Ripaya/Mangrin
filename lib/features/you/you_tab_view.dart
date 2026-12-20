@@ -16,6 +16,7 @@ import 'about_screen.dart';
 import 'accounts_screen.dart';
 import 'data_security_screen.dart';
 import 'extensions_screen.dart';
+import 'mahomi_screen.dart';
 import 'settings_screen.dart';
 
 /// You tab featuring morphed "You" header, deep search across You & sub-screens,
@@ -219,6 +220,8 @@ class _YouTabViewState extends State<YouTabView> {
           library: widget.library,
           anilistAuth: _anilistAuth,
         );
+    // Extensions screen kept intact in repo but disabled while Mahomi is active.
+    // ignore: unused_element
     void openExtensions() => ExtensionsScreen.open(
           context,
           service: _extensionService,
@@ -256,13 +259,13 @@ class _YouTabViewState extends State<YouTabView> {
         title: 'Extensions & Repos',
         section: 'Extensions',
         icon: Icons.extension_outlined,
-        onTap: openExtensions,
+        onTap: () {},
       ),
       _YouSearchItem(
         title: 'Mahomi',
         section: 'Mahomi',
         icon: Icons.auto_awesome_mosaic_outlined,
-        onTap: () {},
+        onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
       ),
       _YouSearchItem(
         title: 'Settings',
@@ -481,19 +484,19 @@ class _YouTabViewState extends State<YouTabView> {
                             colors: colors,
                             icon: Icons.extension_outlined,
                             title: 'Extensions',
-                            enabled: true,
-                            onTap: () => ExtensionsScreen.open(
-                              context,
-                              service: _extensionService,
-                            ),
+                            enabled: false,
+                            onTap: null,
                           ),
                           const SizedBox(height: 12),
                           _YouMenuButton(
                             colors: colors,
                             icon: Icons.auto_awesome_mosaic_outlined,
                             title: 'Mahomi',
-                            enabled: false,
-                            onTap: null,
+                            enabled: true,
+                            onTap: () => MahomiScreen.open(
+                              context,
+                              prefs: widget.prefs,
+                            ),
                           ),
                           const SizedBox(height: 12),
                           _YouMenuButton(

@@ -107,6 +107,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   String _readerDefaultFit = 'fitWidth';
   bool _readerKeepScreenOn = true;
   bool _notificationPrompted = false;
+  bool _mahomiEnabled = true;
   String _defaultCategory = initialDefaultCategory;
   bool _isLoaded = false;
 
@@ -136,8 +137,16 @@ class AppPreferencesRepository extends ChangeNotifier {
   String get readerDefaultFit => _readerDefaultFit;
   bool get readerKeepScreenOn => _readerKeepScreenOn;
   bool get notificationPrompted => _notificationPrompted;
+  bool get mahomiEnabled => _mahomiEnabled;
   String get defaultCategory => _defaultCategory;
   bool get isLoaded => _isLoaded;
+
+  Future<void> setMahomiEnabled(bool value) async {
+    if (_mahomiEnabled == value) return;
+    _mahomiEnabled = value;
+    notifyListeners();
+    await _persistSettings();
+  }
 
   Future<void> setDefaultCategory(String raw) async {
     final trimmed = raw.trim();
@@ -535,6 +544,7 @@ class AppPreferencesRepository extends ChangeNotifier {
       'readerDefaultMode': _readerDefaultMode,
       'readerDefaultFit': _readerDefaultFit,
       'readerKeepScreenOn': _readerKeepScreenOn,
+      'mahomiEnabled': _mahomiEnabled,
       'defaultCategory': _defaultCategory,
       'notificationPrompted': _notificationPrompted,
     };
@@ -586,6 +596,7 @@ class AppPreferencesRepository extends ChangeNotifier {
         readerFits.contains(rawReaderFit) ? rawReaderFit! : 'fitWidth';
     _readerKeepScreenOn = boolean(json['readerKeepScreenOn']) ?? true;
     _notificationPrompted = boolean(json['notificationPrompted']) ?? false;
+    _mahomiEnabled = boolean(json['mahomiEnabled']) ?? true;
     final rawDefCat = str(json['defaultCategory'])?.trim();
     _defaultCategory = (rawDefCat != null && rawDefCat.isNotEmpty)
         ? rawDefCat

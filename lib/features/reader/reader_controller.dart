@@ -48,6 +48,7 @@ class ReaderController extends ChangeNotifier {
     ReaderFitMode initialFitMode = ReaderFitMode.fitWidth,
     this.onChapterChanged,
     this.prefs,
+    this.pageLoader,
   })  : _currentChapterIndex = initialChapterIndex.clamp(
           0,
           chapters.isEmpty ? 0 : chapters.length - 1,
@@ -59,6 +60,7 @@ class ReaderController extends ChangeNotifier {
   final List<DEpisode> chapters;
   final ValueChanged<DEpisode>? onChapterChanged;
   final AppPreferencesRepository? prefs;
+  final Future<List<PageUrl>> Function(DEpisode chapter)? pageLoader;
 
   int _currentChapterIndex;
   int _currentPageIndex = 0;
@@ -102,7 +104,10 @@ class ReaderController extends ChangeNotifier {
 
     try {
       final chapter = chapters[index];
-      final fetched = (await source.methods.getPageList(chapter))
+      final rawPages = pageLoader != null
+          ? await pageLoader!(chapter)
+          : await source.methods.getPageList(chapter);
+      final fetched = rawPages
           .where((p) => p.url.trim().isNotEmpty)
           .toList();
       if (_disposed || token != _loadToken) return;

@@ -1,18 +1,17 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/chapter_utils.dart';
-import '../../core/utils/media_match_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/mahomi_service.dart';
 import '../../data/services/mihon_extension_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
@@ -71,92 +70,30 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   Future<void> _triggerLoadChapters({bool openReaderDirectly = false}) async {
     if (_fetchingChapters) return;
     final scope = MangrinShellScope.maybeOf(context);
-    final extensionService = scope?.extensions ?? _extService;
+    final mahomiEnabled = scope?.prefs?.mahomiEnabled ?? true;
+    if (!mahomiEnabled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Mahomi is turned off')),
+        );
+      }
+      return;
+    }
     setState(() {
       _fetchingChapters = true;
       _chaptersError = false;
     });
     try {
-      await extensionService.initialize();
       final tracked = widget.library.entryFor(widget.media.id);
-      final rawSourceId = tracked?.sourceExtensionId;
-      final preferred = (rawSourceId != null && rawSourceId.isNotEmpty)
-          ? extensionService.sourceById(rawSourceId)
-          : null;
-
-      final candidates = <Source>[];
-      final seen = <String>{};
-      void addCandidate(Source? source) {
-        if (source == null || source.isPlaceholder) return;
-        if (extensionService.isExtensionDisabled(source)) return;
-        final key = extensionService.extensionKey(source);
-        if (!seen.add(key)) return;
-        candidates.add(source);
+      final result = await MahomiService.shared
+          .loadChaptersForMedia(widget.media);
+      final matchedSource = result.source;
+      final chapters = result.chapters;
+      if (chapters.isEmpty) {
+        throw StateError('No chapters returned by Mahomi');
       }
 
-      addCandidate(preferred);
-      addCandidate(extensionService.sourceForFormat(widget.media.format));
-      for (final source in extensionService.allInstalledExtensions) {
-        if (candidates.length >= 5) break;
-        addCandidate(source);
-      }
-
-      if (candidates.isEmpty) {
-        throw StateError('No extension source installed');
-      }
-
-      final targetTitles = <String?>[
-        widget.media.title,
-        widget.media.subtitle,
-        ...widget.media.synonyms,
-      ];
-      final queries = <String>[];
-      void addQuery(String? value) {
-        final text = value?.trim() ?? '';
-        if (text.isEmpty || queries.contains(text)) return;
-        queries.add(text);
-      }
-
-      addQuery(widget.media.title);
-      addQuery(widget.media.subtitle);
-      for (final synonym in widget.media.synonyms.take(2)) {
-        addQuery(synonym);
-      }
-
-      Source? matchedSource;
-      List<DEpisode> chapters = const [];
-      for (final candidate in candidates) {
-        try {
-          DMedia? matchedMedia;
-          for (final query in queries) {
-            final searchRes = await extensionService
-                .searchManga(candidate, query)
-                .timeout(const Duration(seconds: 12));
-            if (searchRes.list.isEmpty) continue;
-            final index =
-                bestMediaMatchIndex(searchRes.list, targetTitles);
-            if (index < 0) continue;
-            matchedMedia = searchRes.list[index];
-            break;
-          }
-          if (matchedMedia == null) continue;
-          final detail = await extensionService
-              .getMangaDetail(candidate, matchedMedia)
-              .timeout(const Duration(seconds: 12));
-          final eps = detail.episodes ?? const [];
-          if (eps.isNotEmpty) {
-            matchedSource = candidate;
-            chapters = eps;
-            break;
-          }
-        } catch (_) {}
-      }
-
-      if (matchedSource == null || chapters.isEmpty) {
-        throw StateError('Title not found in installed extensions');
-      }
-
-      final boundKey = extensionService.extensionKey(matchedSource);
+      final boundKey = matchedSource.id ?? 'mahomi:mangafire';
       final latestTracked = widget.library.entryFor(widget.media.id);
       if (latestTracked != null &&
           latestTracked.sourceExtensionId != boundKey) {
@@ -182,11 +119,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             readKeys: currentTracked?.readChapterKeys ?? const {},
             unreadKeys: currentTracked?.unreadChapterKeys ?? const {},
           ),
-          initialMode:
-              ReaderMode.fromKey(scope?.prefs?.readerDefaultMode),
+          initialMode: ReaderMode.fromKey(scope?.prefs?.readerDefaultMode),
           initialFitMode:
               ReaderFitMode.fromKey(scope?.prefs?.readerDefaultFit),
           prefs: scope?.prefs,
+          pageLoader: MahomiService.shared.getChapterPages,
           onChapterChanged: (ep) {
             final chapterNumber =
                 parseEpisodeNumber(ep, title: widget.media.title);
@@ -217,7 +154,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           source: matchedSource,
           prefs: scope?.prefs,
           anilistAuth: scope?.anilistAuth,
-          extensions: extensionService,
+          extensions: scope?.extensions ?? _extService,
         );
       }
     } catch (e) {
@@ -231,9 +168,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              e is StateError
-                  ? e.message
-                  : 'Unable to load chapters from extensions',
+              e is StateError ? e.message : 'Unable to load chapters via Mahomi',
             ),
           ),
         );

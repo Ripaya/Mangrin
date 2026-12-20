@@ -12,6 +12,7 @@ import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
+import '../../data/services/mahomi_service.dart';
 import '../../data/services/mihon_extension_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../content/stack_category_sheet.dart';
@@ -234,6 +235,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       initialMode: ReaderMode.fromKey(prefs?.readerDefaultMode),
       initialFitMode: ReaderFitMode.fromKey(prefs?.readerDefaultFit),
       prefs: prefs,
+      pageLoader: widget.source?.id == 'mahomi:mangafire'
+          ? MahomiService.shared.getChapterPages
+          : null,
       onChapterChanged: (ep) {
         final chapterNumber =
             parseEpisodeNumber(ep, title: widget.media.title);
