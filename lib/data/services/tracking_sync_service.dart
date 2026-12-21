@@ -389,6 +389,10 @@ class TrackingSyncService {
     if (!chaptersRead.isFinite || chaptersRead <= 0) {
       return const TrackingSyncResult();
     }
+    // Incognito Mode pauses progress, lastReadAt, and external AniList sync.
+    if (prefs?.incognitoMode == true) {
+      return const TrackingSyncResult();
+    }
     final existing = library.entryFor(mediaId);
     if (existing == null) return const TrackingSyncResult();
 
@@ -415,6 +419,7 @@ class TrackingSyncService {
       status: promotesStatus ? ReadingStatus.reading : existing.status,
       readChapterKeys: readKeys,
       unreadChapterKeys: unreadKeys,
+      lastReadAt: DateTime.now(),
     );
     if (!progressed && !promotesStatus) {
       await library.upsertEntry(updated);

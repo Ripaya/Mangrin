@@ -12,7 +12,7 @@ import 'data/repositories/metadata_repository.dart';
 import 'data/repositories/news_repository.dart';
 import 'data/services/anilist_auth_service.dart';
 import 'data/services/app_lock_service.dart';
-import 'data/services/mihon_extension_service.dart';
+import 'data/services/mahomi_service.dart';
 import 'features/shell/mangrin_shell.dart';
 import 'features/shell/mangrin_shell_scope.dart';
 import 'features/you/app_lock_screen.dart';
@@ -28,6 +28,7 @@ Future<void> main() async {
       final prefs = AppPreferencesRepository();
       final anilistAuth = AniListAuthService();
       await Future.wait([library.load(), prefs.load(), anilistAuth.load()]);
+      unawaited(MahomiService.shared.ensureBundleLoaded());
       runApp(
         MangrinApp(
           library: library,
@@ -133,6 +134,8 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused && widget.prefs.isLockEnabled) {
       setState(() => _unlocked = false);
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(MahomiService.shared.checkForBundleUpdateIfDue());
     }
   }
 
@@ -142,7 +145,6 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
       onOpenHomeFilter: _filterBridge.openHomeFilter,
       prefs: widget.prefs,
       anilistAuth: _anilistAuth,
-      extensions: MihonExtensionService.shared,
       child: ListenableBuilder(
         listenable: widget.prefs,
         builder: (context, _) {

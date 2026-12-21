@@ -1,26 +1,34 @@
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/models/media_item.dart';
+import '../../../data/models/promo_banner.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../content/content_detail_screen.dart';
 import '../../content/stack_category_sheet.dart';
 import '../../shell/mangrin_shell_scope.dart';
 import '../../shell/widgets/mangrin_image.dart';
+import '../../stack/widgets/downloads_queue_sheet.dart';
+import '../../you/about_screen.dart';
+import '../../you/mahomi_screen.dart';
+import '../../you/settings_screen.dart';
 
-/// Large sliding banner carousel of recommendations with opaque `+` Stack button,
-/// rating/status/chapters row, and "Show more" description popup.
+/// Large sliding banner carousel of recommendations plus optional custom repo
+/// banners with declarative, allowlisted tap actions.
 class HomeBannerCarousel extends StatefulWidget {
   const HomeBannerCarousel({
     super.key,
     required this.items,
     required this.library,
+    this.promoBanners = const [],
   });
 
   final List<MediaItem> items;
   final LibraryRepository library;
+  final List<PromoBanner> promoBanners;
 
   @override
   State<HomeBannerCarousel> createState() => _HomeBannerCarouselState();
@@ -102,11 +110,81 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
     );
   }
 
+  Future<void> _executeBannerAction(BannerAction? action) async {
+    if (action == null || !action.isAllowed || !mounted) return;
+    final scope = MangrinShellScope.maybeOf(context);
+    switch (action.type) {
+      case BannerActionType.openScreen:
+        switch (action.target?.toLowerCase()) {
+          case 'mahomi':
+            if (scope?.prefs != null) {
+              await MahomiScreen.open(context, prefs: scope!.prefs!);
+            }
+          case 'settings':
+            if (scope?.prefs != null) {
+              await SettingsScreen.open(context, prefs: scope!.prefs!);
+            }
+          case 'about':
+            await AboutScreen.open(context);
+          default:
+            break;
+        }
+      case BannerActionType.openTool:
+        switch (action.target?.toLowerCase()) {
+          case 'downloads':
+            await DownloadsQueueSheet.show(
+              context,
+              library: widget.library,
+              prefs: scope?.prefs,
+            );
+          case 'incognito_toggle':
+            if (scope?.prefs != null) {
+              await scope!.prefs!
+                  .setIncognitoMode(!scope.prefs!.incognitoMode);
+            }
+          case 'downloaded_only_toggle':
+            if (scope?.prefs != null) {
+              await scope!.prefs!
+                  .setDownloadedOnlyMode(!scope.prefs!.downloadedOnlyMode);
+            }
+        }
+      case BannerActionType.openContent:
+        final id = action.target;
+        if (id == null) return;
+        final found = widget.library.entryFor(id)?.media ??
+            widget.items.where((m) => m.id == id).firstOrNull;
+        if (found != null) {
+          await ContentDetailScreen.open(
+            context,
+            media: found,
+            library: widget.library,
+          );
+        }
+      case BannerActionType.openSearch:
+        final g = action.params['genre']?.toString();
+        final t = action.params['tag']?.toString();
+        scope?.onOpenHomeFilter(genre: g, tag: t);
+      case BannerActionType.openUrl:
+        final uri = Uri.tryParse(action.target ?? '');
+        if (uri != null) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        }
+      case BannerActionType.chain:
+        for (final step in action.steps) {
+          await _executeBannerAction(step);
+        }
+      case BannerActionType.unknown:
+        break;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final scope = MangrinShellScope.maybeOf(context);
-    if (widget.items.isEmpty) {
+    final promos = widget.promoBanners.where((b) => b.isValid).toList();
+    final totalCount = promos.length + widget.items.length;
+    if (totalCount == 0) {
       return const SizedBox.shrink();
     }
 
@@ -117,10 +195,104 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
           height: 292,
           child: PageView.builder(
             controller: _controller,
-            itemCount: widget.items.length,
+            itemCount: totalCount,
             onPageChanged: (i) => setState(() => _activeIndex = i),
             itemBuilder: (context, index) {
-              final item = widget.items[index];
+              if (index < promos.length) {
+                final promo = promos[index];
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(28),
+                    child: Material(
+                      color: colors.surfaceElevated,
+                      child: InkWell(
+                        onTap: () => _executeBannerAction(promo.action),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            MangrinNetworkImage(
+                              url: promo.imageUrl,
+                              fit: BoxFit.cover,
+                              fallbackColor: colors.surfaceElevated,
+                            ),
+                            Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.black.withValues(alpha: 0.12),
+                                    Colors.black.withValues(alpha: 0.85),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (promo.badge != null && promo.badge!.isNotEmpty)
+                              Positioned(
+                                top: 14,
+                                left: 14,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.secondary,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    promo.badge!,
+                                    style: const TextStyle(
+                                      color: Colors.black,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              left: 18,
+                              right: 18,
+                              bottom: 18,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    promo.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  if (promo.subtitle != null &&
+                                      promo.subtitle!.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      promo.subtitle!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              final item = widget.items[index - promos.length];
               final bgImage =
                   (item.bannerUrl != null && item.bannerUrl!.isNotEmpty)
                       ? item.bannerUrl!
@@ -181,7 +353,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                       library: widget.library,
                                       prefs: scope?.prefs,
                                       anilistAuth: scope?.anilistAuth,
-                                      extensions: scope?.extensions,
                                     ),
                                     customBorder: const CircleBorder(),
                                     child: SizedBox(
@@ -286,12 +457,12 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
             },
           ),
         ),
-        if (widget.items.length > 1) ...[
+        if (totalCount > 1) ...[
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: List.generate(
-              widget.items.length.clamp(0, 8),
+              totalCount.clamp(0, 10),
               (index) {
                 final selected = index == _activeIndex;
                 return AnimatedContainer(

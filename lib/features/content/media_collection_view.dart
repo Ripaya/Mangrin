@@ -63,6 +63,8 @@ class MediaCollectionView extends StatelessWidget {
         );
 
       case ContentViewLayout.grid:
+      case ContentViewLayout.compactGrid:
+      case ContentViewLayout.coverOnlyGrid:
         return GridView.builder(
           shrinkWrap: shrinkWrap,
           physics: shrinkWrap
@@ -70,9 +72,11 @@ class MediaCollectionView extends StatelessWidget {
               : const BouncingScrollPhysics(),
           padding: EdgeInsets.zero,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: gridColumns.clamp(2, 4),
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
+            crossAxisCount: layout == ContentViewLayout.compactGrid
+                ? (gridColumns + 1).clamp(3, 5)
+                : gridColumns.clamp(2, 4),
+            mainAxisSpacing: layout == ContentViewLayout.compactGrid ? 8 : 12,
+            crossAxisSpacing: layout == ContentViewLayout.compactGrid ? 8 : 12,
             childAspectRatio: 0.68,
           ),
           itemCount: items.length,
@@ -90,20 +94,31 @@ class MediaCollectionView extends StatelessWidget {
   }
 }
 
-/// Same `List` / `Cards` / `Grid` renderer for tracked `Stack` entries.
+/// Same `List` / `Cards` / `Grid` / `Compact Grid` / `Cover Grid` renderer
+/// for tracked `Stack` entries, supporting multi-select and cover badges.
 class TrackedCollectionView extends StatelessWidget {
   const TrackedCollectionView({
     super.key,
     required this.entries,
     required this.layout,
     required this.onTapEntry,
+    this.onLongPressEntry,
+    this.selectedIds = const {},
     this.gridColumns = 3,
+    this.showUnreadBadges = false,
+    this.showDownloadedBadges = false,
+    this.showLanguageBadges = false,
   });
 
   final List<TrackedEntry> entries;
   final ContentViewLayout layout;
   final ValueChanged<TrackedEntry> onTapEntry;
+  final ValueChanged<TrackedEntry>? onLongPressEntry;
+  final Set<String> selectedIds;
   final int gridColumns;
+  final bool showUnreadBadges;
+  final bool showDownloadedBadges;
+  final bool showLanguageBadges;
 
   @override
   Widget build(BuildContext context) {
@@ -116,7 +131,13 @@ class TrackedCollectionView extends StatelessWidget {
           separatorBuilder: (_, _) => const SizedBox(height: 12),
           itemBuilder: (context, i) => _TrackedRowCard(
             entry: entries[i],
+            selected: selectedIds.contains(entries[i].id),
             onTap: () => onTapEntry(entries[i]),
+            onLongPress: onLongPressEntry == null
+                ? null
+                : () => onLongPressEntry!(entries[i]),
+            showUnreadBadges: showUnreadBadges,
+            showDownloadedBadges: showDownloadedBadges,
           ),
         );
 
@@ -126,22 +147,39 @@ class TrackedCollectionView extends StatelessWidget {
           separatorBuilder: (_, _) => const SizedBox(height: 14),
           itemBuilder: (context, i) => _TrackedEditorialCard(
             entry: entries[i],
+            selected: selectedIds.contains(entries[i].id),
             onTap: () => onTapEntry(entries[i]),
+            onLongPress: onLongPressEntry == null
+                ? null
+                : () => onLongPressEntry!(entries[i]),
           ),
         );
 
       case ContentViewLayout.grid:
+      case ContentViewLayout.compactGrid:
+      case ContentViewLayout.coverOnlyGrid:
+        final isCompact = layout == ContentViewLayout.compactGrid;
+        final isCoverOnly = layout == ContentViewLayout.coverOnlyGrid;
         return SliverGrid.builder(
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: gridColumns.clamp(2, 4),
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
+            crossAxisCount:
+                isCompact ? (gridColumns + 1).clamp(3, 6) : gridColumns.clamp(2, 6),
+            mainAxisSpacing: isCompact ? 8 : 12,
+            crossAxisSpacing: isCompact ? 8 : 12,
             childAspectRatio: 0.68,
           ),
           itemCount: entries.length,
           itemBuilder: (context, i) => _TrackedGridTile(
             entry: entries[i],
+            selected: selectedIds.contains(entries[i].id),
+            coverOnly: isCoverOnly,
+            showUnreadBadges: showUnreadBadges,
+            showDownloadedBadges: showDownloadedBadges,
+            showLanguageBadges: showLanguageBadges,
             onTap: () => onTapEntry(entries[i]),
+            onLongPress: onLongPressEntry == null
+                ? null
+                : () => onLongPressEntry!(entries[i]),
           ),
         );
     }
@@ -434,10 +472,18 @@ class _TrackedRowCard extends StatelessWidget {
   const _TrackedRowCard({
     required this.entry,
     required this.onTap,
+    this.onLongPress,
+    this.selected = false,
+    this.showUnreadBadges = false,
+    this.showDownloadedBadges = false,
   });
 
   final TrackedEntry entry;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool selected;
+  final bool showUnreadBadges;
+  final bool showDownloadedBadges;
 
   @override
   Widget build(BuildContext context) {
@@ -445,12 +491,20 @@ class _TrackedRowCard extends StatelessWidget {
     final media = entry.media;
     final total = media.totalChapters;
     final progress = entry.progressFraction;
+    final dlCount = entry.downloadedChapterKeys.length;
+    final unread = entry.unreadCount ??
+        (total != null && total > 0
+            ? (total - entry.chaptersRead).round().clamp(0, 9999)
+            : 0);
 
     return Material(
-      color: colors.surfaceElevated,
+      color: selected
+          ? colors.primary.withValues(alpha: 0.16)
+          : colors.surfaceElevated,
       borderRadius: BorderRadius.circular(24),
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(24),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -491,6 +545,18 @@ class _TrackedRowCard extends StatelessWidget {
                             color: colors.tertiary,
                           ),
                         ),
+                        if (showUnreadBadges && unread > 0)
+                          _MiniBadge(
+                            label: '$unread',
+                            bg: colors.primary,
+                            fg: Colors.white,
+                          ),
+                        if (showDownloadedBadges && dlCount > 0)
+                          _MiniBadge(
+                            label: '↓$dlCount',
+                            bg: colors.secondary,
+                            fg: Colors.black,
+                          ),
                       ],
                     ),
                     const SizedBox(height: 5),
@@ -544,10 +610,14 @@ class _TrackedEditorialCard extends StatelessWidget {
   const _TrackedEditorialCard({
     required this.entry,
     required this.onTap,
+    this.onLongPress,
+    this.selected = false,
   });
 
   final TrackedEntry entry;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -560,10 +630,18 @@ class _TrackedEditorialCard extends StatelessWidget {
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
-      child: Material(
-        color: colors.surfaceElevated,
-        child: InkWell(
-          onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          border: selected
+              ? Border.all(color: colors.primary, width: 2.5)
+              : null,
+        ),
+        child: Material(
+          color: colors.surfaceElevated,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
           child: SizedBox(
             height: 164,
             child: Stack(
@@ -621,6 +699,7 @@ class _TrackedEditorialCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -629,78 +708,183 @@ class _TrackedGridTile extends StatelessWidget {
   const _TrackedGridTile({
     required this.entry,
     required this.onTap,
+    this.onLongPress,
+    this.selected = false,
+    this.coverOnly = false,
+    this.showUnreadBadges = false,
+    this.showDownloadedBadges = false,
+    this.showLanguageBadges = false,
   });
 
   final TrackedEntry entry;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool selected;
+  final bool coverOnly;
+  final bool showUnreadBadges;
+  final bool showDownloadedBadges;
+  final bool showLanguageBadges;
 
   @override
   Widget build(BuildContext context) {
     final media = entry.media;
     final total = media.totalChapters;
     final colors = MangrinColors.of(context);
+    final dlCount = entry.downloadedChapterKeys.length;
+    final unread = entry.unreadCount ??
+        (total != null && total > 0
+            ? (total - entry.chaptersRead).round().clamp(0, 9999)
+            : 0);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
-      child: Material(
-        color: colors.surfaceElevated,
-        child: InkWell(
-          onTap: onTap,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (media.coverUrl != null && media.coverUrl!.isNotEmpty)
-                Image.network(
-                  media.coverUrl!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                ),
-              Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.center,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withValues(alpha: 0.90),
-                    ],
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          border: selected
+              ? Border.all(color: colors.primary, width: 2.5)
+              : null,
+        ),
+        child: Material(
+          color: colors.surfaceElevated,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (media.coverUrl != null && media.coverUrl!.isNotEmpty)
+                  Image.network(
+                    media.coverUrl!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
-                ),
-              ),
-              Positioned(
-                left: 10,
-                right: 10,
-                bottom: 10,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      media.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        height: 1.15,
+                if (!coverOnly)
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.center,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.90),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      total != null
-                          ? 'Ch. ${entry.chaptersRead} / $total'
-                          : 'Ch. ${entry.chaptersRead}',
-                      style: TextStyle(
-                        color: colors.secondary,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                      ),
+                  ),
+                if (showUnreadBadges && unread > 0 ||
+                    showDownloadedBadges && dlCount > 0 ||
+                    showLanguageBadges &&
+                        entry.preferredLanguage != null &&
+                        entry.preferredLanguage!.isNotEmpty)
+                  Positioned(
+                    top: 7,
+                    left: 7,
+                    right: 7,
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        if (showUnreadBadges && unread > 0)
+                          _MiniBadge(
+                            label: '$unread',
+                            bg: colors.primary,
+                            fg: Colors.white,
+                          ),
+                        if (showDownloadedBadges && dlCount > 0)
+                          _MiniBadge(
+                            label: '↓$dlCount',
+                            bg: colors.secondary,
+                            fg: Colors.black,
+                          ),
+                        if (showLanguageBadges &&
+                            entry.preferredLanguage != null &&
+                            entry.preferredLanguage!.isNotEmpty)
+                          _MiniBadge(
+                            label: entry.preferredLanguage!.toUpperCase(),
+                            bg: Colors.black.withValues(alpha: 0.72),
+                            fg: Colors.white,
+                          ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-            ],
+                  ),
+                if (selected)
+                  Positioned(
+                    top: 7,
+                    right: 7,
+                    child: Icon(
+                      Icons.check_circle_rounded,
+                      color: colors.primary,
+                      size: 22,
+                    ),
+                  ),
+                if (!coverOnly)
+                  Positioned(
+                    left: 10,
+                    right: 10,
+                    bottom: 10,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          media.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            height: 1.15,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          total != null
+                              ? 'Ch. ${entry.chaptersRead} / $total'
+                              : 'Ch. ${entry.chaptersRead}',
+                          style: TextStyle(
+                            color: colors.secondary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniBadge extends StatelessWidget {
+  const _MiniBadge({
+    required this.label,
+    required this.bg,
+    required this.fg,
+  });
+
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: fg,
         ),
       ),
     );

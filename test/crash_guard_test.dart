@@ -19,7 +19,7 @@ void main() {
     expect(guard.activeCrash!.error, isA<StateError>());
 
     final text = guard.activeCrash!.toFormattedText();
-    expect(text, contains('0.1.2-alpha'));
+    expect(text, contains('0.1.3-alpha'));
     expect(text, contains('Boom'));
     expect(text, contains('During test'));
 

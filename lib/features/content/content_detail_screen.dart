@@ -1,21 +1,20 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/chapter_utils.dart';
-import '../../core/utils/media_match_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/library_repository.dart';
-import '../../data/services/mihon_extension_service.dart';
+import '../../data/services/mahomi_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
+import '../reader/models/reader_settings.dart';
 import '../reader/reader_controller.dart';
 import '../reader/reader_screen.dart';
 import '../shell/mangrin_shell_scope.dart';
@@ -66,97 +65,50 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   double _pullUpProgress = 0.0;
   bool _fetchingChapters = false;
   bool _chaptersError = false;
-  final MihonExtensionService _extService = MihonExtensionService.shared;
 
-  Future<void> _triggerLoadChapters({bool openReaderDirectly = false}) async {
+  Future<void> _triggerLoadChapters({
+    bool openReaderDirectly = false,
+    String? overrideLanguage,
+    String? forcedMatchedId,
+    String? forcedMatchedUrl,
+    String? forcedMatchedSlug,
+    String? forcedMatchedTitle,
+  }) async {
     if (_fetchingChapters) return;
     final scope = MangrinShellScope.maybeOf(context);
-    final extensionService = scope?.extensions ?? _extService;
+    final prefs = scope?.prefs;
+    final mahomiEnabled = prefs?.mahomiEnabled ?? true;
+    if (!mahomiEnabled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Mahomi is turned off')),
+        );
+      }
+      return;
+    }
     setState(() {
       _fetchingChapters = true;
       _chaptersError = false;
     });
     try {
-      await extensionService.initialize();
       final tracked = widget.library.entryFor(widget.media.id);
-      final rawSourceId = tracked?.sourceExtensionId;
-      final preferred = (rawSourceId != null && rawSourceId.isNotEmpty)
-          ? extensionService.sourceById(rawSourceId)
-          : null;
-
-      final candidates = <Source>[];
-      final seen = <String>{};
-      void addCandidate(Source? source) {
-        if (source == null || source.isPlaceholder) return;
-        if (extensionService.isExtensionDisabled(source)) return;
-        final key = extensionService.extensionKey(source);
-        if (!seen.add(key)) return;
-        candidates.add(source);
+      final result = await MahomiService.shared.loadChaptersForMedia(
+        widget.media,
+        overrideLanguage: overrideLanguage ?? tracked?.preferredLanguage,
+        preferredScanlator: tracked?.preferredScanlator,
+        forcedMatchedId: forcedMatchedId,
+        forcedMatchedUrl: forcedMatchedUrl,
+        forcedMatchedSlug: forcedMatchedSlug,
+        forcedMatchedTitle: forcedMatchedTitle,
+        prefs: prefs,
+      );
+      final matchedSource = result.source;
+      final chapters = result.chapters;
+      if (chapters.isEmpty) {
+        throw StateError('No chapters returned by Mahomi');
       }
 
-      addCandidate(preferred);
-      addCandidate(extensionService.sourceForFormat(widget.media.format));
-      for (final source in extensionService.allInstalledExtensions) {
-        if (candidates.length >= 5) break;
-        addCandidate(source);
-      }
-
-      if (candidates.isEmpty) {
-        throw StateError('No extension source installed');
-      }
-
-      final targetTitles = <String?>[
-        widget.media.title,
-        widget.media.subtitle,
-        ...widget.media.synonyms,
-      ];
-      final queries = <String>[];
-      void addQuery(String? value) {
-        final text = value?.trim() ?? '';
-        if (text.isEmpty || queries.contains(text)) return;
-        queries.add(text);
-      }
-
-      addQuery(widget.media.title);
-      addQuery(widget.media.subtitle);
-      for (final synonym in widget.media.synonyms.take(2)) {
-        addQuery(synonym);
-      }
-
-      Source? matchedSource;
-      List<DEpisode> chapters = const [];
-      for (final candidate in candidates) {
-        try {
-          DMedia? matchedMedia;
-          for (final query in queries) {
-            final searchRes = await extensionService
-                .searchManga(candidate, query)
-                .timeout(const Duration(seconds: 12));
-            if (searchRes.list.isEmpty) continue;
-            final index =
-                bestMediaMatchIndex(searchRes.list, targetTitles);
-            if (index < 0) continue;
-            matchedMedia = searchRes.list[index];
-            break;
-          }
-          if (matchedMedia == null) continue;
-          final detail = await extensionService
-              .getMangaDetail(candidate, matchedMedia)
-              .timeout(const Duration(seconds: 12));
-          final eps = detail.episodes ?? const [];
-          if (eps.isNotEmpty) {
-            matchedSource = candidate;
-            chapters = eps;
-            break;
-          }
-        } catch (_) {}
-      }
-
-      if (matchedSource == null || chapters.isEmpty) {
-        throw StateError('Title not found in installed extensions');
-      }
-
-      final boundKey = extensionService.extensionKey(matchedSource);
+      final boundKey = matchedSource.id ?? 'mahomi:mangafire';
       final latestTracked = widget.library.entryFor(widget.media.id);
       if (latestTracked != null &&
           latestTracked.sourceExtensionId != boundKey) {
@@ -173,20 +125,34 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       if (openReaderDirectly) {
         final currentTracked =
             widget.library.entryFor(widget.media.id) ?? tracked;
+        // Canonical ascending order so Prev/Next arrows always match direction.
+        final ordered = [...chapters]..sort((a, b) {
+            final na = parseEpisodeNumber(a, title: widget.media.title) ?? 0;
+            final nb = parseEpisodeNumber(b, title: widget.media.title) ?? 0;
+            return na.compareTo(nb);
+          });
+        final baseSettings = prefs?.readerSettings ?? const ReaderSettings();
+        final effectiveSettings = currentTracked?.perSeriesReaderSettings != null
+            ? ReaderSettings.fromJson(
+                currentTracked!.perSeriesReaderSettings,
+                fallback: baseSettings,
+              )
+            : baseSettings;
         final ctrl = ReaderController(
           source: matchedSource,
-          chapters: chapters,
+          chapters: ordered,
           initialChapterIndex: nextUnreadChapterIndex(
-            chapters,
+            ordered,
             currentTracked?.chaptersRead ?? 0,
             readKeys: currentTracked?.readChapterKeys ?? const {},
             unreadKeys: currentTracked?.unreadChapterKeys ?? const {},
           ),
-          initialMode:
-              ReaderMode.fromKey(scope?.prefs?.readerDefaultMode),
-          initialFitMode:
-              ReaderFitMode.fromKey(scope?.prefs?.readerDefaultFit),
-          prefs: scope?.prefs,
+          initialSettings: effectiveSettings,
+          hasSeriesOverride: currentTracked?.perSeriesReaderSettings != null,
+          mediaId: widget.media.id,
+          library: widget.library,
+          prefs: prefs,
+          pageLoader: MahomiService.shared.getChapterPages,
           onChapterChanged: (ep) {
             final chapterNumber =
                 parseEpisodeNumber(ep, title: widget.media.title);
@@ -197,7 +163,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                 chaptersRead: chapterNumber,
                 chapterKey: chapterKey(ep),
                 library: widget.library,
-                prefs: scope?.prefs,
+                prefs: prefs,
                 anilistAuth: scope?.anilistAuth,
               ),
             );
@@ -215,11 +181,102 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           library: widget.library,
           chapters: chapters,
           source: matchedSource,
-          prefs: scope?.prefs,
+          prefs: prefs,
           anilistAuth: scope?.anilistAuth,
-          extensions: extensionService,
+          activeLanguage: result.language,
+          availableLanguages: result.availableLanguages,
+          scanlators: result.scanlators,
+          matchedId: result.matchedId,
         );
       }
+    } on MahomiChallengeException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _fetchingChapters = false;
+        _chaptersError = true;
+        _pullUpProgress = 0.0;
+      });
+      final openWv = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cloudflare / Bot Check'),
+          content: Text(e.message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Open WebView'),
+            ),
+          ],
+        ),
+      );
+      if (openWv == true) {
+        final ok = await MahomiService.shared.solveChallengeForSource(e.sourceId);
+        if (ok && mounted) {
+          await _triggerLoadChapters(
+            openReaderDirectly: openReaderDirectly,
+            overrideLanguage: overrideLanguage,
+            forcedMatchedId: forcedMatchedId,
+            forcedMatchedUrl: forcedMatchedUrl,
+            forcedMatchedSlug: forcedMatchedSlug,
+            forcedMatchedTitle: forcedMatchedTitle,
+          );
+        }
+      }
+    } on MahomiLanguageUnavailableException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _fetchingChapters = false;
+        _chaptersError = false;
+        _pullUpProgress = 0.0;
+      });
+      if (e.availableLanguages.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+        return;
+      }
+      final picked = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: Text(
+                  'No "${e.requestedLanguage.toUpperCase()}" chapters. Choose language:',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              for (final code in e.availableLanguages)
+                ListTile(
+                  title: Text(
+                    MahomiService.knownLanguages[code] ?? code.toUpperCase(),
+                  ),
+                  onTap: () => Navigator.of(ctx).pop(code),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (picked == null || !mounted) return;
+      final existing = widget.library.entryFor(widget.media.id);
+      if (existing != null) {
+        await widget.library.upsertEntry(
+          existing.copyWith(preferredLanguage: picked),
+        );
+      }
+      await _triggerLoadChapters(
+        openReaderDirectly: openReaderDirectly,
+        overrideLanguage: picked,
+        forcedMatchedId: e.matchedId,
+        forcedMatchedUrl: e.matchedUrl,
+        forcedMatchedSlug: e.matchedSlug,
+        forcedMatchedTitle: e.matchedTitle,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -227,18 +284,144 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         _chaptersError = true;
         _pullUpProgress = 0.0;
       });
-      if (openReaderDirectly) {
+      final msg = e is StateError ? e.message : 'Unable to load chapters';
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              e is StateError
-                  ? e.message
-                  : 'Unable to load chapters from extensions',
+            content: Text(msg),
+            action: SnackBarAction(
+              label: 'Pick Match',
+              onPressed: () =>
+                  _openManualMatchPicker(openReaderDirectly: openReaderDirectly),
             ),
           ),
         );
       }
     }
+  }
+
+  Future<void> _openManualMatchPicker({bool openReaderDirectly = false}) async {
+    final queryCtrl = TextEditingController(text: widget.media.title);
+    var loading = true;
+    var candidates = <MahomiSearchCandidate>[];
+    String? err;
+
+    Future<void> search(StateSetter setModalState) async {
+      setModalState(() {
+        loading = true;
+        err = null;
+      });
+      try {
+        final list = await MahomiService.shared.searchCandidatesForMedia(
+          widget.media,
+          customQuery: queryCtrl.text.trim(),
+        );
+        setModalState(() {
+          candidates = list;
+          loading = false;
+        });
+      } catch (e) {
+        setModalState(() {
+          err = e.toString();
+          loading = false;
+        });
+      }
+    }
+
+    final chosen = await showModalBottomSheet<MahomiSearchCandidate>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          if (loading && candidates.isEmpty && err == null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              search(setModalState);
+            });
+          }
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              16 + MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: queryCtrl,
+                        decoration: const InputDecoration(
+                          hintText: 'Search title manually...',
+                        ),
+                        onSubmitted: (_) => search(setModalState),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      icon: const Icon(Icons.search_rounded),
+                      onPressed: () => search(setModalState),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (loading)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: CircularProgressIndicator(),
+                  )
+                else if (err != null)
+                  Text(err!)
+                else if (candidates.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text('No matching titles found.'),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 340),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: candidates.length,
+                      itemBuilder: (_, i) {
+                        final c = candidates[i];
+                        return ListTile(
+                          title: Text(
+                            c.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            [
+                              'Match ${c.score}%',
+                              if (c.year != null) '${c.year}',
+                              if (c.latestChapter != null)
+                                'Ch. ${c.latestChapter}',
+                            ].join(' • '),
+                          ),
+                          onTap: () => Navigator.of(ctx).pop(c),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    queryCtrl.dispose();
+    if (chosen == null || !mounted) return;
+    await _triggerLoadChapters(
+      openReaderDirectly: openReaderDirectly,
+      forcedMatchedId: chosen.id,
+      forcedMatchedUrl: chosen.url,
+      forcedMatchedSlug: chosen.slug,
+      forcedMatchedTitle: chosen.title,
+    );
   }
 
   @override
@@ -331,7 +514,6 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         library: widget.library,
         prefs: scope?.prefs,
         anilistAuth: scope?.anilistAuth,
-        extensions: scope?.extensions ?? _extService,
       );
       return;
     }
@@ -343,7 +525,6 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       showOpenDetailButton: false,
       prefs: scope?.prefs,
       anilistAuth: scope?.anilistAuth,
-      extensions: scope?.extensions ?? _extService,
     );
   }
 

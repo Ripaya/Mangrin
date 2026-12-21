@@ -1,11 +1,11 @@
-/// Application-wide constants for Mangrin `0.1.2-alpha`.
+/// Application-wide constants for Mangrin `0.1.3-alpha`.
 class AppConstants {
   const AppConstants._();
 
   static const String appName = 'Mangrin';
   static const String appId = 'manga.grin';
-  static const String appVersion = '0.1.2-alpha';
-  static const String userAgent = 'Mangrin/0.1.2-alpha (Android; Flutter)';
+  static const String appVersion = '0.1.3-alpha';
+  static const String userAgent = 'Mangrin/0.1.3-alpha (Android; Flutter)';
 
   static const String anilistGraphqlUrl = 'https://graphql.anilist.co';
   static const String anilistAuthUrl =
@@ -17,6 +17,12 @@ class AppConstants {
   static const String malNewsRssUrl = 'https://myanimelist.net/rss/news.xml';
   static const String malFeaturedRssUrl =
       'https://myanimelist.net/rss/featured.xml';
+
+  // Google Drive single-file Mahomi bundle (public Viewer share link).
+  static const String mahomiBundleDriveFileId =
+      '1zRJ99nWT2T4hpbkJnJwyw9gSMPzJkWB8';
+  static const String mahomiBundleResourceKey = '';
+  static const Duration mahomiBundleCheckInterval = Duration(minutes: 15);
 
   static const String libraryStorageKey = 'mangrin_library_v1';
   static const String libraryRecoveryKey = 'mangrin_library_recovery_v1';
