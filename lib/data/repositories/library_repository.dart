@@ -167,6 +167,7 @@ class LibraryRepository extends ChangeNotifier {
       status: status,
       chaptersRead: chaptersRead.toDouble(),
       updatedAt: DateTime.now(),
+      addedAt: DateTime.now(),
       customTags: customTags,
     );
     _entries = [entry, ..._entries];
@@ -228,6 +229,83 @@ class LibraryRepository extends ChangeNotifier {
 
   Future<void> removeEntry(String mediaId) async {
     _entries = _entries.where((e) => e.id != mediaId).toList();
+    notifyListeners();
+    await _persistLibrary();
+  }
+
+  Future<void> renameCustomCategory(String oldName, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty || oldName == trimmed) return;
+    _customCategories = _customCategories
+        .map((c) => c == oldName ? trimmed : c)
+        .toSet()
+        .toList();
+    _entries = _entries.map((entry) {
+      if (!entry.customTags.contains(oldName)) return entry;
+      final next = entry.customTags
+          .map((t) => t == oldName ? trimmed : t)
+          .toSet()
+          .toList();
+      return entry.copyWith(customTags: next);
+    }).toList();
+    notifyListeners();
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setStringList(
+      AppConstants.customCategoriesKey,
+      _customCategories,
+    );
+    await _persistLibrary();
+  }
+
+  Future<void> deleteCustomCategory(String name) async {
+    _customCategories = _customCategories.where((c) => c != name).toList();
+    _entries = _entries.map((entry) {
+      if (!entry.customTags.contains(name)) return entry;
+      return entry.copyWith(
+        customTags: entry.customTags.where((t) => t != name).toList(),
+      );
+    }).toList();
+    notifyListeners();
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setStringList(
+      AppConstants.customCategoriesKey,
+      _customCategories,
+    );
+    await _persistLibrary();
+  }
+
+  Future<void> bulkChangeCategory(Set<String> mediaIds, String category) async {
+    if (mediaIds.isEmpty) return;
+    await addCustomCategory(category);
+    final now = DateTime.now();
+    _entries = _entries.map((entry) {
+      if (!mediaIds.contains(entry.id)) return entry;
+      final next = entry.customTags.contains(category)
+          ? entry.customTags
+          : [...entry.customTags, category];
+      return entry.copyWith(customTags: next, updatedAt: now);
+    }).toList();
+    notifyListeners();
+    await _persistLibrary();
+  }
+
+  Future<void> bulkChangeStatus(
+    Set<String> mediaIds,
+    ReadingStatus status,
+  ) async {
+    if (mediaIds.isEmpty) return;
+    final now = DateTime.now();
+    _entries = _entries.map((entry) {
+      if (!mediaIds.contains(entry.id)) return entry;
+      return entry.copyWith(status: status, updatedAt: now);
+    }).toList();
+    notifyListeners();
+    await _persistLibrary();
+  }
+
+  Future<void> bulkRemove(Set<String> mediaIds) async {
+    if (mediaIds.isEmpty) return;
+    _entries = _entries.where((e) => !mediaIds.contains(e.id)).toList();
     notifyListeners();
     await _persistLibrary();
   }

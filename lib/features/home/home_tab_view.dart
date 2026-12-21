@@ -12,10 +12,12 @@ import '../../data/models/media_format.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/media_update_event.dart';
 import '../../data/models/news_item.dart';
+import '../../data/models/promo_banner.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
+import '../../data/services/mahomi_service.dart';
 import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -57,11 +59,13 @@ class _HomeTabViewState extends State<HomeTabView> {
   String? _error;
 
   List<MediaItem> _carouselItems = const [];
+  List<PromoBanner> _promoBanners = const [];
   List<MediaItem> _top50 = const [];
   List<MediaItem> _famous = const [];
   List<MediaItem> _best = const [];
   List<MediaItem> _newItems = const [];
   List<NewsItem> _newsFeed = const [];
+  int _refreshCycle = 0;
   final List<MediaUpdateEvent> _updateEvents = [];
 
   void _collectMetadataDiffs(List<MediaItem> fetchedItems) {
@@ -342,35 +346,44 @@ class _HomeTabViewState extends State<HomeTabView> {
         _loading = false;
       });
 
+      if (forceRefresh) _refreshCycle++;
       final wave2 = await Future.wait([
         widget.metadata
-            .fetchSorted(
+            .fetchDailyRotated(
               sort: const ['POPULARITY_DESC'],
               perPage: 12,
+              rotationOffset: _refreshCycle,
               forceRefresh: forceRefresh,
             )
             .catchError((_) => _famous),
         widget.metadata
-            .fetchSorted(
+            .fetchDailyRotated(
               sort: const ['SCORE_DESC'],
               perPage: 12,
+              rotationOffset: _refreshCycle,
               forceRefresh: forceRefresh,
             )
             .catchError((_) => _best),
         widget.metadata
-            .fetchSorted(
+            .fetchDailyRotated(
               sort: const ['START_DATE_DESC', 'POPULARITY_DESC'],
               perPage: 12,
+              rotationOffset: _refreshCycle,
               forceRefresh: forceRefresh,
             )
             .catchError((_) => _newItems),
       ]);
+
+      final promos = await MahomiService.shared
+          .fetchCustomBanners()
+          .catchError((_) => const <PromoBanner>[]);
 
       if (!mounted) return;
       setState(() {
         _famous = wave2[0];
         _best = wave2[1];
         _newItems = wave2[2];
+        if (promos.isNotEmpty) _promoBanners = promos;
         _collectMetadataDiffs([..._famous, ..._best, ..._newItems]);
       });
     } catch (e) {
@@ -484,6 +497,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                     HomeBannerCarousel(
                       items: _carouselItems,
                       library: widget.library,
+                      promoBanners: _promoBanners,
                     ),
                     Padding(
                       padding: const EdgeInsets.only(top: 22),

@@ -7,7 +7,6 @@ import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
-import '../../data/services/mihon_extension_service.dart';
 import '../home/home_tab_view.dart';
 import '../stack/stack_tab_view.dart';
 import '../you/you_tab_view.dart';
@@ -111,7 +110,6 @@ class _MangrinShellState extends State<MangrinShell> {
       onOpenHomeFilter: _openHomeWithFilter,
       prefs: widget.prefs,
       anilistAuth: _anilistAuth,
-      extensions: MihonExtensionService.shared,
       child: Scaffold(
         backgroundColor: colors.background,
         resizeToAvoidBottomInset: false,

@@ -3,12 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/repositories/app_preferences_repository.dart';
+import '../../data/services/mahomi_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
-/// Minimal Mahomi control screen: morphed "Mahomi" header ("Mah" primary +
-/// "homi" secondary curly underline), in-screen search, and the single ON/OFF
-/// control governing chapters and reader access.
+/// Mahomi control screen: morphed "Mahomi" header, ON/OFF toggle,
+/// Auto vs Manual source selection, error-triggered (Auto) or always-visible
+/// (Manual) WebView bot-check solver, and Default Chapter Language picker.
 class MahomiScreen extends StatefulWidget {
   const MahomiScreen({
     super.key,
@@ -34,12 +35,14 @@ class MahomiScreen extends StatefulWidget {
 
 class _MahomiScreenState extends State<MahomiScreen> {
   late final HeaderSearchController _searchController;
+  final MahomiService _mahomi = MahomiService.shared;
+  bool _refreshingBundle = false;
 
   @override
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All'],
+      filterOptions: const ['All', 'Sources', 'Language'],
       sortOptions: const ['Default'],
     );
   }
@@ -50,6 +53,34 @@ class _MahomiScreenState extends State<MahomiScreen> {
     super.dispose();
   }
 
+  Future<void> _openWebView(String sourceId) async {
+    final solved = await _mahomi.solveChallengeForSource(sourceId);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          solved ? 'Session cookies saved' : 'Verification cancelled',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _refreshBundle() async {
+    if (_refreshingBundle) return;
+    setState(() => _refreshingBundle = true);
+    final res = await _mahomi.refreshBundle(force: true);
+    if (!mounted) return;
+    setState(() => _refreshingBundle = false);
+    final msg = res.updated
+        ? 'Updated to ${res.bundle?.bundleVersion ?? 'latest bundle'}'
+        : res.skippedUnchanged
+            ? 'Bundle already up to date'
+            : res.usedFallbackCache
+                ? 'Using cached bundle (refresh failed)'
+                : (res.error?.toString() ?? 'Bundle not configured');
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
@@ -57,10 +88,15 @@ class _MahomiScreenState extends State<MahomiScreen> {
     return Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
-        listenable: Listenable.merge([widget.prefs, _searchController]),
+        listenable: Listenable.merge([widget.prefs, _mahomi, _searchController]),
         builder: (context, _) {
           final q = _searchController.query.trim().toLowerCase();
-          final showToggle = q.isEmpty || 'mahomi'.contains(q);
+          final isManual =
+              widget.prefs.mahomiSourceMode == MahomiSourceMode.manual;
+          final blockedSources =
+              _mahomi.statuses.values.where((s) => s.blocked).toList();
+
+          bool matches(String text) => q.isEmpty || text.toLowerCase().contains(q);
 
           return CustomScrollView(
             physics: const BouncingScrollPhysics(),
@@ -76,17 +112,9 @@ class _MahomiScreenState extends State<MahomiScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 44),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
-                    if (showToggle)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius:
-                              BorderRadius.circular(MangrinSpecs.cardRadius),
-                        ),
+                    if (matches('mahomi enable toggle')) ...[
+                      _Card(
+                        colors: colors,
                         child: Row(
                           children: [
                             Expanded(
@@ -107,6 +135,372 @@ class _MahomiScreenState extends State<MahomiScreen> {
                           ],
                         ),
                       ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (matches('source selection mode auto manual')) ...[
+                      _Card(
+                        colors: colors,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Source Selection',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: MahomiSourceMode.values.map((mode) {
+                                final selected =
+                                    widget.prefs.mahomiSourceMode == mode;
+                                final isLast =
+                                    mode == MahomiSourceMode.values.last;
+                                return Expanded(
+                                  child: Padding(
+                                    padding:
+                                        EdgeInsets.only(right: isLast ? 0 : 8),
+                                    child: InkWell(
+                                      onTap: () => widget.prefs
+                                          .setMahomiSourceMode(mode),
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: AnimatedContainer(
+                                        duration: MangrinSpecs.fastAnim,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 10,
+                                        ),
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? colors.primary
+                                              : colors.background,
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          mode.label,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: selected
+                                                ? Colors.white
+                                                : colors.onBackground,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                            if (!isManual &&
+                                _mahomi.metadataFallbackToAniList) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color:
+                                      colors.secondary.withValues(alpha: 0.25),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  'Using AniList metadata fallback',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.onBackground,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    // Auto mode: show WebView ONLY when a source hit an error / WAF
+                    if (!isManual && blockedSources.isNotEmpty) ...[
+                      for (final src in blockedSources) ...[
+                        _Card(
+                          colors: colors,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.shield_outlined,
+                                color: colors.primary,
+                                size: 22,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${src.name} blocked',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.onBackground,
+                                      ),
+                                    ),
+                                    if (src.lastError != null)
+                                      Text(
+                                        src.lastError!,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.tertiary,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: colors.primary,
+                                ),
+                                onPressed: () => _openWebView(src.id),
+                                child: const Text('WebView'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    ],
+                    // Manual mode: per-data-type source pickers + WebView button
+                    if (isManual &&
+                        matches('manual sources search metadata chapters pages webview')) ...[
+                      _Card(
+                        colors: colors,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Sources by Data Type',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            for (final dt in MahomiService.dataTypes) ...[
+                              _DataTypeRow(
+                                dataType: dt,
+                                selectedSourceId:
+                                    widget.prefs.mahomiManualSources[dt] ??
+                                        MahomiService.mangafireSourceId,
+                                options: _mahomi.sourcesSupporting(dt),
+                                colors: colors,
+                                onSelect: (srcId) => widget.prefs
+                                    .setMahomiManualSource(dt, srcId),
+                                onWebView: _openWebView,
+                              ),
+                              if (dt != MahomiService.dataTypes.last)
+                                Divider(
+                                  height: 14,
+                                  color: colors.tertiary.withValues(alpha: 0.16),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (matches('default chapter language system')) ...[
+                      _Card(
+                        colors: colors,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Default Chapter Language',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            DropdownButtonFormField<String>(
+                              initialValue: MahomiService.knownLanguages
+                                      .containsKey(
+                                        widget.prefs.defaultChapterLanguage,
+                                      )
+                                  ? widget.prefs.defaultChapterLanguage
+                                  : 'system',
+                              decoration: const InputDecoration(
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                              ),
+                              items: MahomiService.knownLanguages.entries
+                                  .map(
+                                    (e) => DropdownMenuItem(
+                                      value: e.key,
+                                      child: Text(e.value),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  widget.prefs.setDefaultChapterLanguage(v);
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (matches('bundle sync refresh version cache sources health cookies')) ...[
+                      const SizedBox(height: 12),
+                      _Card(
+                        colors: colors,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Sources & Health',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            for (final src in _mahomi.statuses.values) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          src.name,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: colors.onBackground,
+                                          ),
+                                        ),
+                                        Text(
+                                          [
+                                            src.disabled
+                                                ? 'DISABLED'
+                                                : (src.blocked
+                                                    ? 'BLOCKED'
+                                                    : src.healthStatus
+                                                        .toUpperCase()),
+                                            if (src.overallScore != null)
+                                              '${src.overallScore!.toStringAsFixed(1)}/100',
+                                          ].join(' • '),
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: src.blocked || src.disabled
+                                                ? colors.primary
+                                                : colors.tertiary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Open ${src.name} WebView',
+                                    icon: Icon(
+                                      Icons.public_rounded,
+                                      size: 20,
+                                      color: colors.primary,
+                                    ),
+                                    onPressed: () => _openWebView(src.id),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _Card(
+                        colors: colors,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Bundle',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.onBackground,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    _mahomi.activeBundleVersion ??
+                                        (_mahomi.isBundleConfigured
+                                            ? 'Not synced yet'
+                                            : 'Drive link not configured'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: colors.tertiary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Clear cookies',
+                              onPressed: () async {
+                                await _mahomi.clearAllCookies();
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Session cookies cleared'),
+                                  ),
+                                );
+                              },
+                              icon: Icon(
+                                Icons.cleaning_services_outlined,
+                                color: colors.tertiary,
+                                size: 20,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Refresh bundle',
+                              onPressed:
+                                  _refreshingBundle ? null : _refreshBundle,
+                              icon: _refreshingBundle
+                                  ? SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: colors.primary,
+                                      ),
+                                    )
+                                  : Icon(
+                                      Icons.refresh_rounded,
+                                      color: colors.primary,
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ]),
                 ),
               ),
@@ -114,6 +508,97 @@ class _MahomiScreenState extends State<MahomiScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card({required this.colors, required this.child});
+  final MangrinColors colors;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        color: colors.surfaceElevated,
+        borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _DataTypeRow extends StatelessWidget {
+  const _DataTypeRow({
+    required this.dataType,
+    required this.selectedSourceId,
+    required this.options,
+    required this.colors,
+    required this.onSelect,
+    required this.onWebView,
+  });
+
+  final String dataType;
+  final String selectedSourceId;
+  final List<MahomiSourceStatus> options;
+  final MangrinColors colors;
+  final ValueChanged<String> onSelect;
+  final ValueChanged<String> onWebView;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = '${dataType[0].toUpperCase()}${dataType.substring(1)}';
+    final effective = options.any((o) => o.id == selectedSourceId)
+        ? selectedSourceId
+        : options.first.id;
+    return Row(
+      children: [
+        SizedBox(
+          width: 78,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: colors.tertiary,
+            ),
+          ),
+        ),
+        Expanded(
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: effective,
+              isExpanded: true,
+              items: options
+                  .map(
+                    (o) => DropdownMenuItem(
+                      value: o.id,
+                      child: Text(
+                        o.blocked ? '${o.name} (Blocked)' : o.name,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) onSelect(v);
+              },
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Open WebView',
+          icon: Icon(
+            Icons.public_rounded,
+            size: 20,
+            color: colors.primary,
+          ),
+          onPressed: () => onWebView(effective),
+        ),
+      ],
     );
   }
 }

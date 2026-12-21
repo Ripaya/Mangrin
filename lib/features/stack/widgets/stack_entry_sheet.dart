@@ -1,6 +1,5 @@
 import 'dart:ui';
 
-import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
@@ -10,7 +9,7 @@ import '../../../data/models/tracked_entry.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/anilist_auth_service.dart';
-import '../../../data/services/mihon_extension_service.dart';
+import '../../../data/services/mahomi_service.dart';
 import '../../../data/services/tracking_sync_service.dart';
 import '../../content/content_detail_screen.dart';
 
@@ -77,7 +76,6 @@ class StackEntrySheet extends StatefulWidget {
     this.showOpenDetailButton = true,
     this.prefs,
     this.anilistAuth,
-    this.extensions,
   });
 
   final TrackedEntry entry;
@@ -85,7 +83,6 @@ class StackEntrySheet extends StatefulWidget {
   final bool showOpenDetailButton;
   final AppPreferencesRepository? prefs;
   final AniListAuthService? anilistAuth;
-  final MihonExtensionService? extensions;
 
   static Future<void> show(
     BuildContext context, {
@@ -94,7 +91,6 @@ class StackEntrySheet extends StatefulWidget {
     bool showOpenDetailButton = true,
     AppPreferencesRepository? prefs,
     AniListAuthService? anilistAuth,
-    MihonExtensionService? extensions,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -107,7 +103,6 @@ class StackEntrySheet extends StatefulWidget {
         showOpenDetailButton: showOpenDetailButton,
         prefs: prefs,
         anilistAuth: anilistAuth,
-        extensions: extensions,
       ),
     );
   }
@@ -294,21 +289,9 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
     });
   }
 
-  String? _resolvedSourceExtensionId(
-    List<Source> sources,
-    MihonExtensionService? service,
-  ) {
+  String? _resolvedSourceId() {
     final raw = _sourceExtId;
     if (raw == null || raw.isEmpty) return null;
-    if (service == null) return raw;
-    for (final source in sources) {
-      if (service.extensionKey(source) == raw) return raw;
-    }
-    for (final source in sources) {
-      if ((source.id ?? source.name) == raw) {
-        return service.extensionKey(source);
-      }
-    }
     return raw;
   }
 
@@ -430,16 +413,12 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
         : (auth?.formatRating(draft.rating) ??
             '★ ${draft.rating!.toStringAsFixed(1)}');
 
-    final service = widget.extensions;
-    final installedSources = (service?.allInstalledExtensions ??
-            const <Source>[])
-        .where((s) => !s.isPlaceholder)
+    final mahomiSources = MahomiService.shared.statuses.values
+        .where((s) => s.id != MahomiService.anilistMetadataId)
         .toList(growable: false);
-    final dropdownValue =
-        _resolvedSourceExtensionId(installedSources, service);
-    final installedKeys = <String>{
-      if (service != null)
-        for (final s in installedSources) service.extensionKey(s),
+    final dropdownValue = _resolvedSourceId();
+    final sourceKeys = <String>{
+      for (final s in mahomiSources) 'mahomi:${s.id}',
     };
     final panels = _isSpecific ? _specificPanels : const <String>[];
 
@@ -865,35 +844,34 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
                       }
                     }),
                   ),
-                  if (installedSources.isNotEmpty || dropdownValue != null) ...[
+                  if (mahomiSources.isNotEmpty || dropdownValue != null) ...[
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String?>(
                       initialValue: dropdownValue,
                       isExpanded: true,
                       decoration: const InputDecoration(
-                        labelText: 'Source Extension',
+                        labelText: 'Mahomi Source',
                       ),
                       items: [
                         const DropdownMenuItem<String?>(
                           value: null,
-                          child: Text('Default Extension'),
+                          child: Text('Auto (Best Ranked)'),
                         ),
-                        ...installedSources.map((s) {
-                          final key = service?.extensionKey(s) ?? s.id;
+                        ...mahomiSources.map((s) {
                           return DropdownMenuItem<String?>(
-                            value: key,
+                            value: 'mahomi:${s.id}',
                             child: Text(
-                              s.name ?? s.id ?? 'Extension',
+                              s.name,
                               overflow: TextOverflow.ellipsis,
                             ),
                           );
                         }),
                         if (dropdownValue != null &&
-                            !installedKeys.contains(dropdownValue))
+                            !sourceKeys.contains(dropdownValue))
                           DropdownMenuItem<String?>(
                             value: dropdownValue,
-                            child: const Text(
-                              'Saved extension',
+                            child: Text(
+                              dropdownValue,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),

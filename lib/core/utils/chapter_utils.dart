@@ -1,5 +1,4 @@
-import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
-import 'package:dartotsu_extension_bridge/toolkit.dart' as toolkit;
+import '../../data/models/source_models.dart';
 
 final _volumePattern = RegExp(
   r'\b(?:v|ver|version|vol|volume|season|s)\.?\s*\d+',
@@ -42,12 +41,14 @@ double? parseEpisodeNumber(DEpisode episode, {String? title}) {
   if (parsed != null && parsed >= 0) return parsed;
   final name = episode.name?.trim() ?? '';
   if (name.isNotEmpty) {
-    if (title != null && title.trim().isNotEmpty) {
-      final byTitle = toolkit.parseChapterNumber(title, name);
-      if (byTitle != null && byTitle.isFinite) return byTitle;
-    }
     final byName = _parseToken(name);
     if (byName != null && byName >= 0) return byName;
+    if (title != null && title.trim().isNotEmpty) {
+      final escaped = RegExp.escape(title.trim());
+      final stripped = name.replaceFirst(RegExp('^$escaped\\s*[:\\-–—]?\\s*', caseSensitive: false), '');
+      final byStripped = _parseToken(stripped);
+      if (byStripped != null && byStripped >= 0) return byStripped;
+    }
   }
   return parsed;
 }

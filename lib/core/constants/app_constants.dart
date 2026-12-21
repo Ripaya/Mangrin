@@ -18,6 +18,12 @@ class AppConstants {
   static const String malFeaturedRssUrl =
       'https://myanimelist.net/rss/featured.xml';
 
+  // Google Drive single-file Mahomi bundle (public Viewer share link).
+  static const String mahomiBundleDriveFileId =
+      '1zRJ99nWT2T4hpbkJnJwyw9gSMPzJkWB8';
+  static const String mahomiBundleResourceKey = '';
+  static const Duration mahomiBundleCheckInterval = Duration(minutes: 15);
+
   static const String libraryStorageKey = 'mangrin_library_v1';
   static const String libraryRecoveryKey = 'mangrin_library_recovery_v1';
   static const String customCategoriesKey = 'mangrin_custom_categories_v1';

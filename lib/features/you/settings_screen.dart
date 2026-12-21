@@ -4,6 +4,7 @@ import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
 import '../../data/repositories/app_preferences_repository.dart';
+import '../reader/models/reader_settings.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
@@ -397,6 +398,246 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       value: widget.prefs.readerKeepScreenOn,
                       activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setReaderKeepScreenOn,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Chapter swipe left',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Chapter swipe left',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    DropdownButton<ChapterSwipeAction>(
+                      value: widget.prefs.chapterSwipeLeftAction,
+                      underline: const SizedBox.shrink(),
+                      items: ChapterSwipeAction.values
+                          .map(
+                            (a) => DropdownMenuItem(
+                              value: a,
+                              child: Text(a.label),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) widget.prefs.setChapterSwipeLeftAction(v);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Chapter swipe right',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Chapter swipe right',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    DropdownButton<ChapterSwipeAction>(
+                      value: widget.prefs.chapterSwipeRightAction,
+                      underline: const SizedBox.shrink(),
+                      items: ChapterSwipeAction.values
+                          .map(
+                            (a) => DropdownMenuItem(
+                              value: a,
+                              child: Text(a.label),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) {
+                          widget.prefs.setChapterSwipeRightAction(v);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Auto-mark duplicate chapters read',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Auto-mark duplicate chapters read',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.autoMarkDuplicateChapters,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setAutoMarkDuplicateChapters,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Hide missing chapter gaps',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Hide missing chapter gaps',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.hideMissingChapterGaps,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setHideMissingChapterGaps,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Save downloads as CBZ',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Save downloads as CBZ',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.saveAsCbz,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setSaveAsCbz,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Download on Wi-Fi only',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Download on Wi-Fi only',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.downloadWifiOnly,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setDownloadWifiOnly,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Auto-delete read downloads',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Auto-delete read downloads',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    DropdownButton<AutoDeleteReadMode>(
+                      value: widget.prefs.autoDeleteReadMode,
+                      underline: const SizedBox.shrink(),
+                      items: AutoDeleteReadMode.values
+                          .map(
+                            (m) => DropdownMenuItem(
+                              value: m,
+                              child: Text(m.label),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) widget.prefs.setAutoDeleteReadMode(v);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Incognito mode',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Incognito mode',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.incognitoMode,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setIncognitoMode,
                     ),
                   ],
                 ),

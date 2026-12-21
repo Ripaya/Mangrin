@@ -9,7 +9,6 @@ import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
-import '../../data/services/mihon_extension_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 
 /// Curved modal sheet asking which Stack status and/or custom category a title belongs to,
@@ -21,14 +20,12 @@ class StackCategorySheet extends StatefulWidget {
     required this.library,
     this.prefs,
     this.anilistAuth,
-    this.extensions,
   });
 
   final MediaItem media;
   final LibraryRepository library;
   final AppPreferencesRepository? prefs;
   final AniListAuthService? anilistAuth;
-  final MihonExtensionService? extensions;
 
   static Future<ReadingStatus?> show(
     BuildContext context, {
@@ -36,7 +33,6 @@ class StackCategorySheet extends StatefulWidget {
     required LibraryRepository library,
     AppPreferencesRepository? prefs,
     AniListAuthService? anilistAuth,
-    MihonExtensionService? extensions,
   }) {
     return showModalBottomSheet<ReadingStatus>(
       context: context,
@@ -48,7 +44,6 @@ class StackCategorySheet extends StatefulWidget {
         library: library,
         prefs: prefs,
         anilistAuth: anilistAuth,
-        extensions: extensions,
       ),
     );
   }

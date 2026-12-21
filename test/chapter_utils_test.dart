@@ -1,4 +1,4 @@
-import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart';
+import 'package:mangrin/data/models/source_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mangrin/core/utils/chapter_utils.dart';
 

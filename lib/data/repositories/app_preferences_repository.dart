@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../features/reader/models/reader_settings.dart';
 import '../models/media_format.dart';
 import '../models/tracked_entry.dart';
 import '../services/anilist_auth_service.dart';
@@ -33,10 +34,17 @@ class BackupSelection {
 enum ContentViewLayout {
   list('List'),
   cards('Cards'),
-  grid('Grid');
+  grid('Grid'),
+  compactGrid('Compact Grid'),
+  coverOnlyGrid('Cover Grid');
 
   const ContentViewLayout(this.label);
   final String label;
+
+  bool get isGrid =>
+      this == ContentViewLayout.grid ||
+      this == ContentViewLayout.compactGrid ||
+      this == ContentViewLayout.coverOnlyGrid;
 
   static ContentViewLayout fromKey(String? key) {
     return ContentViewLayout.values.firstWhere(
@@ -44,6 +52,37 @@ enum ContentViewLayout {
       orElse: () => ContentViewLayout.list,
     );
   }
+}
+
+enum MahomiSourceMode {
+  auto('Auto'),
+  manual('Manual');
+
+  const MahomiSourceMode(this.label);
+  final String label;
+
+  static MahomiSourceMode fromKey(String? key) {
+    return MahomiSourceMode.values.firstWhere(
+      (v) => v.name == key,
+      orElse: () => MahomiSourceMode.auto,
+    );
+  }
+}
+
+enum AutoDeleteReadMode {
+  off('Off'),
+  onRead('On Finish'),
+  afterTwo('2 Chapters Back'),
+  afterFive('5 Chapters Back');
+
+  const AutoDeleteReadMode(this.label);
+  final String label;
+
+  static AutoDeleteReadMode fromKey(String? key) =>
+      AutoDeleteReadMode.values.firstWhere(
+        (v) => v.name == key,
+        orElse: () => AutoDeleteReadMode.off,
+      );
 }
 
 enum TrackingMode {
@@ -111,6 +150,33 @@ class AppPreferencesRepository extends ChangeNotifier {
   String _defaultCategory = initialDefaultCategory;
   bool _isLoaded = false;
 
+  // Focused upgrade settings (Mahomi, Chapters, Reader, Downloads, Stack)
+  MahomiSourceMode _mahomiSourceMode = MahomiSourceMode.auto;
+  Map<String, String> _mahomiManualSources = {};
+  String _defaultChapterLanguage = 'system';
+  ReaderSettings _readerSettings = const ReaderSettings();
+  ChapterDisplayMode _chapterDisplayMode = ChapterDisplayMode.full;
+  ChapterSwipeAction _chapterSwipeLeftAction = ChapterSwipeAction.toggleRead;
+  ChapterSwipeAction _chapterSwipeRightAction =
+      ChapterSwipeAction.toggleBookmark;
+  bool _hideMissingChapterGaps = false;
+  bool _autoMarkDuplicateChapters = true;
+  bool _downloadWifiOnly = false;
+  bool _saveAsCbz = true;
+  int _downloadAheadCount = 0;
+  AutoDeleteReadMode _autoDeleteReadMode = AutoDeleteReadMode.off;
+  bool _autoDeleteProtectBookmarked = true;
+  bool _downloadedOnlyMode = false;
+  bool _incognitoMode = false;
+  bool _alwaysAskCategory = false;
+  bool _showUnreadBadges = true;
+  bool _showDownloadedBadges = true;
+  bool _showLanguageBadges = false;
+  int _landscapeGridColumns = 5;
+  bool _perCategorySortEnabled = false;
+  Map<String, Map<String, dynamic>> _categoryConfigs = {};
+  bool _syncOnManualMarkRead = true;
+
   static const String initialDefaultCategory = 'Pile';
 
   String get displayName => _displayName;
@@ -140,6 +206,199 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get mahomiEnabled => _mahomiEnabled;
   String get defaultCategory => _defaultCategory;
   bool get isLoaded => _isLoaded;
+
+  MahomiSourceMode get mahomiSourceMode => _mahomiSourceMode;
+  Map<String, String> get mahomiManualSources =>
+      Map.unmodifiable(_mahomiManualSources);
+  String get defaultChapterLanguage => _defaultChapterLanguage;
+  ReaderSettings get readerSettings => _readerSettings;
+  ChapterDisplayMode get chapterDisplayMode => _chapterDisplayMode;
+  ChapterSwipeAction get chapterSwipeLeftAction => _chapterSwipeLeftAction;
+  ChapterSwipeAction get chapterSwipeRightAction => _chapterSwipeRightAction;
+  bool get hideMissingChapterGaps => _hideMissingChapterGaps;
+  bool get autoMarkDuplicateChapters => _autoMarkDuplicateChapters;
+  bool get downloadWifiOnly => _downloadWifiOnly;
+  bool get saveAsCbz => _saveAsCbz;
+  int get downloadAheadCount => _downloadAheadCount;
+  AutoDeleteReadMode get autoDeleteReadMode => _autoDeleteReadMode;
+  bool get autoDeleteProtectBookmarked => _autoDeleteProtectBookmarked;
+  bool get downloadedOnlyMode => _downloadedOnlyMode;
+  bool get incognitoMode => _incognitoMode;
+  bool get alwaysAskCategory => _alwaysAskCategory;
+  bool get showUnreadBadges => _showUnreadBadges;
+  bool get showDownloadedBadges => _showDownloadedBadges;
+  bool get showLanguageBadges => _showLanguageBadges;
+  int get landscapeGridColumns => _landscapeGridColumns;
+  bool get perCategorySortEnabled => _perCategorySortEnabled;
+  Map<String, Map<String, dynamic>> get categoryConfigs =>
+      Map.unmodifiable(_categoryConfigs);
+  bool get syncOnManualMarkRead => _syncOnManualMarkRead;
+
+  Future<void> setMahomiSourceMode(MahomiSourceMode mode) async {
+    if (_mahomiSourceMode == mode) return;
+    _mahomiSourceMode = mode;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setMahomiManualSource(String dataType, String? sourceId) async {
+    final next = Map<String, String>.from(_mahomiManualSources);
+    if (sourceId == null || sourceId.isEmpty) {
+      next.remove(dataType);
+    } else {
+      next[dataType] = sourceId;
+    }
+    _mahomiManualSources = next;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setDefaultChapterLanguage(String code) async {
+    final cleaned = code.trim().toLowerCase();
+    final next = cleaned.isEmpty ? 'system' : cleaned;
+    if (_defaultChapterLanguage == next) return;
+    _defaultChapterLanguage = next;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> updateReaderSettings(ReaderSettings next) async {
+    _readerSettings = next;
+    _readerDefaultMode = next.mode.name;
+    _readerDefaultFit = next.fitMode.name;
+    _readerKeepScreenOn = next.keepScreenOn;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setChapterDisplayMode(ChapterDisplayMode mode) async {
+    if (_chapterDisplayMode == mode) return;
+    _chapterDisplayMode = mode;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setChapterSwipeLeftAction(ChapterSwipeAction action) async {
+    if (_chapterSwipeLeftAction == action) return;
+    _chapterSwipeLeftAction = action;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setChapterSwipeRightAction(ChapterSwipeAction action) async {
+    if (_chapterSwipeRightAction == action) return;
+    _chapterSwipeRightAction = action;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setHideMissingChapterGaps(bool value) async {
+    _hideMissingChapterGaps = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setAutoMarkDuplicateChapters(bool value) async {
+    _autoMarkDuplicateChapters = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setDownloadWifiOnly(bool value) async {
+    _downloadWifiOnly = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setSaveAsCbz(bool value) async {
+    _saveAsCbz = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setDownloadAheadCount(int count) async {
+    _downloadAheadCount = count.clamp(0, 5);
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setAutoDeleteReadMode(AutoDeleteReadMode mode) async {
+    _autoDeleteReadMode = mode;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setAutoDeleteProtectBookmarked(bool value) async {
+    _autoDeleteProtectBookmarked = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setDownloadedOnlyMode(bool value) async {
+    _downloadedOnlyMode = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setIncognitoMode(bool value) async {
+    _incognitoMode = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setAlwaysAskCategory(bool value) async {
+    _alwaysAskCategory = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setShowUnreadBadges(bool value) async {
+    _showUnreadBadges = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setShowDownloadedBadges(bool value) async {
+    _showDownloadedBadges = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setShowLanguageBadges(bool value) async {
+    _showLanguageBadges = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setLandscapeGridColumns(int cols) async {
+    _landscapeGridColumns = cols.clamp(3, 8);
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setPerCategorySortEnabled(bool value) async {
+    _perCategorySortEnabled = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setCategoryConfig(
+    String categoryKey,
+    Map<String, dynamic> config,
+  ) async {
+    _categoryConfigs = {
+      ..._categoryConfigs,
+      categoryKey: Map<String, dynamic>.from(config),
+    };
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setSyncOnManualMarkRead(bool value) async {
+    _syncOnManualMarkRead = value;
+    notifyListeners();
+    await _persistSettings();
+  }
 
   Future<void> setMahomiEnabled(bool value) async {
     if (_mahomiEnabled == value) return;
@@ -210,18 +469,22 @@ class AppPreferencesRepository extends ChangeNotifier {
 
   Future<void> setReaderDefaultMode(String mode) async {
     _readerDefaultMode = mode;
+    _readerSettings = _readerSettings.copyWith(mode: ReaderMode.fromKey(mode));
     notifyListeners();
     await _persistSettings();
   }
 
   Future<void> setReaderDefaultFit(String fit) async {
     _readerDefaultFit = fit;
+    _readerSettings =
+        _readerSettings.copyWith(fitMode: ReaderFitMode.fromKey(fit));
     notifyListeners();
     await _persistSettings();
   }
 
   Future<void> setReaderKeepScreenOn(bool value) async {
     _readerKeepScreenOn = value;
+    _readerSettings = _readerSettings.copyWith(keepScreenOn: value);
     notifyListeners();
     await _persistSettings();
   }
@@ -547,6 +810,30 @@ class AppPreferencesRepository extends ChangeNotifier {
       'mahomiEnabled': _mahomiEnabled,
       'defaultCategory': _defaultCategory,
       'notificationPrompted': _notificationPrompted,
+      'mahomiSourceMode': _mahomiSourceMode.name,
+      'mahomiManualSources': _mahomiManualSources,
+      'defaultChapterLanguage': _defaultChapterLanguage,
+      'readerSettings': _readerSettings.toJson(),
+      'chapterDisplayMode': _chapterDisplayMode.name,
+      'chapterSwipeLeftAction': _chapterSwipeLeftAction.name,
+      'chapterSwipeRightAction': _chapterSwipeRightAction.name,
+      'hideMissingChapterGaps': _hideMissingChapterGaps,
+      'autoMarkDuplicateChapters': _autoMarkDuplicateChapters,
+      'downloadWifiOnly': _downloadWifiOnly,
+      'saveAsCbz': _saveAsCbz,
+      'downloadAheadCount': _downloadAheadCount,
+      'autoDeleteReadMode': _autoDeleteReadMode.name,
+      'autoDeleteProtectBookmarked': _autoDeleteProtectBookmarked,
+      'downloadedOnlyMode': _downloadedOnlyMode,
+      'incognitoMode': _incognitoMode,
+      'alwaysAskCategory': _alwaysAskCategory,
+      'showUnreadBadges': _showUnreadBadges,
+      'showDownloadedBadges': _showDownloadedBadges,
+      'showLanguageBadges': _showLanguageBadges,
+      'landscapeGridColumns': _landscapeGridColumns,
+      'perCategorySortEnabled': _perCategorySortEnabled,
+      'categoryConfigs': _categoryConfigs,
+      'syncOnManualMarkRead': _syncOnManualMarkRead,
     };
   }
 
@@ -583,10 +870,20 @@ class AppPreferencesRepository extends ChangeNotifier {
     }
     const readerModes = {
       'webtoonVertical',
+      'continuousVerticalGaps',
+      'continuousHorizontal',
       'pagedLeftToRight',
       'pagedRightToLeft',
+      'pagedVertical',
     };
-    const readerFits = {'fitWidth', 'fitHeight', 'fitContain'};
+    const readerFits = {
+      'fitWidth',
+      'fitHeight',
+      'fitContain',
+      'originalSize',
+      'smartFit',
+      'stretch',
+    };
     final rawReaderMode = str(json['readerDefaultMode']);
     _readerDefaultMode = readerModes.contains(rawReaderMode)
         ? rawReaderMode!
@@ -601,6 +898,63 @@ class AppPreferencesRepository extends ChangeNotifier {
     _defaultCategory = (rawDefCat != null && rawDefCat.isNotEmpty)
         ? rawDefCat
         : initialDefaultCategory;
+    _mahomiSourceMode = MahomiSourceMode.fromKey(str(json['mahomiSourceMode']));
+    final rawManual = json['mahomiManualSources'];
+    if (rawManual is Map) {
+      _mahomiManualSources = rawManual.map(
+        (k, v) => MapEntry(k.toString(), v.toString()),
+      );
+    }
+    final rawLang = str(json['defaultChapterLanguage'])?.trim().toLowerCase();
+    _defaultChapterLanguage =
+        (rawLang != null && rawLang.isNotEmpty) ? rawLang : 'system';
+    final rawRS = json['readerSettings'];
+    final legacyFallback = ReaderSettings(
+      mode: ReaderMode.fromKey(_readerDefaultMode),
+      fitMode: ReaderFitMode.fromKey(_readerDefaultFit),
+      keepScreenOn: _readerKeepScreenOn,
+    );
+    _readerSettings = rawRS is Map
+        ? ReaderSettings.fromJson(
+            Map<String, dynamic>.from(rawRS),
+            fallback: legacyFallback,
+          )
+        : legacyFallback;
+    _chapterDisplayMode =
+        ChapterDisplayMode.fromKey(str(json['chapterDisplayMode']));
+    _chapterSwipeLeftAction =
+        ChapterSwipeAction.fromKey(str(json['chapterSwipeLeftAction']));
+    _chapterSwipeRightAction =
+        ChapterSwipeAction.fromKey(str(json['chapterSwipeRightAction']));
+    _hideMissingChapterGaps = boolean(json['hideMissingChapterGaps']) ?? false;
+    _autoMarkDuplicateChapters =
+        boolean(json['autoMarkDuplicateChapters']) ?? true;
+    _downloadWifiOnly = boolean(json['downloadWifiOnly']) ?? false;
+    _saveAsCbz = boolean(json['saveAsCbz']) ?? true;
+    _downloadAheadCount = (integer(json['downloadAheadCount']) ?? 0).clamp(0, 5);
+    _autoDeleteReadMode =
+        AutoDeleteReadMode.fromKey(str(json['autoDeleteReadMode']));
+    _autoDeleteProtectBookmarked =
+        boolean(json['autoDeleteProtectBookmarked']) ?? true;
+    _downloadedOnlyMode = boolean(json['downloadedOnlyMode']) ?? false;
+    _incognitoMode = boolean(json['incognitoMode']) ?? false;
+    _alwaysAskCategory = boolean(json['alwaysAskCategory']) ?? false;
+    _showUnreadBadges = boolean(json['showUnreadBadges']) ?? true;
+    _showDownloadedBadges = boolean(json['showDownloadedBadges']) ?? true;
+    _showLanguageBadges = boolean(json['showLanguageBadges']) ?? false;
+    _landscapeGridColumns =
+        (integer(json['landscapeGridColumns']) ?? 5).clamp(3, 8);
+    _perCategorySortEnabled = boolean(json['perCategorySortEnabled']) ?? false;
+    final rawCats = json['categoryConfigs'];
+    if (rawCats is Map) {
+      _categoryConfigs = rawCats.map(
+        (k, v) => MapEntry(
+          k.toString(),
+          v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{},
+        ),
+      );
+    }
+    _syncOnManualMarkRead = boolean(json['syncOnManualMarkRead']) ?? true;
     final rawPriority = json['syncPriority'];
     if (rawPriority is List) {
       final normalized = <String>[];

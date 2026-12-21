@@ -107,6 +107,69 @@ class MetadataRepository {
     });
   }
 
+  /// Returns a day-rotated slice of [sort] backed by a rolling 5-day local
+  /// cache so `Famous`, `Best`, and `New` stay fresh daily and vary on refresh.
+  Future<List<MediaItem>> fetchDailyRotated({
+    required List<String> sort,
+    int perPage = 12,
+    int rotationOffset = 0,
+    bool forceRefresh = false,
+  }) async {
+    await loadDiskCache();
+    final now = DateTime.now();
+    final dayKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final cacheKey = 'daily:${sort.join(',')}:$dayKey:$perPage';
+
+    List<MediaItem> pool;
+    if (!forceRefresh && _cache.containsKey(cacheKey)) {
+      pool = _cache[cacheKey]!;
+    } else {
+      final fetchCount = (perPage * 2).clamp(24, 50);
+      try {
+        pool = await _activeSource.fetchSorted(
+          sort: sort,
+          perPage: fetchCount,
+        );
+        if (pool.isNotEmpty) {
+          _cache[cacheKey] = pool;
+          _pruneOldDailyKeys(now);
+          await _saveDiskCache();
+        }
+      } catch (_) {
+        pool = _cache[cacheKey] ?? _findLatestDailyFallback(sort) ?? const [];
+      }
+    }
+
+    if (pool.isEmpty) return const [];
+    final daySeed = now.year * 372 + now.month * 31 + now.day;
+    final shift = (daySeed + rotationOffset * 3) % pool.length;
+    final rotated = <MediaItem>[
+      ...pool.skip(shift),
+      ...pool.take(shift),
+    ];
+    return rotated.take(perPage).toList(growable: false);
+  }
+
+  List<MediaItem>? _findLatestDailyFallback(List<String> sort) {
+    final prefix = 'daily:${sort.join(',')}:';
+    final matches = _cache.keys.where((k) => k.startsWith(prefix)).toList()
+      ..sort();
+    if (matches.isEmpty) return null;
+    return _cache[matches.last];
+  }
+
+  void _pruneOldDailyKeys(DateTime now) {
+    final cutoff = now.subtract(const Duration(days: 5));
+    _cache.removeWhere((k, _) {
+      if (!k.startsWith('daily:')) return false;
+      final parts = k.split(':');
+      if (parts.length < 3) return false;
+      final date = DateTime.tryParse(parts[2]);
+      return date != null && date.isBefore(cutoff);
+    });
+  }
+
   List<String> _genres = const [
     'Action',
     'Adventure',

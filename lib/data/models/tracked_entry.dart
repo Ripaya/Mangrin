@@ -101,6 +101,14 @@ class TrackedEntry {
     this.unreadChapterKeys = const {},
     this.bookmarkedChapterKeys = const {},
     this.downloadedChapterKeys = const {},
+    this.addedAt,
+    this.lastReadAt,
+    this.latestChapterNumber,
+    this.unreadCount,
+    this.customCoverPath,
+    this.preferredLanguage,
+    this.preferredScanlator,
+    this.perSeriesReaderSettings,
   });
 
   final MediaItem media;
@@ -120,6 +128,14 @@ class TrackedEntry {
   final Set<String> unreadChapterKeys;
   final Set<String> bookmarkedChapterKeys;
   final Set<String> downloadedChapterKeys;
+  final DateTime? addedAt;
+  final DateTime? lastReadAt;
+  final double? latestChapterNumber;
+  final int? unreadCount;
+  final String? customCoverPath;
+  final String? preferredLanguage;
+  final String? preferredScanlator;
+  final Map<String, dynamic>? perSeriesReaderSettings;
 
   String get id => media.id;
 
@@ -147,6 +163,7 @@ class TrackedEntry {
               if (item != null && item.toString().isNotEmpty) item.toString(),
         };
 
+    final rawReaderSettings = json['perSeriesReaderSettings'];
     return TrackedEntry(
       media: MediaItem.fromJson(
         Map<String, dynamic>.from(json['media'] as Map),
@@ -170,6 +187,16 @@ class TrackedEntry {
       unreadChapterKeys: stringSet(json['unreadChapterKeys']),
       bookmarkedChapterKeys: stringSet(json['bookmarkedChapterKeys']),
       downloadedChapterKeys: stringSet(json['downloadedChapterKeys']),
+      addedAt: DateTime.tryParse(json['addedAt'] as String? ?? ''),
+      lastReadAt: DateTime.tryParse(json['lastReadAt'] as String? ?? ''),
+      latestChapterNumber: (json['latestChapterNumber'] as num?)?.toDouble(),
+      unreadCount: (json['unreadCount'] as num?)?.toInt(),
+      customCoverPath: json['customCoverPath'] as String?,
+      preferredLanguage: json['preferredLanguage'] as String?,
+      preferredScanlator: json['preferredScanlator'] as String?,
+      perSeriesReaderSettings: rawReaderSettings is Map
+          ? Map<String, dynamic>.from(rawReaderSettings)
+          : null,
     );
   }
 
@@ -195,6 +222,16 @@ class TrackedEntry {
       'unreadChapterKeys': unreadChapterKeys.toList(),
       'bookmarkedChapterKeys': bookmarkedChapterKeys.toList(),
       'downloadedChapterKeys': downloadedChapterKeys.toList(),
+      if (addedAt != null) 'addedAt': addedAt!.toIso8601String(),
+      if (lastReadAt != null) 'lastReadAt': lastReadAt!.toIso8601String(),
+      if (latestChapterNumber != null)
+        'latestChapterNumber': latestChapterNumber,
+      if (unreadCount != null) 'unreadCount': unreadCount,
+      if (customCoverPath != null) 'customCoverPath': customCoverPath,
+      if (preferredLanguage != null) 'preferredLanguage': preferredLanguage,
+      if (preferredScanlator != null) 'preferredScanlator': preferredScanlator,
+      if (perSeriesReaderSettings != null)
+        'perSeriesReaderSettings': perSeriesReaderSettings,
     };
   }
 
@@ -220,6 +257,19 @@ class TrackedEntry {
     Set<String>? unreadChapterKeys,
     Set<String>? bookmarkedChapterKeys,
     Set<String>? downloadedChapterKeys,
+    DateTime? addedAt,
+    DateTime? lastReadAt,
+    bool clearLastReadAt = false,
+    double? latestChapterNumber,
+    int? unreadCount,
+    String? customCoverPath,
+    bool clearCustomCoverPath = false,
+    String? preferredLanguage,
+    bool clearPreferredLanguage = false,
+    String? preferredScanlator,
+    bool clearPreferredScanlator = false,
+    Map<String, dynamic>? perSeriesReaderSettings,
+    bool clearPerSeriesReaderSettings = false,
   }) {
     return TrackedEntry(
       media: media ?? this.media,
@@ -243,6 +293,22 @@ class TrackedEntry {
           bookmarkedChapterKeys ?? this.bookmarkedChapterKeys,
       downloadedChapterKeys:
           downloadedChapterKeys ?? this.downloadedChapterKeys,
+      addedAt: addedAt ?? this.addedAt,
+      lastReadAt: clearLastReadAt ? null : (lastReadAt ?? this.lastReadAt),
+      latestChapterNumber: latestChapterNumber ?? this.latestChapterNumber,
+      unreadCount: unreadCount ?? this.unreadCount,
+      customCoverPath: clearCustomCoverPath
+          ? null
+          : (customCoverPath ?? this.customCoverPath),
+      preferredLanguage: clearPreferredLanguage
+          ? null
+          : (preferredLanguage ?? this.preferredLanguage),
+      preferredScanlator: clearPreferredScanlator
+          ? null
+          : (preferredScanlator ?? this.preferredScanlator),
+      perSeriesReaderSettings: clearPerSeriesReaderSettings
+          ? null
+          : (perSeriesReaderSettings ?? this.perSeriesReaderSettings),
     );
   }
 }
