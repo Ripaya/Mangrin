@@ -136,7 +136,7 @@ void main() {
     expect(file.existsSync(), isTrue, reason: 'Run npm run bundle in Mahomi');
     final decoded =
         jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    final res = validateBundleJson(decoded, appVersion: '0.1.3-alpha');
+    final res = validateBundleJson(decoded, appVersion: '0.3.0-beta');
     expect(res.ok, isTrue, reason: res.errors.join('; '));
     expect(res.bundle!.keysFor('mangafire'), isNotNull);
     expect(res.bundle!.bestSourceFor('search'), 'mangafire');
@@ -207,6 +207,52 @@ void main() {
     expect(sameRes.updated, isFalse);
     expect(sameRes.skippedUnchanged, isTrue);
     expect(updates, 1);
+  });
+
+  test('same bundle_version with refreshed keys still applies immediately',
+      () async {
+    final cache = MemoryBundleCacheStore();
+    var updates = 0;
+    var current = _makeBundle(
+      version: '20261222T000000Z-e1',
+      seq: 7,
+      keyId: 'oldkeys000000001',
+    );
+    final fetcher = _MockBundleFetcher((_) async => _resp(200, jsonEncode(current)));
+    final loader = MahomiBundleLoader(
+      driveFileIdOrUrl: '1AbCdEfGhIjKlMnOpQrStUv',
+      appVersion: '0.2.3-alpha',
+      cache: cache,
+      fetcher: fetcher,
+      sleep: (_) async {},
+      onBundleUpdated: (_) => updates++,
+    );
+
+    final first = await loader.refresh(force: true);
+    expect(first.updated, isTrue);
+    expect(updates, 1);
+
+    // Rebuilt bundle keeps the cycle-derived bundle_version but rotates keys.
+    current = _makeBundle(
+      version: '20261222T000000Z-e1',
+      seq: 7,
+      keyId: 'newkeys000000002',
+    );
+    final second = await loader.refresh(force: true);
+    expect(second.ok, isTrue);
+    expect(second.updated, isTrue);
+    expect(second.skippedUnchanged, isFalse);
+    expect(updates, 2);
+    expect(
+      loader.activeBundle!.keysFor('mangafire')!['key_id'],
+      'newkeys000000002',
+    );
+
+    // Identical content still skips redundant work.
+    final third = await loader.refresh(force: true);
+    expect(third.updated, isFalse);
+    expect(third.skippedUnchanged, isTrue);
+    expect(updates, 2);
   });
 
   test('rejects HTML sign-in, warning, quota, and malformed JSON responses',
@@ -377,14 +423,8 @@ void main() {
 
     expect(service.createMahomiSource().baseUrl, 'https://alt.mangafire.to');
     expect(service.statuses['mangafire']!.disabled, isTrue);
-    expect(service.statuses.containsKey('mangaball'), isTrue);
-    expect(
-      service.sourcesSupporting('chapters').map((s) => s.id),
-      equals(['mangaball']),
-    );
-
-    final promos = await service.fetchCustomBanners();
-    expect(promos.map((p) => p.id), equals(['b-shown']));
+    expect(service.statuses.containsKey('mangaball'), isFalse);
+    expect(service.sourcesSupporting('chapters'), isEmpty);
   });
 
   test('language and scanlator split helpers keep fields strictly separate', () {

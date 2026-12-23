@@ -27,10 +27,16 @@ class ReaderController extends ChangeNotifier {
     ReaderSettings? initialSettings,
     this.hasSeriesOverride = false,
     this.mediaId,
+    this.mediaTitle,
     this.library,
     this.onChapterChanged,
     this.prefs,
     this.pageLoader,
+    this.primaryScanlator,
+    this.primaryScanlatorMaxChapter,
+    this.continuationScanlators = const [],
+    this.onScanlatorLimitReached,
+    this.onContinueWithScanlator,
     ReaderChapterCache? cache,
     ChapterDownloadService? downloads,
   })  : _currentChapterIndex = initialChapterIndex.clamp(
@@ -52,10 +58,25 @@ class ReaderController extends ChangeNotifier {
   /// Next = later.
   final List<DEpisode> chapters;
   final String? mediaId;
+  final String? mediaTitle;
   final LibraryRepository? library;
   final ValueChanged<DEpisode>? onChapterChanged;
   final AppPreferencesRepository? prefs;
   final Future<List<PageUrl>> Function(DEpisode chapter)? pageLoader;
+  final String? primaryScanlator;
+  final double? primaryScanlatorMaxChapter;
+  final List<String> continuationScanlators;
+  /// Invoked when the user finishes/advances past [primaryScanlator]'s limit
+  /// and another scanlator has posted further chapters. Return `true` to
+  /// continue with the new scanlator, `false` to stick to the current one.
+  final Future<bool> Function({
+    required String currentScanlator,
+    required String nextScanlator,
+    required double limitChapter,
+  })? onScanlatorLimitReached;
+  final Future<void> Function(String nextScanlator)? onContinueWithScanlator;
+  bool _allowScanlatorSwitch = false;
+  bool _promptedScanlatorSwitch = false;
   final ReaderChapterCache _cache;
   final ChapterDownloadService _downloads;
 
@@ -92,7 +113,13 @@ class ReaderController extends ChangeNotifier {
   DEpisode? get currentChapter =>
       chapters.isEmpty ? null : chapters[_currentChapterIndex];
 
-  bool get hasNextChapter => _findNextChapterIndex() != null;
+  bool get hasNextChapter =>
+      _findNextChapterIndex() != null ||
+      (continuationScanlators.isNotEmpty &&
+          primaryScanlator != null &&
+          primaryScanlatorMaxChapter != null &&
+          !_promptedScanlatorSwitch &&
+          _currentChapterIndex == chapters.length - 1);
   bool get hasPreviousChapter => _findPreviousChapterIndex() != null;
 
   int? _findNextChapterIndex() {
@@ -100,14 +127,16 @@ class ReaderController extends ChangeNotifier {
     if (!_settings.skipReadChapters || mediaId == null || library == null) {
       return _currentChapterIndex + 1;
     }
-    final entry = library!.entryFor(mediaId!);
+    final entry = library!.stateFor(mediaId!);
     for (var i = _currentChapterIndex + 1; i < chapters.length; i++) {
       final read = entry != null &&
           isChapterMarkedRead(
             chapters[i],
             chaptersRead: entry.chaptersRead,
+            chapterReadWatermark: entry.chapterReadWatermark,
             readKeys: entry.readChapterKeys,
             unreadKeys: entry.unreadChapterKeys,
+            title: mediaTitle,
           );
       if (!read) return i;
     }
@@ -119,14 +148,16 @@ class ReaderController extends ChangeNotifier {
     if (!_settings.skipReadChapters || mediaId == null || library == null) {
       return _currentChapterIndex - 1;
     }
-    final entry = library!.entryFor(mediaId!);
+    final entry = library!.stateFor(mediaId!);
     for (var i = _currentChapterIndex - 1; i >= 0; i--) {
       final read = entry != null &&
           isChapterMarkedRead(
             chapters[i],
             chaptersRead: entry.chaptersRead,
+            chapterReadWatermark: entry.chapterReadWatermark,
             readKeys: entry.readChapterKeys,
             unreadKeys: entry.unreadChapterKeys,
+            title: mediaTitle,
           );
       if (!read) return i;
     }
@@ -223,7 +254,76 @@ class ReaderController extends ChangeNotifier {
 
   Future<void> nextChapter() async {
     final target = _findNextChapterIndex();
-    if (target == null) return;
+    final primary = primaryScanlator?.trim();
+    final limit = primaryScanlatorMaxChapter;
+    final hasCont = continuationScanlators.isNotEmpty;
+
+    if (target == null) {
+      // User reached the end of their stuck scanlator's chapters, but others
+      // have posted further ahead -> ask whether to stick or continue.
+      if (hasCont &&
+          primary != null &&
+          limit != null &&
+          onScanlatorLimitReached != null &&
+          !_promptedScanlatorSwitch) {
+        _promptedScanlatorSwitch = true;
+        final cont = await onScanlatorLimitReached!(
+          currentScanlator: primary,
+          nextScanlator: continuationScanlators.first,
+          limitChapter: limit,
+        );
+        if (cont) {
+          _allowScanlatorSwitch = true;
+          await onContinueWithScanlator?.call(continuationScanlators.first);
+        } else if (mediaId != null && library != null) {
+          final st = library!.stateFor(mediaId!);
+          if (st != null) {
+            await library!.upsertControlState(
+              st.copyWith(preferredScanlator: primary, stickToScanlator: true),
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    // Check if stepping from primary scanlator into another scanlator past limit.
+    if (!_allowScanlatorSwitch &&
+        primary != null &&
+        limit != null &&
+        onScanlatorLimitReached != null) {
+      final cur = chapters[_currentChapterIndex];
+      final next = chapters[target];
+      final curScan = (cur.scanlator ?? '').trim();
+      final nextScan = (next.scanlator ?? '').trim();
+      final nextNum = parseEpisodeNumber(next, title: mediaTitle);
+      final isCrossingLimit =
+          nextNum != null && nextNum > limit + 1e-6 &&
+          nextScan.isNotEmpty &&
+          nextScan.toLowerCase() != primary.toLowerCase() &&
+          (curScan.isEmpty || curScan.toLowerCase() == primary.toLowerCase());
+      if (isCrossingLimit) {
+        final cont = await onScanlatorLimitReached!(
+          currentScanlator: primary,
+          nextScanlator: nextScan,
+          limitChapter: limit,
+        );
+        if (!cont) {
+          _promptedScanlatorSwitch = true;
+          if (mediaId != null && library != null) {
+            final st = library!.stateFor(mediaId!);
+            if (st != null) {
+              await library!.upsertControlState(
+                st.copyWith(preferredScanlator: primary, stickToScanlator: true),
+              );
+            }
+          }
+          return;
+        }
+        _allowScanlatorSwitch = true;
+      }
+    }
+
     await loadChapter(target);
   }
 
@@ -256,10 +356,10 @@ class ReaderController extends ChangeNotifier {
   void setUseSeriesOverride(bool enabled) {
     hasSeriesOverride = enabled;
     if (mediaId != null && library != null) {
-      final entry = library!.entryFor(mediaId!);
+      final entry = library!.stateFor(mediaId!);
       if (entry != null) {
         unawaited(
-          library!.upsertEntry(
+          library!.upsertControlState(
             enabled
                 ? entry.copyWith(perSeriesReaderSettings: _settings.toJson())
                 : entry.copyWith(clearPerSeriesReaderSettings: true),
@@ -273,10 +373,10 @@ class ReaderController extends ChangeNotifier {
   void updateSettings(ReaderSettings next) {
     _settings = next;
     if (hasSeriesOverride && mediaId != null && library != null) {
-      final entry = library!.entryFor(mediaId!);
+      final entry = library!.stateFor(mediaId!);
       if (entry != null) {
         unawaited(
-          library!.upsertEntry(
+          library!.upsertControlState(
             entry.copyWith(perSeriesReaderSettings: next.toJson()),
           ),
         );
@@ -309,12 +409,7 @@ class ReaderController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  String _describeError(Object error) {
-    final raw = error.toString().trim();
-    if (raw.startsWith('Exception: ')) return raw.substring(11);
-    if (raw.startsWith('Bad state: ')) return raw.substring(11);
-    return raw;
-  }
+  String _describeError(Object error) => mahomiErrorMessage(error);
 
   @override
   void dispose() {

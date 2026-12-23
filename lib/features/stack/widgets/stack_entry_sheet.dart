@@ -3,7 +3,9 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
+import '../../../core/utils/mangrin_snackbar.dart';
 import '../../../core/utils/chapter_utils.dart';
+import '../../../core/utils/network_error_utils.dart';
 import '../../../data/models/reading_status.dart';
 import '../../../data/models/tracked_entry.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
@@ -76,6 +78,12 @@ class StackEntrySheet extends StatefulWidget {
     this.showOpenDetailButton = true,
     this.prefs,
     this.anilistAuth,
+    this.activeLanguage,
+    this.availableLanguages = const [],
+    this.scanlators = const [],
+    this.activeScanlator,
+    this.onLanguageChanged,
+    this.onScanlatorChanged,
   });
 
   final TrackedEntry entry;
@@ -83,6 +91,12 @@ class StackEntrySheet extends StatefulWidget {
   final bool showOpenDetailButton;
   final AppPreferencesRepository? prefs;
   final AniListAuthService? anilistAuth;
+  final String? activeLanguage;
+  final List<String> availableLanguages;
+  final List<String> scanlators;
+  final String? activeScanlator;
+  final ValueChanged<String>? onLanguageChanged;
+  final ValueChanged<String?>? onScanlatorChanged;
 
   static Future<void> show(
     BuildContext context, {
@@ -91,6 +105,12 @@ class StackEntrySheet extends StatefulWidget {
     bool showOpenDetailButton = true,
     AppPreferencesRepository? prefs,
     AniListAuthService? anilistAuth,
+    String? activeLanguage,
+    List<String> availableLanguages = const [],
+    List<String> scanlators = const [],
+    String? activeScanlator,
+    ValueChanged<String>? onLanguageChanged,
+    ValueChanged<String?>? onScanlatorChanged,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -103,6 +123,12 @@ class StackEntrySheet extends StatefulWidget {
         showOpenDetailButton: showOpenDetailButton,
         prefs: prefs,
         anilistAuth: anilistAuth,
+        activeLanguage: activeLanguage,
+        availableLanguages: availableLanguages,
+        scanlators: scanlators,
+        activeScanlator: activeScanlator,
+        onLanguageChanged: onLanguageChanged,
+        onScanlatorChanged: onScanlatorChanged,
       ),
     );
   }
@@ -117,6 +143,8 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
   late String _selectedTab;
   late List<String> _tags;
   late String? _sourceExtId;
+  late String? _preferredLanguage;
+  late String? _preferredScanlator;
   late final TextEditingController _chapterController;
   late final TextEditingController _notesController;
   final _newCatController = TextEditingController();
@@ -152,6 +180,10 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
     };
     _tags = [...widget.entry.customTags];
     _sourceExtId = widget.entry.sourceExtensionId;
+    _preferredLanguage =
+        widget.entry.preferredLanguage ?? widget.activeLanguage;
+    _preferredScanlator =
+        widget.entry.preferredScanlator ?? widget.activeScanlator;
     _selectedTab =
         _isSpecific ? _specificPanels.first : 'Local';
     _chapterController = TextEditingController(
@@ -307,6 +339,10 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
     };
 
     final base = widget.library.entryFor(widget.entry.id) ?? widget.entry;
+    final langChanged = _preferredLanguage != base.preferredLanguage &&
+        _preferredLanguage != null &&
+        _preferredLanguage!.isNotEmpty;
+    final scanChanged = _preferredScanlator != base.preferredScanlator;
     late TrackedEntry updated;
     if (isSpecific && target == 'AniList') {
       final draft = _drafts['AniList']!;
@@ -324,6 +360,10 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
       updated = base.copyWith(
         sourceExtensionId: _sourceExtId,
         clearSourceExtensionId: _sourceExtId == null,
+        preferredLanguage: _preferredLanguage,
+        clearPreferredLanguage: _preferredLanguage == null,
+        preferredScanlator: _preferredScanlator,
+        clearPreferredScanlator: _preferredScanlator == null,
         customTags: _tags,
         trackerStates: {
           ..._trackerStates,
@@ -347,6 +387,10 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
         customTags: metadata['customTags'] as List<String>,
         sourceExtensionId: _sourceExtId,
         clearSourceExtensionId: _sourceExtId == null,
+        preferredLanguage: _preferredLanguage,
+        clearPreferredLanguage: _preferredLanguage == null,
+        preferredScanlator: _preferredScanlator,
+        clearPreferredScanlator: _preferredScanlator == null,
         trackerStates: _trackerStates,
       );
     }
@@ -360,22 +404,28 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
         anilistAuth: widget.anilistAuth,
         targetService: target,
       );
+      if (langChanged) {
+        widget.onLanguageChanged?.call(_preferredLanguage!);
+      }
+      if (scanChanged) {
+        widget.onScanlatorChanged?.call(_preferredScanlator);
+      }
       if (!mounted) return;
       setState(() => _saving = false);
       if (result.hasError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(result.error!)),
-        );
+        showMangrinSnackBar(context, result.error!, isError: true);
       }
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      final text = e.toString();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(text.startsWith('Exception: ') ? text.substring(11) : text),
+      showMangrinSnackBar(
+        context,
+        friendlyErrorMessage(
+          e,
+          fallback: 'Could not save changes. Please try again.',
         ),
+        isError: true,
       );
     }
   }
@@ -427,17 +477,19 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-            decoration: BoxDecoration(
-              color: colors.background.withValues(alpha: 0.92),
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+          child: Material(
+            color: colors.background.withValues(alpha: 0.92),
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(28),
-              border: Border.all(
+              side: BorderSide(
                 color: colors.tertiary.withValues(alpha: 0.28),
               ),
             ),
-            child: SingleChildScrollView(
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+              child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -657,7 +709,9 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
-                                color: colors.onBackground,
+                                color: active
+                                    ? colors.onSecondary
+                                    : colors.onBackground,
                               ),
                             ),
                           ),
@@ -880,6 +934,80 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
                     ),
                   ],
                   const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    initialValue: _preferredLanguage != null &&
+                            (widget.availableLanguages.contains(_preferredLanguage) ||
+                                MahomiService.knownLanguages.containsKey(_preferredLanguage))
+                        ? _preferredLanguage
+                        : null,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Chapter Language',
+                      prefixIcon: Icon(Icons.translate_rounded, size: 19),
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('App Default'),
+                      ),
+                      for (final code in (widget.availableLanguages.isNotEmpty
+                          ? widget.availableLanguages
+                          : MahomiService.knownLanguages.keys
+                              .where((k) => k != 'system')
+                              .toList()))
+                        DropdownMenuItem<String?>(
+                          value: code,
+                          child: Text(
+                            MahomiService.knownLanguages[code] ??
+                                code.toUpperCase(),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (val) =>
+                        setState(() => _preferredLanguage = val),
+                  ),
+                  if (widget.scanlators.isNotEmpty ||
+                      _preferredScanlator != null) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String?>(
+                      initialValue: _preferredScanlator != null &&
+                              widget.scanlators.contains(_preferredScanlator)
+                          ? _preferredScanlator
+                          : null,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Scanlator Group',
+                        prefixIcon: Icon(Icons.groups_rounded, size: 19),
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('All Groups'),
+                        ),
+                        for (final group in widget.scanlators)
+                          DropdownMenuItem<String?>(
+                            value: group,
+                            child: Text(
+                              group,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        if (_preferredScanlator != null &&
+                            !widget.scanlators.contains(_preferredScanlator))
+                          DropdownMenuItem<String?>(
+                            value: _preferredScanlator,
+                            child: Text(
+                              _preferredScanlator!,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (val) =>
+                          setState(() => _preferredScanlator = val),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _notesController,
                     maxLines: 2,
@@ -929,6 +1057,7 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
                   ),
                 ],
               ),
+            ),
             ),
           ),
         ),

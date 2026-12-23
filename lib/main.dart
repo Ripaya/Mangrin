@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/constants/app_constants.dart';
 import 'core/crash/crash_guard.dart';
+import 'core/navigation/trailer_route_observer.dart';
 import 'core/theme/mangrin_theme.dart';
 import 'data/repositories/app_preferences_repository.dart';
 import 'data/repositories/library_repository.dart';
@@ -12,6 +13,7 @@ import 'data/repositories/metadata_repository.dart';
 import 'data/repositories/news_repository.dart';
 import 'data/services/anilist_auth_service.dart';
 import 'data/services/app_lock_service.dart';
+import 'data/services/history_service.dart';
 import 'data/services/mahomi_service.dart';
 import 'features/shell/mangrin_shell.dart';
 import 'features/shell/mangrin_shell_scope.dart';
@@ -22,13 +24,26 @@ Future<void> main() async {
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
+      // Keep decoded cover art warm in memory to avoid thrashing during scroll.
+      PaintingBinding.instance.imageCache.maximumSize = 250;
+      PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
       _installCrashHandlers();
 
       final library = LibraryRepository();
       final prefs = AppPreferencesRepository();
       final anilistAuth = AniListAuthService();
-      await Future.wait([library.load(), prefs.load(), anilistAuth.load()]);
-      unawaited(MahomiService.shared.ensureBundleLoaded());
+      await Future.wait([
+        library.load(),
+        prefs.load(),
+        anilistAuth.load(),
+        HistoryService.shared.load(),
+      ]);
+      // Load cached bundle immediately, then check Drive for newer modules in parallel.
+      unawaited(
+        MahomiService.shared
+            .ensureBundleLoaded()
+            .then((_) => MahomiService.shared.checkForBundleUpdateIfDue()),
+      );
       runApp(
         MangrinApp(
           library: library,
@@ -54,9 +69,8 @@ void _installCrashHandlers() {
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
     if (details.silent) return;
-    // Ignore non-fatal image loading failures (handled inline by errorBuilders)
-    // so a single broken cover never hijacks the app into the crash screen.
     if (details.library == 'image resource service') return;
+    if (CrashGuard.isNonFatalError(details.exception)) return;
     CrashGuard.instance.recordCrash(
       details.exception,
       details.stack,
@@ -65,6 +79,7 @@ void _installCrashHandlers() {
   };
 
   PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    if (CrashGuard.isNonFatalError(error)) return true;
     CrashGuard.instance.recordCrash(
       error,
       stack,
@@ -74,13 +89,15 @@ void _installCrashHandlers() {
   };
 
   ErrorWidget.builder = (FlutterErrorDetails details) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      CrashGuard.instance.recordCrash(
-        details.exception,
-        details.stack,
-        context: details.context?.toDescription() ?? 'Widget build error',
-      );
-    });
+    if (!CrashGuard.isNonFatalError(details.exception)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        CrashGuard.instance.recordCrash(
+          details.exception,
+          details.stack,
+          context: details.context?.toDescription() ?? 'Widget build error',
+        );
+      });
+    }
     return const SizedBox.shrink();
   };
 }
@@ -149,14 +166,23 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
         listenable: widget.prefs,
         builder: (context, _) {
           final showLock = widget.prefs.isLockEnabled && !_unlocked;
+          final tertiaryOverride = widget.prefs.resolvedBackgroundColor;
+          final translucent =
+              widget.prefs.backgroundMode != AppBackgroundMode.staticColor;
           return MaterialApp(
             navigatorKey: _navigatorKey,
-            navigatorObservers: [_crashObserver],
+            navigatorObservers: [_crashObserver, trailerRouteObserver],
             title: AppConstants.appName,
             debugShowCheckedModeBanner: false,
             themeMode: widget.prefs.themeMode,
-            theme: MangrinTheme.light(),
-            darkTheme: MangrinTheme.dark(),
+            theme: MangrinTheme.light(
+              tertiaryOverride: tertiaryOverride,
+              translucentScaffold: translucent,
+            ),
+            darkTheme: MangrinTheme.dark(
+              tertiaryOverride: tertiaryOverride,
+              translucentScaffold: translucent,
+            ),
             builder: (context, child) {
               return ListenableBuilder(
                 listenable: CrashGuard.instance,

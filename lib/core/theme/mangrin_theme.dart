@@ -36,6 +36,32 @@ class MangrinColors extends ThemeExtension<MangrinColors> {
   final Color onBackground;
   final Color surfaceElevated;
 
+  /// High-contrast foreground rendered on top of [primary] pills/buttons.
+  Color get onPrimary => Colors.white;
+
+  /// High-contrast dark ink rendered on top of [secondary] (`#BED050`) fills
+  /// in both light and dark modes (WCAG AA compliant vs white `#FFFFFF`).
+  Color get onSecondary => const Color(0xFF141508);
+
+  /// Accessible foreground rendered on top of [tertiary] headers/surfaces.
+  Color get onTertiary =>
+      tertiary.computeLuminance() > 0.34
+          ? const Color(0xFF141413)
+          : Colors.white;
+
+  /// Darkened chartreuse tone for icons/text sitting on light surfaces
+  /// (`#F5F4F2` / `#FFFFFF`), preventing low-contrast `#BED050` text.
+  Color get secondaryInk =>
+      background.computeLuminance() > 0.5
+          ? const Color(0xFF5A6608)
+          : secondary;
+
+  /// Muted readable secondary text with guaranteed AA legibility on canvas.
+  Color get mutedInk =>
+      background.computeLuminance() > 0.5
+          ? const Color(0xFF5F5B54)
+          : const Color(0xFFB3AEA6);
+
   // Core Brand Palette Tokens
   static const Color brandPrimary = Color(0xFFE00001);
   static const Color brandSecondary = Color(0xFFBED050);
@@ -109,34 +135,41 @@ class MangrinTheme {
 
   static const String fontFamily = 'Nunito';
 
-  static ThemeData light() => _build(
+  static ThemeData light({Color? tertiaryOverride, bool translucentScaffold = false}) => _build(
         brightness: Brightness.light,
-        tokens: MangrinColors.lightTokens,
+        tokens: tertiaryOverride == null
+            ? MangrinColors.lightTokens
+            : MangrinColors.lightTokens.copyWith(tertiary: tertiaryOverride),
+        translucentScaffold: translucentScaffold,
       );
 
-  static ThemeData dark() => _build(
+  static ThemeData dark({Color? tertiaryOverride, bool translucentScaffold = false}) => _build(
         brightness: Brightness.dark,
-        tokens: MangrinColors.darkTokens,
+        tokens: tertiaryOverride == null
+            ? MangrinColors.darkTokens
+            : MangrinColors.darkTokens.copyWith(tertiary: tertiaryOverride),
+        translucentScaffold: translucentScaffold,
       );
 
   static ThemeData _build({
     required Brightness brightness,
     required MangrinColors tokens,
+    bool translucentScaffold = false,
   }) {
     final colorScheme = ColorScheme(
       brightness: brightness,
       primary: tokens.primary,
-      onPrimary: Colors.white,
+      onPrimary: tokens.onPrimary,
       secondary: tokens.secondary,
-      onSecondary: tokens.onBackground,
+      onSecondary: tokens.onSecondary,
       tertiary: tokens.tertiary,
-      onTertiary: tokens.onBackground,
-      error: tokens.primary,
+      onTertiary: tokens.onTertiary,
+      error: const Color(0xFFC62828),
       onError: Colors.white,
       surface: tokens.background,
       onSurface: tokens.onBackground,
       surfaceContainerHighest: tokens.surfaceElevated,
-      onSurfaceVariant: tokens.tertiary,
+      onSurfaceVariant: tokens.mutedInk,
       outline: tokens.tertiary.withValues(alpha: 0.35),
       outlineVariant: tokens.tertiary.withValues(alpha: 0.22),
     );
@@ -146,7 +179,8 @@ class MangrinTheme {
       brightness: brightness,
       fontFamily: fontFamily,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: tokens.background,
+      scaffoldBackgroundColor:
+          translucentScaffold ? Colors.transparent : tokens.background,
       extensions: [tokens],
       inputDecorationTheme: InputDecorationTheme(
         filled: true,

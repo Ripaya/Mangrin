@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
+import '../shell/widgets/mangrin_image.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
@@ -86,6 +87,8 @@ class MediaCollectionView extends StatelessWidget {
             return _MediaGridTile(
               item: item,
               rank: rank,
+              compact: layout == ContentViewLayout.compactGrid,
+              coverOnly: layout == ContentViewLayout.coverOnlyGrid,
               onTap: () => onTapItem(item),
             );
           },
@@ -292,10 +295,11 @@ class _MediaEditorialCard extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (bg != null && bg.isNotEmpty)
-                  Image.network(
-                    bg,
+                  MangrinNetworkImage(
+                    url: bg,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    cacheWidth: 720,
+                    fallbackColor: colors.surfaceElevated,
                   ),
                 Container(
                   decoration: BoxDecoration(
@@ -373,17 +377,21 @@ class _MediaGridTile extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.rank,
+    this.compact = false,
+    this.coverOnly = false,
   });
 
   final MediaItem item;
   final VoidCallback onTap;
   final int? rank;
+  final bool compact;
+  final bool coverOnly;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(compact ? 14 : 20),
       child: Material(
         color: colors.surfaceElevated,
         child: InkWell(
@@ -392,74 +400,83 @@ class _MediaGridTile extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               if (item.coverUrl != null && item.coverUrl!.isNotEmpty)
-                Image.network(
-                  item.coverUrl!,
+                MangrinNetworkImage(
+                  url: item.coverUrl!,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  cacheWidth: compact ? 320 : 480,
+                  fallbackColor: colors.surfaceElevated,
                 ),
-              Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.center,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withValues(alpha: 0.88),
-                    ],
+              if (!coverOnly)
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.center,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.88),
+                      ],
+                    ),
                   ),
                 ),
-              ),
               if (rank != null)
                 Positioned(
-                  top: 8,
-                  left: 8,
+                  top: compact ? 6 : 8,
+                  left: compact ? 6 : 8,
                   child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 6 : 8,
+                      vertical: compact ? 2 : 3,
+                    ),
                     decoration: BoxDecoration(
                       color: colors.primary,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
                       '#$rank',
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Colors.white,
-                        fontSize: 11.5,
+                        fontSize: compact ? 10 : 11.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
                 ),
-              Positioned(
-                left: 10,
-                right: 10,
-                bottom: 10,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        height: 1.15,
+              if (!coverOnly)
+                Positioned(
+                  left: compact ? 7 : 10,
+                  right: compact ? 7 : 10,
+                  bottom: compact ? 7 : 10,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        maxLines: compact ? 1 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: compact ? 11.5 : 13,
+                          fontWeight: FontWeight.w800,
+                          height: 1.15,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      item.format.label,
-                      style: TextStyle(
-                        color: colors.secondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
+                      if (!compact) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          item.format.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: colors.secondary,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -648,10 +665,11 @@ class _TrackedEditorialCard extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (bg != null && bg.isNotEmpty)
-                  Image.network(
-                    bg,
+                  MangrinNetworkImage(
+                    url: bg,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    cacheWidth: 720,
+                    fallbackColor: colors.surfaceElevated,
                   ),
                 Container(
                   decoration: BoxDecoration(
@@ -754,10 +772,11 @@ class _TrackedGridTile extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (media.coverUrl != null && media.coverUrl!.isNotEmpty)
-                  Image.network(
-                    media.coverUrl!,
+                  MangrinNetworkImage(
+                    url: media.coverUrl!,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    cacheWidth: 480,
+                    fallbackColor: colors.surfaceElevated,
                   ),
                 if (!coverOnly)
                   Container(
@@ -914,10 +933,11 @@ class _CoverBox extends StatelessWidget {
         height: height,
         color: colors.background,
         child: url != null && url!.isNotEmpty
-            ? Image.network(
-                url!,
+            ? MangrinNetworkImage(
+                url: url!,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                cacheWidth: (width * 3).round(),
+                fallbackColor: colors.background,
               )
             : null,
       ),

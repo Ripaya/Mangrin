@@ -91,6 +91,7 @@ class RankingsStrip extends StatelessWidget {
               final rank = index + 1;
 
               return GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTap: () => ContentDetailScreen.open(
                   context,
                   media: item,
@@ -120,16 +121,20 @@ class RankingsStrip extends StatelessWidget {
                         top: 4,
                         right: 4,
                         bottom: 14,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(20),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: colors.surfaceElevated,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: colors.tertiary.withValues(alpha: 0.22),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.14),
+                                blurRadius: 14,
+                                offset: const Offset(0, 6),
                               ),
-                            ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
                             child: MangrinNetworkImage(
                               url: item.coverUrl,
                               fit: BoxFit.cover,

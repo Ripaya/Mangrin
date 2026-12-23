@@ -142,57 +142,61 @@ class MediaItem {
         .where((l) => l.url.isNotEmpty)
         .toList();
 
-    final cover = json['coverImage'] as Map<String, dynamic>?;
-    final rawScore = json['averageScore'] as num?;
+    final cover = json['coverImage'] is Map
+        ? Map<String, dynamic>.from(json['coverImage'] as Map)
+        : null;
+    final rawScore = json['averageScore'] is num
+        ? (json['averageScore'] as num).toDouble()
+        : double.tryParse(json['averageScore']?.toString() ?? '');
 
     return MediaItem(
       id: 'anilist:${json['id']}',
       source: 'anilist',
       title: primary,
       subtitle: secondary,
-      idMal: json['idMal'] as int?,
+      idMal: (json['idMal'] as num?)?.toInt(),
       synonyms: (json['synonyms'] as List<dynamic>? ?? const [])
           .map((e) => e.toString().trim())
           .where((e) => e.isNotEmpty)
           .toList(),
       format: MediaFormat.fromAniList(
-        format: json['format'] as String?,
-        countryOfOrigin: json['countryOfOrigin'] as String?,
+        format: json['format']?.toString(),
+        countryOfOrigin: json['countryOfOrigin']?.toString(),
         tags: rawTags,
       ),
-      publishingStatus: PublishingStatus.fromKey(json['status'] as String?),
-      totalChapters: json['chapters'] as int?,
+      publishingStatus: PublishingStatus.fromKey(json['status']?.toString()),
+      totalChapters: (json['chapters'] as num?)?.toInt(),
       coverUrl:
-          (cover?['extraLarge'] ?? cover?['large'] ?? cover?['medium']) as String?,
-      bannerUrl: json['bannerImage'] as String?,
-      coverColorHex: cover?['color'] as String?,
+          (cover?['extraLarge'] ?? cover?['large'] ?? cover?['medium'])?.toString(),
+      bannerUrl: json['bannerImage']?.toString(),
+      coverColorHex: cover?['color']?.toString(),
       genres: genres,
       tags: rawTags.take(12).toList(),
       staff: staff,
       externalLinks: links,
       averageScore: rawScore != null ? rawScore / 10.0 : null,
-      synopsis: (json['description'] as String?)?.trim(),
-      siteUrl: json['siteUrl'] as String?,
+      synopsis: json['description']?.toString().trim(),
+      siteUrl: json['siteUrl']?.toString(),
     );
   }
 
   factory MediaItem.fromJson(Map<String, dynamic> json) {
     return MediaItem(
-      id: json['id'] as String,
-      source: json['source'] as String? ?? 'manual',
-      title: json['title'] as String? ?? 'Untitled',
-      subtitle: json['subtitle'] as String?,
-      idMal: json['idMal'] as int?,
+      id: json['id']?.toString() ?? '',
+      source: json['source']?.toString() ?? 'manual',
+      title: json['title']?.toString() ?? 'Untitled',
+      subtitle: json['subtitle']?.toString(),
+      idMal: (json['idMal'] as num?)?.toInt(),
       synonyms: (json['synonyms'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
-      format: MediaFormat.fromKey(json['format'] as String?),
+      format: MediaFormat.fromKey(json['format']?.toString()),
       publishingStatus:
-          PublishingStatus.fromKey(json['publishingStatus'] as String?),
-      totalChapters: json['totalChapters'] as int?,
-      coverUrl: json['coverUrl'] as String?,
-      bannerUrl: json['bannerUrl'] as String?,
-      coverColorHex: json['coverColorHex'] as String?,
+          PublishingStatus.fromKey(json['publishingStatus']?.toString()),
+      totalChapters: (json['totalChapters'] as num?)?.toInt(),
+      coverUrl: json['coverUrl']?.toString(),
+      bannerUrl: json['bannerUrl']?.toString(),
+      coverColorHex: json['coverColorHex']?.toString(),
       genres: (json['genres'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -200,18 +204,18 @@ class MediaItem {
           .map((e) => e.toString())
           .toList(),
       staff: (json['staff'] as List<dynamic>? ?? const [])
-          .whereType<Map<String, dynamic>>()
-          .map(MediaStaffMember.fromJson)
+          .whereType<Map>()
+          .map((m) => MediaStaffMember.fromJson(Map<String, dynamic>.from(m)))
           .where((s) => s.name.isNotEmpty)
           .toList(),
       externalLinks: (json['externalLinks'] as List<dynamic>? ?? const [])
-          .whereType<Map<String, dynamic>>()
-          .map(MediaExternalLink.fromJson)
+          .whereType<Map>()
+          .map((m) => MediaExternalLink.fromJson(Map<String, dynamic>.from(m)))
           .where((l) => l.url.isNotEmpty)
           .toList(),
       averageScore: (json['averageScore'] as num?)?.toDouble(),
-      synopsis: json['synopsis'] as String?,
-      siteUrl: json['siteUrl'] as String?,
+      synopsis: json['synopsis']?.toString(),
+      siteUrl: json['siteUrl']?.toString(),
     );
   }
 

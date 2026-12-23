@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/text_utils.dart';
+import '../../shell/widgets/mangrin_image.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/models/media_update_event.dart';
 import '../../../data/models/news_item.dart';
@@ -596,12 +597,13 @@ class _NewsPanelBody extends StatelessWidget {
             if (news.imageUrl != null && news.imageUrl!.isNotEmpty) ...[
               ClipRRect(
                 borderRadius: BorderRadius.circular(22),
-                child: Image.network(
-                  news.imageUrl!,
+                child: MangrinNetworkImage(
+                  url: news.imageUrl!,
                   height: 190,
                   width: double.infinity,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  cacheWidth: 960,
+                  fallbackColor: Colors.black26,
                 ),
               ),
               const SizedBox(height: 18),
@@ -644,10 +646,19 @@ class _NewsPanelBody extends StatelessWidget {
                   color: colors.primary,
                   shape: const CircleBorder(),
                   child: InkWell(
-                    onTap: () => launchUrl(
-                      Uri.parse(news.url),
-                      mode: LaunchMode.externalApplication,
-                    ),
+                    onTap: () async {
+                      final uri = Uri.tryParse(news.url.trim());
+                      if (uri == null ||
+                          (uri.scheme != 'https' && uri.scheme != 'http')) {
+                        return;
+                      }
+                      try {
+                        await launchUrl(
+                          uri,
+                          mode: LaunchMode.externalApplication,
+                        );
+                      } catch (_) {}
+                    },
                     customBorder: const CircleBorder(),
                     child: const SizedBox(
                       width: 44,

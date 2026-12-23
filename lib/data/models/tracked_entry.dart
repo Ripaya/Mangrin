@@ -88,6 +88,7 @@ class TrackedEntry {
     required this.status,
     required this.chaptersRead,
     required this.updatedAt,
+    this.inStack = true,
     this.rating,
     this.notes = '',
     this.customTags = const [],
@@ -101,6 +102,7 @@ class TrackedEntry {
     this.unreadChapterKeys = const {},
     this.bookmarkedChapterKeys = const {},
     this.downloadedChapterKeys = const {},
+    this.chapterReadWatermark,
     this.addedAt,
     this.lastReadAt,
     this.latestChapterNumber,
@@ -108,6 +110,11 @@ class TrackedEntry {
     this.customCoverPath,
     this.preferredLanguage,
     this.preferredScanlator,
+    this.stickToScanlator = false,
+    this.matchedSourceId,
+    this.matchedTitle,
+    this.matchedUrl,
+    this.matchedSlug,
     this.perSeriesReaderSettings,
   });
 
@@ -115,6 +122,10 @@ class TrackedEntry {
   final ReadingStatus status;
   final double chaptersRead;
   final DateTime updatedAt;
+  /// False when this record exists solely to persist source, language,
+  /// scanlator, manual match, read history, downloads, or notes for a title
+  /// that the user has NOT added to their Stack.
+  final bool inStack;
   final double? rating;
   final String notes;
   final List<String> customTags;
@@ -128,6 +139,11 @@ class TrackedEntry {
   final Set<String> unreadChapterKeys;
   final Set<String> bookmarkedChapterKeys;
   final Set<String> downloadedChapterKeys;
+  /// Contiguous / imported baseline chapter number considered read when no
+  /// explicit key entry exists. Null falls back to [chaptersRead] for legacy
+  /// entries. Keeping this distinct from [chaptersRead] stops out-of-order
+  /// reads (e.g. jumping to Ch 10) from marking Ch 1–9 read.
+  final double? chapterReadWatermark;
   final DateTime? addedAt;
   final DateTime? lastReadAt;
   final double? latestChapterNumber;
@@ -135,6 +151,11 @@ class TrackedEntry {
   final String? customCoverPath;
   final String? preferredLanguage;
   final String? preferredScanlator;
+  final bool stickToScanlator;
+  final String? matchedSourceId;
+  final String? matchedTitle;
+  final String? matchedUrl;
+  final String? matchedSlug;
   final Map<String, dynamic>? perSeriesReaderSettings;
 
   String get id => media.id;
@@ -172,6 +193,7 @@ class TrackedEntry {
       chaptersRead: (json['chaptersRead'] as num?)?.toDouble() ?? 0,
       updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
           DateTime.now(),
+      inStack: json['inStack'] as bool? ?? true,
       rating: (json['rating'] as num?)?.toDouble(),
       notes: json['notes'] as String? ?? '',
       customTags: (json['customTags'] as List<dynamic>? ?? const [])
@@ -187,6 +209,8 @@ class TrackedEntry {
       unreadChapterKeys: stringSet(json['unreadChapterKeys']),
       bookmarkedChapterKeys: stringSet(json['bookmarkedChapterKeys']),
       downloadedChapterKeys: stringSet(json['downloadedChapterKeys']),
+      chapterReadWatermark:
+          (json['chapterReadWatermark'] as num?)?.toDouble(),
       addedAt: DateTime.tryParse(json['addedAt'] as String? ?? ''),
       lastReadAt: DateTime.tryParse(json['lastReadAt'] as String? ?? ''),
       latestChapterNumber: (json['latestChapterNumber'] as num?)?.toDouble(),
@@ -194,6 +218,11 @@ class TrackedEntry {
       customCoverPath: json['customCoverPath'] as String?,
       preferredLanguage: json['preferredLanguage'] as String?,
       preferredScanlator: json['preferredScanlator'] as String?,
+      stickToScanlator: json['stickToScanlator'] as bool? ?? false,
+      matchedSourceId: json['matchedSourceId'] as String?,
+      matchedTitle: json['matchedTitle'] as String?,
+      matchedUrl: json['matchedUrl'] as String?,
+      matchedSlug: json['matchedSlug'] as String?,
       perSeriesReaderSettings: rawReaderSettings is Map
           ? Map<String, dynamic>.from(rawReaderSettings)
           : null,
@@ -206,6 +235,7 @@ class TrackedEntry {
       'status': status.name,
       'chaptersRead': chaptersRead,
       'updatedAt': updatedAt.toIso8601String(),
+      if (!inStack) 'inStack': false,
       'rating': rating,
       'notes': notes,
       'customTags': customTags,
@@ -222,6 +252,8 @@ class TrackedEntry {
       'unreadChapterKeys': unreadChapterKeys.toList(),
       'bookmarkedChapterKeys': bookmarkedChapterKeys.toList(),
       'downloadedChapterKeys': downloadedChapterKeys.toList(),
+      if (chapterReadWatermark != null)
+        'chapterReadWatermark': chapterReadWatermark,
       if (addedAt != null) 'addedAt': addedAt!.toIso8601String(),
       if (lastReadAt != null) 'lastReadAt': lastReadAt!.toIso8601String(),
       if (latestChapterNumber != null)
@@ -230,6 +262,11 @@ class TrackedEntry {
       if (customCoverPath != null) 'customCoverPath': customCoverPath,
       if (preferredLanguage != null) 'preferredLanguage': preferredLanguage,
       if (preferredScanlator != null) 'preferredScanlator': preferredScanlator,
+      if (stickToScanlator) 'stickToScanlator': true,
+      if (matchedSourceId != null) 'matchedSourceId': matchedSourceId,
+      if (matchedTitle != null) 'matchedTitle': matchedTitle,
+      if (matchedUrl != null) 'matchedUrl': matchedUrl,
+      if (matchedSlug != null) 'matchedSlug': matchedSlug,
       if (perSeriesReaderSettings != null)
         'perSeriesReaderSettings': perSeriesReaderSettings,
     };
@@ -240,6 +277,7 @@ class TrackedEntry {
     ReadingStatus? status,
     double? chaptersRead,
     DateTime? updatedAt,
+    bool? inStack,
     double? rating,
     bool clearRating = false,
     String? notes,
@@ -257,6 +295,8 @@ class TrackedEntry {
     Set<String>? unreadChapterKeys,
     Set<String>? bookmarkedChapterKeys,
     Set<String>? downloadedChapterKeys,
+    double? chapterReadWatermark,
+    bool clearChapterReadWatermark = false,
     DateTime? addedAt,
     DateTime? lastReadAt,
     bool clearLastReadAt = false,
@@ -268,6 +308,12 @@ class TrackedEntry {
     bool clearPreferredLanguage = false,
     String? preferredScanlator,
     bool clearPreferredScanlator = false,
+    bool? stickToScanlator,
+    String? matchedSourceId,
+    String? matchedTitle,
+    String? matchedUrl,
+    String? matchedSlug,
+    bool clearMatchedSource = false,
     Map<String, dynamic>? perSeriesReaderSettings,
     bool clearPerSeriesReaderSettings = false,
   }) {
@@ -276,6 +322,7 @@ class TrackedEntry {
       status: status ?? this.status,
       chaptersRead: chaptersRead ?? this.chaptersRead,
       updatedAt: updatedAt ?? this.updatedAt,
+      inStack: inStack ?? this.inStack,
       rating: clearRating ? null : (rating ?? this.rating),
       notes: notes ?? this.notes,
       customTags: customTags ?? this.customTags,
@@ -293,6 +340,9 @@ class TrackedEntry {
           bookmarkedChapterKeys ?? this.bookmarkedChapterKeys,
       downloadedChapterKeys:
           downloadedChapterKeys ?? this.downloadedChapterKeys,
+      chapterReadWatermark: clearChapterReadWatermark
+          ? null
+          : (chapterReadWatermark ?? this.chapterReadWatermark),
       addedAt: addedAt ?? this.addedAt,
       lastReadAt: clearLastReadAt ? null : (lastReadAt ?? this.lastReadAt),
       latestChapterNumber: latestChapterNumber ?? this.latestChapterNumber,
@@ -306,6 +356,15 @@ class TrackedEntry {
       preferredScanlator: clearPreferredScanlator
           ? null
           : (preferredScanlator ?? this.preferredScanlator),
+      stickToScanlator: stickToScanlator ?? this.stickToScanlator,
+      matchedSourceId: clearMatchedSource
+          ? null
+          : (matchedSourceId ?? this.matchedSourceId),
+      matchedTitle:
+          clearMatchedSource ? null : (matchedTitle ?? this.matchedTitle),
+      matchedUrl: clearMatchedSource ? null : (matchedUrl ?? this.matchedUrl),
+      matchedSlug:
+          clearMatchedSource ? null : (matchedSlug ?? this.matchedSlug),
       perSeriesReaderSettings: clearPerSeriesReaderSettings
           ? null
           : (perSeriesReaderSettings ?? this.perSeriesReaderSettings),

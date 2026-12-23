@@ -492,12 +492,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.byKey(const ValueKey('about_wordmark')), findsOneWidget);
+    expect(find.text('About'), findsOneWidget);
+    expect(find.text('Mangrin'), findsOneWidget);
+    expect(find.text('0.3.0-beta'), findsOneWidget);
     expect(find.text('manga.grin'), findsOneWidget);
-    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -420));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.textContaining('Ripaya'), findsWidgets);
+    expect(find.text('Mahomi Module'), findsOneWidget);
+    expect(find.textContaining('Ripaya'), findsNothing);
   });
 
   testWidgets('AppLockScreen fallback retries unlock cleanly',

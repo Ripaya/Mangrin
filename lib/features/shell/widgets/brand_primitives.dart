@@ -140,7 +140,18 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (disableAnim && _controller.isAnimating) {
+      _controller.stop();
+    } else if (!disableAnim && !_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override

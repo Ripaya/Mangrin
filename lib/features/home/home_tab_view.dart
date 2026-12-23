@@ -6,18 +6,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
-
+import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/media_update_event.dart';
 import '../../data/models/news_item.dart';
-import '../../data/models/promo_banner.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
-import '../../data/services/mahomi_service.dart';
 import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -59,7 +57,6 @@ class _HomeTabViewState extends State<HomeTabView> {
   String? _error;
 
   List<MediaItem> _carouselItems = const [];
-  List<PromoBanner> _promoBanners = const [];
   List<MediaItem> _top50 = const [];
   List<MediaItem> _famous = const [];
   List<MediaItem> _best = const [];
@@ -71,7 +68,7 @@ class _HomeTabViewState extends State<HomeTabView> {
   void _collectMetadataDiffs(List<MediaItem> fetchedItems) {
     if (widget.library.entries.isEmpty || fetchedItems.isEmpty) return;
     final byId = {for (final item in fetchedItems) item.id: item};
-    var added = false;
+    final newEvents = <MediaUpdateEvent>[];
     for (final entry in widget.library.entries) {
       final latest = byId[entry.media.id];
       if (latest == null) continue;
@@ -82,12 +79,19 @@ class _HomeTabViewState extends State<HomeTabView> {
         );
         if (!exists) {
           _updateEvents.add(d);
-          added = true;
+          newEvents.add(d);
         }
       }
     }
-    if (added) {
+    if (newEvents.isNotEmpty) {
       unawaited(_persistUpdateEvents());
+      final titlesById = {for (final item in fetchedItems) item.id: item.title};
+      unawaited(
+        NotificationService.shared.notifyUpdates(
+          newEvents,
+          titlesById: titlesById,
+        ),
+      );
     }
   }
 
@@ -100,7 +104,9 @@ class _HomeTabViewState extends State<HomeTabView> {
       final list = (jsonDecode(raw) as List<dynamic>)
           .whereType<Map<String, dynamic>>()
           .map(MediaUpdateEvent.fromJson)
-          .where((e) => now.difference(e.detectedAt) <= const Duration(hours: 36))
+          .where(
+            (e) => now.difference(e.detectedAt) <= const Duration(hours: 36),
+          )
           .toList();
       _updateEvents
         ..clear()
@@ -113,7 +119,9 @@ class _HomeTabViewState extends State<HomeTabView> {
       final sp = await SharedPreferences.getInstance();
       final now = DateTime.now();
       final fresh = _updateEvents
-          .where((e) => now.difference(e.detectedAt) <= const Duration(hours: 36))
+          .where(
+            (e) => now.difference(e.detectedAt) <= const Duration(hours: 36),
+          )
           .map((e) => e.toJson())
           .toList();
       await sp.setString(
@@ -124,12 +132,16 @@ class _HomeTabViewState extends State<HomeTabView> {
   }
 
   bool _searching = false;
+  bool _searchCompleted = false;
+  int _searchGeneration = 0;
+  String? _scheduledSearchSignature;
   List<MediaItem> _searchResults = const [];
 
   @override
   void initState() {
     super.initState();
-    _searchController = widget.externalSearchController ??
+    _searchController =
+        widget.externalSearchController ??
         HeaderSearchController(
           filterOptions: const ['All', 'Manga', 'Manhwa', 'Webtoon', 'Novel'],
           sortOptions: const [
@@ -137,7 +149,7 @@ class _HomeTabViewState extends State<HomeTabView> {
             'Trending',
             'Score',
             'Popular',
-            'Newest'
+            'Newest',
           ],
         );
     _searchController.setAvailableGenresAndTags(
@@ -158,20 +170,47 @@ class _HomeTabViewState extends State<HomeTabView> {
     super.dispose();
   }
 
+  String _searchSignature() {
+    final genres = _searchController.selectedGenres.toList()..sort();
+    final tags = _searchController.selectedTags.toList()..sort();
+    return [
+      _searchController.query.trim(),
+      _searchController.activeFilter ?? '',
+      _searchController.activeSort ?? '',
+      genres.join(','),
+      tags.join(','),
+    ].join('\u0000');
+  }
+
   void _onSearchStateChanged() {
     if (!_searchController.isActive) {
-      if (_searchResults.isNotEmpty || _searching) {
+      _searchDebounce?.cancel();
+      _scheduledSearchSignature = null;
+      _searchGeneration++;
+      final hadSearchState =
+          _searchResults.isNotEmpty || _searching || _searchCompleted;
+      if (hadSearchState) {
         setState(() {
           _searchResults = const [];
           _searching = false;
+          _searchCompleted = false;
         });
+      } else {
+        _searchCompleted = false;
       }
       return;
     }
 
+    final signature = _searchSignature();
+    if (signature == _scheduledSearchSignature) return;
+    _scheduledSearchSignature = signature;
     _searchDebounce?.cancel();
+    _searchGeneration++;
+    if (!_searching) {
+      setState(() => _searching = true);
+    }
     _searchDebounce = Timer(
-      const Duration(milliseconds: 280),
+      const Duration(milliseconds: 400),
       () => _executeHomeSearch(),
     );
   }
@@ -186,8 +225,20 @@ class _HomeTabViewState extends State<HomeTabView> {
     };
   }
 
+  List<String>? _sortListForOption(String? option) {
+    return switch (option) {
+      'Trending' => const ['TRENDING_DESC', 'POPULARITY_DESC'],
+      'Score' => const ['SCORE_DESC'],
+      'Popular' => const ['POPULARITY_DESC'],
+      'Newest' => const ['START_DATE_DESC', 'POPULARITY_DESC'],
+      _ => null,
+    };
+  }
+
   Future<void> _executeHomeSearch() async {
-    if (!_searchController.isActive) return;
+    if (!mounted || !_searchController.isActive) return;
+    _searchDebounce?.cancel();
+    final gen = ++_searchGeneration;
     setState(() => _searching = true);
 
     final query = _searchController.query.trim();
@@ -195,6 +246,7 @@ class _HomeTabViewState extends State<HomeTabView> {
     final selectedGenres = _searchController.selectedGenres.toList();
     final selectedTags = _searchController.selectedTags.toList();
     final sortOption = _searchController.activeSort;
+    final sortList = _sortListForOption(sortOption);
 
     try {
       List<MediaItem> results;
@@ -206,34 +258,27 @@ class _HomeTabViewState extends State<HomeTabView> {
           formatFilter: formatFilter,
           genres: selectedGenres,
           tags: selectedTags,
+          sort: sortList,
         );
       } else {
-        final sortList = switch (sortOption) {
-          'Score' => const ['SCORE_DESC'],
-          'Popular' => const ['POPULARITY_DESC'],
-          'Newest' => const ['START_DATE_DESC', 'POPULARITY_DESC'],
-          _ => const ['TRENDING_DESC', 'POPULARITY_DESC'],
-        };
         results = await widget.metadata.fetchSorted(
-          sort: sortList,
+          sort: sortList ?? const ['TRENDING_DESC', 'POPULARITY_DESC'],
           formatFilter: formatFilter,
           perPage: 24,
         );
       }
 
-      if (query.isNotEmpty && sortOption != null && sortOption != 'Default') {
-        results = [...results];
-        if (sortOption == 'Score') {
-          results.sort(
-            (a, b) => (b.averageScore ?? 0).compareTo(a.averageScore ?? 0),
-          );
-        }
+      if (sortOption == 'Score') {
+        results = [
+          ...results,
+        ]..sort((a, b) => (b.averageScore ?? 0).compareTo(a.averageScore ?? 0));
       }
 
-      if (!mounted) return;
+      if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _searchResults = results;
         _searching = false;
+        _searchCompleted = true;
       });
     } catch (_) {
       // Fallback gracefully to local cached pool when offline.
@@ -241,24 +286,39 @@ class _HomeTabViewState extends State<HomeTabView> {
       for (final item in [..._top50, ..._famous, ..._best, ..._newItems]) {
         localPool[item.id] = item;
       }
+      final q = query.toLowerCase();
       final fallback = localPool.values.where((item) {
         if (formatFilter != null && item.format != formatFilter) return false;
-        if (query.isEmpty) return true;
-        return item.title.toLowerCase().contains(query.toLowerCase());
+        if (selectedGenres.isNotEmpty &&
+            !selectedGenres.every((g) => item.genres.contains(g))) {
+          return false;
+        }
+        if (selectedTags.isNotEmpty &&
+            !selectedTags.every((t) => item.tags.contains(t))) {
+          return false;
+        }
+        if (q.isEmpty) return true;
+        return item.title.toLowerCase().contains(q) ||
+            (item.subtitle?.toLowerCase().contains(q) ?? false);
       }).toList();
-      if (!mounted) return;
+      if (sortOption == 'Score') {
+        fallback.sort(
+          (a, b) => (b.averageScore ?? 0).compareTo(a.averageScore ?? 0),
+        );
+      }
+      if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _searchResults = fallback;
         _searching = false;
+        _searchCompleted = true;
       });
     }
   }
 
   Future<void> _bootstrapAndLoad() async {
-    await Future.wait([
-      _loadPersistedUpdateEvents(),
-      widget.metadata.loadDiskCache(),
-      widget.newsRepository.loadDiskCache(),
+    // Genres/tags are nice-to-have search metadata; never block the Home feed
+    // on a slow or offline AniList taxonomy request.
+    unawaited(
       widget.metadata.loadGenresAndTags().then((_) {
         if (mounted) {
           _searchController.setAvailableGenresAndTags(
@@ -267,32 +327,56 @@ class _HomeTabViewState extends State<HomeTabView> {
           );
         }
       }),
+    );
+
+    await Future.wait([
+      _loadPersistedUpdateEvents(),
+      widget.metadata.loadDiskCache(),
+      widget.newsRepository.loadDiskCache(),
     ]);
 
     // Populate immediately from disk cache if available (zero flicker / offline ready).
-    final cachedTrending = widget.metadata.getCachedTrending();
     final cachedTop50 = widget.metadata.getCachedSorted(
       sort: const ['TRENDING_DESC', 'SCORE_DESC'],
       perPage: 50,
     );
-    final cachedFamous = widget.metadata.getCachedSorted(
-      sort: const ['POPULARITY_DESC'],
-      perPage: 12,
-    );
-    final cachedBest = widget.metadata.getCachedSorted(
-      sort: const ['SCORE_DESC'],
-      perPage: 12,
-    );
-    final cachedNew = widget.metadata.getCachedSorted(
-      sort: const ['START_DATE_DESC', 'POPULARITY_DESC'],
-      perPage: 12,
-    );
+    final cachedTrending = widget.metadata.getCachedTrending() ?? cachedTop50;
+    final cachedFamous =
+        widget.metadata.getCachedDaily(
+          sort: const ['POPULARITY_DESC'],
+          perPage: 20,
+        ) ??
+        widget.metadata.getCachedSorted(
+          sort: const ['POPULARITY_DESC'],
+          perPage: 12,
+        );
+    final cachedBest =
+        widget.metadata.getCachedDaily(
+          sort: const ['SCORE_DESC'],
+          perPage: 20,
+        ) ??
+        widget.metadata.getCachedSorted(
+          sort: const ['SCORE_DESC'],
+          perPage: 12,
+        );
+    final cachedNew =
+        widget.metadata.getCachedDaily(
+          sort: const ['START_DATE_DESC', 'POPULARITY_DESC'],
+          perPage: 20,
+        ) ??
+        widget.metadata.getCachedSorted(
+          sort: const ['START_DATE_DESC', 'POPULARITY_DESC'],
+          perPage: 12,
+        );
     final cachedNews = widget.newsRepository.cachedItems;
 
     if (mounted &&
         (cachedTrending != null ||
             cachedTop50 != null ||
-            cachedFamous != null)) {
+            cachedFamous != null ||
+            cachedBest != null ||
+            cachedNew != null ||
+            cachedNews != null)) {
       setState(() {
         if (cachedTrending != null) {
           final copy = [...cachedTrending]..shuffle(math.Random());
@@ -307,94 +391,139 @@ class _HomeTabViewState extends State<HomeTabView> {
       });
     }
 
+    if (!mounted) return;
     await _loadHomeData(forceRefresh: false);
   }
 
+  bool get _hasHomeContent =>
+      _carouselItems.isNotEmpty ||
+      _top50.isNotEmpty ||
+      _famous.isNotEmpty ||
+      _best.isNotEmpty ||
+      _newItems.isNotEmpty ||
+      _newsFeed.isNotEmpty;
+
+  String _formatLoadError(Object? error) {
+    final raw = error
+        ?.toString()
+        .replaceFirst(
+          RegExp(
+            r'^(Exception|AniListException|AniListRateLimitException|MalMetadataException|MalRssException):\s*',
+          ),
+          '',
+        )
+        .trim();
+    if (raw == null || raw.isEmpty) {
+      return 'Could not load metadata. Check your connection and tap Retry.';
+    }
+    return raw;
+  }
+
   Future<void> _loadHomeData({bool forceRefresh = false}) async {
-    if (_carouselItems.isEmpty) {
+    if (!mounted) return;
+    if (!_hasHomeContent) {
       setState(() {
         _loading = true;
         _error = null;
       });
+    } else if (forceRefresh || _error != null) {
+      setState(() => _error = null);
     }
 
-    try {
-      // Gentle two-wave loading avoids AniList burst rate-limits while keeping data smooth.
-      final wave1 = await Future.wait([
-        widget.metadata.fetchTrending(forceRefresh: forceRefresh),
-        widget.metadata.fetchSorted(
+    Object? topError;
+    // Single trending+score query powers both the carousel and Top 50,
+    // cutting an entire AniList GraphQL request on every load.
+    final topFuture = widget.metadata
+        .fetchSorted(
           sort: const ['TRENDING_DESC', 'SCORE_DESC'],
           perPage: 50,
           forceRefresh: forceRefresh,
-        ),
-        widget.newsRepository
-            .fetchNews(forceRefresh: forceRefresh)
-            .catchError((_) => _newsFeed),
-      ]);
+        )
+        .then<List<MediaItem>>(
+          (items) => items,
+          onError: (Object error, StackTrace _) {
+            topError = error;
+            return _top50;
+          },
+        );
+    final newsFuture = widget.newsRepository
+        .fetchNews(forceRefresh: forceRefresh)
+        .catchError((_) => _newsFeed);
+    final wave1 = await Future.wait([topFuture, newsFuture]);
+    if (!mounted) return;
 
-      if (!mounted) return;
-      final trending = [...(wave1[0] as List<MediaItem>)];
-      if (_carouselItems.isEmpty || forceRefresh) {
-        trending.shuffle(math.Random());
-      }
-
-      setState(() {
-        _carouselItems = trending.take(8).toList();
-        _top50 = wave1[1] as List<MediaItem>;
-        _newsFeed = wave1[2] as List<NewsItem>;
-        _collectMetadataDiffs([...trending, ..._top50]);
-        _loading = false;
-      });
-
-      if (forceRefresh) _refreshCycle++;
-      final wave2 = await Future.wait([
-        widget.metadata
-            .fetchDailyRotated(
-              sort: const ['POPULARITY_DESC'],
-              perPage: 12,
-              rotationOffset: _refreshCycle,
-              forceRefresh: forceRefresh,
-            )
-            .catchError((_) => _famous),
-        widget.metadata
-            .fetchDailyRotated(
-              sort: const ['SCORE_DESC'],
-              perPage: 12,
-              rotationOffset: _refreshCycle,
-              forceRefresh: forceRefresh,
-            )
-            .catchError((_) => _best),
-        widget.metadata
-            .fetchDailyRotated(
-              sort: const ['START_DATE_DESC', 'POPULARITY_DESC'],
-              perPage: 12,
-              rotationOffset: _refreshCycle,
-              forceRefresh: forceRefresh,
-            )
-            .catchError((_) => _newItems),
-      ]);
-
-      final promos = await MahomiService.shared
-          .fetchCustomBanners()
-          .catchError((_) => const <PromoBanner>[]);
-
-      if (!mounted) return;
-      setState(() {
-        _famous = wave2[0];
-        _best = wave2[1];
-        _newItems = wave2[2];
-        if (promos.isNotEmpty) _promoBanners = promos;
-        _collectMetadataDiffs([..._famous, ..._best, ..._newItems]);
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        if (_carouselItems.isEmpty) {
-          _error = e.toString();
-        }
-        _loading = false;
-      });
+    final top50 = wave1[0] as List<MediaItem>;
+    final newsFeed = wave1[1] as List<NewsItem>;
+    final trending = [...top50.take(24)];
+    if (_carouselItems.isEmpty || forceRefresh) {
+      trending.shuffle(math.Random());
     }
+
+    final wasNewsEmpty = _newsFeed.isEmpty;
+    final hasContent =
+        top50.isNotEmpty || newsFeed.isNotEmpty || _hasHomeContent;
+    final loadError = hasContent ? null : _formatLoadError(topError);
+    setState(() {
+      if (trending.isNotEmpty) {
+        _carouselItems = trending.take(8).toList();
+      }
+      if (top50.isNotEmpty) {
+        _top50 = top50;
+      }
+      if (newsFeed.isNotEmpty) {
+        _newsFeed = newsFeed;
+      }
+      if (top50.isNotEmpty) {
+        _collectMetadataDiffs(top50);
+      }
+      _loading = false;
+      _error = loadError;
+    });
+    if (loadError != null) return;
+    if ((widget.prefs?.enableMalNews ?? true) && _newsFeed.isNotEmpty) {
+      unawaited(
+        NotificationService.shared.notifyNews(
+          _newsFeed,
+          isInitialSeed: wasNewsEmpty,
+        ),
+      );
+    }
+
+    if (forceRefresh) _refreshCycle++;
+    final wave2 = await Future.wait([
+      widget.metadata
+          .fetchDailyRotated(
+            sort: const ['POPULARITY_DESC'],
+            perPage: 20,
+            rotationOffset: _refreshCycle,
+            forceRefresh: forceRefresh,
+          )
+          .catchError((_) => _famous),
+      widget.metadata
+          .fetchDailyRotated(
+            sort: const ['SCORE_DESC'],
+            perPage: 20,
+            rotationOffset: _refreshCycle,
+            forceRefresh: forceRefresh,
+          )
+          .catchError((_) => _best),
+      widget.metadata
+          .fetchDailyRotated(
+            sort: const ['START_DATE_DESC', 'POPULARITY_DESC'],
+            perPage: 20,
+            rotationOffset: _refreshCycle,
+            forceRefresh: forceRefresh,
+          )
+          .catchError((_) => _newItems),
+    ]);
+
+    if (!mounted) return;
+    setState(() {
+      _famous = wave2[0];
+      _best = wave2[1];
+      _newItems = wave2[2];
+      _collectMetadataDiffs([..._famous, ..._best, ..._newItems]);
+    });
   }
 
   @override
@@ -427,11 +556,36 @@ class _HomeTabViewState extends State<HomeTabView> {
                 onSubmitSearch: (_) => _executeHomeSearch(),
               ),
               if (searchMode)
-                if (_searching)
+                if (_searching || (!_searchCompleted && _searchResults.isEmpty))
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
                       child: CircularProgressIndicator(color: colors.primary),
+                    ),
+                  )
+                else if (_searchResults.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.search_off_rounded,
+                            size: 44,
+                            color: colors.tertiary.withValues(alpha: 0.65),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'No matching titles',
+                            style: TextStyle(
+                              color: colors.onBackground,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 else
@@ -497,7 +651,6 @@ class _HomeTabViewState extends State<HomeTabView> {
                     HomeBannerCarousel(
                       items: _carouselItems,
                       library: widget.library,
-                      promoBanners: _promoBanners,
                     ),
                     Padding(
                       padding: const EdgeInsets.only(top: 22),

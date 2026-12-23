@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/crash/crash_guard.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
 
 /// Minimal editorial crash fallback screen allowing the user to copy the crash
 /// report, see that reporting is currently unavailable, or close the screen to
@@ -20,11 +21,10 @@ class CrashFallbackScreen extends StatelessWidget {
   Future<void> _copyReport(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: report.toFormattedText()));
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Crash details copied'),
-        duration: Duration(seconds: 2),
-      ),
+    showMangrinSnackBar(
+      context,
+      'Crash details copied',
+      duration: const Duration(seconds: 2),
     );
   }
 

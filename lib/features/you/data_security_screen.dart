@@ -2,7 +2,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
+import '../../core/services/native_platform_service.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
+import '../../core/utils/network_error_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
@@ -51,25 +54,49 @@ class DataSecurityScreen extends StatefulWidget {
   State<DataSecurityScreen> createState() => _DataSecurityScreenState();
 }
 
-class _DataSecurityScreenState extends State<DataSecurityScreen> {
+class _DataSecurityScreenState extends State<DataSecurityScreen>
+    with WidgetsBindingObserver {
   late final HeaderSearchController _searchController;
   final PermissionControlService _permissions = PermissionControlService();
+  bool _ignoringBatteryOpt = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _searchController = HeaderSearchController(
       filterOptions: const ['All', 'Data', 'Security', 'Permissions'],
       sortOptions: const ['Default', 'A–Z'],
     );
     _permissions.refreshStatuses();
+    _refreshBatteryOptStatus();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _permissions.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _permissions.refreshStatuses();
+      _refreshBatteryOptStatus();
+    }
+  }
+
+  Future<void> _refreshBatteryOptStatus() async {
+    final ignoring =
+        await NativePlatformService.instance.isIgnoringBatteryOptimizations();
+    if (mounted) setState(() => _ignoringBatteryOpt = ignoring);
+  }
+
+  Future<void> _toggleBatteryOpt(bool _) async {
+    await NativePlatformService.instance.requestIgnoreBatteryOptimizations();
+    await _refreshBatteryOptStatus();
   }
 
   Future<BackupSelection?> _askSelection(String actionTitle) async {
@@ -165,9 +192,7 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
       bytes: bytes,
     );
     if (!mounted || uri == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Backup saved')),
-    );
+    showMangrinSnackBar(context, 'Backup saved');
   }
 
   Future<void> _restoreData() async {
@@ -188,13 +213,16 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
         anilistAuth: auth,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Data restored')),
-      );
+      showMangrinSnackBar(context, 'Data restored');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
+      showMangrinSnackBar(
+        context,
+        friendlyErrorMessage(
+          e,
+          fallback: 'Could not restore backup. Please try again.',
+        ),
+        isError: true,
       );
     }
   }
@@ -238,9 +266,7 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
       anilistAuth: auth,
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('All data deleted')),
-    );
+    showMangrinSnackBar(context, 'All data deleted');
   }
 
   Future<void> _togglePasswordLock(bool enable) async {
@@ -248,9 +274,7 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
       final supported = await widget.authenticator.isDeviceSupported();
       if (!supported) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Device lock unavailable')),
-        );
+        showMangrinSnackBar(context, 'Device lock unavailable', isError: true);
         return;
       }
       final ok = await widget.authenticator.authenticate(
@@ -267,9 +291,7 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
       final canBio = await widget.authenticator.canCheckBiometrics();
       if (!canBio) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Biometrics unavailable')),
-        );
+        showMangrinSnackBar(context, 'Biometrics unavailable', isError: true);
         return;
       }
       final ok = await widget.authenticator.authenticate(
@@ -366,6 +388,17 @@ class _DataSecurityScreenState extends State<DataSecurityScreen> {
                   onChanged: (_) => _permissions.request(perm),
                 ),
               ),
+            (
+              category: 'Permissions',
+              title: 'Unrestricted Battery Usage',
+              tile: _SwitchTile(
+                colors: colors,
+                icon: Icons.battery_charging_full_rounded,
+                title: 'Unrestricted Battery Usage',
+                value: _ignoringBatteryOpt,
+                onChanged: _toggleBatteryOpt,
+              ),
+            ),
           ].where((r) {
             if (filter != null && filter != 'All' && r.category != filter) {
               return false;

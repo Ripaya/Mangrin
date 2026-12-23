@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/services/native_platform_service.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
+import '../../core/utils/network_error_utils.dart';
 import '../../data/services/mahomi_service.dart';
 import 'models/reader_settings.dart';
 import 'reader_controller.dart';
@@ -60,6 +62,21 @@ class _ReaderScreenState extends State<ReaderScreen>
   final ScrollController _scrollController = ScrollController();
   final TransformationController _transformController =
       TransformationController();
+  final Map<int, TransformationController> _pageTransforms = {};
+  final ValueNotifier<bool> _isZoomed = ValueNotifier<bool>(false);
+
+  TransformationController _transformForPage(int index) {
+    return _pageTransforms.putIfAbsent(index, TransformationController.new);
+  }
+
+  void _resetAllPageTransforms() {
+    _transformController.value = Matrix4.identity();
+    for (final c in _pageTransforms.values) {
+      c.value = Matrix4.identity();
+    }
+    _isZoomed.value = false;
+  }
+
   late final AnimationController _zoomAnimController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
@@ -69,6 +86,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   StreamSubscription<String>? _volumeSub;
   Timer? _autoScrollTimer;
   Timer? _tapGuideTimer;
+  Timer? _scrollPageDebounce;
   bool _showTapGuide = false;
   bool _flashing = false;
   bool _userTouching = false;
@@ -93,6 +111,7 @@ class _ReaderScreenState extends State<ReaderScreen>
 
     ctrl.addListener(_handleControllerChanged);
     _scrollController.addListener(_handleContinuousScroll);
+    _transformController.addListener(_handleTransformChanged);
     _zoomAnimController.addListener(() {
       if (_zoomAnimation != null) {
         _transformController.value = _zoomAnimation!.value;
@@ -116,21 +135,26 @@ class _ReaderScreenState extends State<ReaderScreen>
   void dispose() {
     _tapGuideTimer?.cancel();
     _autoScrollTimer?.cancel();
+    _scrollPageDebounce?.cancel();
     _volumeSub?.cancel();
     _zoomAnimController.dispose();
     widget.controller.removeListener(_handleControllerChanged);
     _scrollController.removeListener(_handleContinuousScroll);
+    _transformController.removeListener(_handleTransformChanged);
+    _isZoomed.dispose();
     _pageController.dispose();
     _scrollController.dispose();
     _transformController.dispose();
+    for (final c in _pageTransforms.values) {
+      c.dispose();
+    }
+    _pageTransforms.clear();
 
     // Restore system chrome, orientation, wake-lock & volume keys cleanly.
     unawaited(NativePlatformService.instance.setKeepScreenOn(false));
     unawaited(NativePlatformService.instance.setVolumeKeysEnabled(false));
     unawaited(NativePlatformService.instance.setDisplayCutoutMode('default'));
-    unawaited(
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
-    );
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     unawaited(SystemChrome.setPreferredOrientations(const []));
 
     if (widget.ownsController) {
@@ -141,7 +165,9 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   void _applySystemSettings(ReaderSettings s) {
     unawaited(NativePlatformService.instance.setKeepScreenOn(s.keepScreenOn));
-    unawaited(NativePlatformService.instance.setDisplayCutoutMode(s.cutoutMode));
+    unawaited(
+      NativePlatformService.instance.setDisplayCutoutMode(s.cutoutMode),
+    );
     unawaited(
       SystemChrome.setEnabledSystemUIMode(
         s.fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
@@ -149,13 +175,13 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
     final orientations = switch (s.orientationLock) {
       ReaderOrientationLock.portrait => const [
-          DeviceOrientation.portraitUp,
-          DeviceOrientation.portraitDown,
-        ],
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ],
       ReaderOrientationLock.landscape => const [
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-        ],
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
       ReaderOrientationLock.free => const <DeviceOrientation>[],
     };
     unawaited(SystemChrome.setPreferredOrientations(orientations));
@@ -255,7 +281,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   void _syncViewToState() {
     if (!mounted) return;
     final ctrl = widget.controller;
-    _transformController.value = Matrix4.identity();
+    _resetAllPageTransforms();
     if (ctrl.readerMode.isContinuous) {
       if (!_scrollController.hasClients) return;
       if (ctrl.pages.length <= 1) {
@@ -271,6 +297,13 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
+  void _handleTransformChanged() {
+    final zoomed = _transformController.value.getMaxScaleOnAxis() > 1.03;
+    if (_isZoomed.value != zoomed) {
+      _isZoomed.value = zoomed;
+    }
+  }
+
   void _handleContinuousScroll() {
     final ctrl = widget.controller;
     if (!ctrl.readerMode.isContinuous ||
@@ -278,11 +311,15 @@ class _ReaderScreenState extends State<ReaderScreen>
         !_scrollController.hasClients) {
       return;
     }
-    final maxExtent = _scrollController.position.maxScrollExtent;
-    if (maxExtent <= 0) return;
-    final fraction = (_scrollController.offset / maxExtent).clamp(0.0, 1.0);
-    final page = (fraction * (ctrl.pages.length - 1)).round();
-    ctrl.setPage(page);
+    _scrollPageDebounce?.cancel();
+    _scrollPageDebounce = Timer(const Duration(milliseconds: 90), () {
+      if (!mounted || !_scrollController.hasClients) return;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent <= 0) return;
+      final fraction = (_scrollController.offset / maxExtent).clamp(0.0, 1.0);
+      final page = (fraction * (ctrl.pages.length - 1)).round();
+      ctrl.setPage(page);
+    });
   }
 
   void _jumpToPage(int target, {bool animate = false}) {
@@ -413,16 +450,20 @@ class _ReaderScreenState extends State<ReaderScreen>
       return;
     }
     _zoomAnimController.duration = duration;
-    _zoomAnimation = Matrix4Tween(
-      begin: _transformController.value,
-      end: target,
-    ).animate(
-      CurvedAnimation(parent: _zoomAnimController, curve: Curves.easeOutCubic),
-    );
+    _zoomAnimation =
+        Matrix4Tween(begin: _transformController.value, end: target).animate(
+          CurvedAnimation(
+            parent: _zoomAnimController,
+            curve: Curves.easeOutCubic,
+          ),
+        );
     _zoomAnimController.forward(from: 0);
   }
 
-  Future<void> _showPageLongPressMenu(int pageIndex, ReaderController ctrl) async {
+  Future<void> _showPageLongPressMenu(
+    int pageIndex,
+    ReaderController ctrl,
+  ) async {
     if (!ctrl.settings.longPressPageMenu) return;
     final colors = MangrinColors.of(context);
     await HapticFeedback.selectionClick();
@@ -464,8 +505,10 @@ class _ReaderScreenState extends State<ReaderScreen>
           fileName: name,
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(ok ? 'Saved to gallery' : 'Save failed')),
+          showMangrinSnackBar(
+            context,
+            ok ? 'Saved to gallery' : 'Save failed',
+            isError: !ok,
           );
         }
       } else if (action == 'share') {
@@ -477,7 +520,9 @@ class _ReaderScreenState extends State<ReaderScreen>
           ctrl.mediaId != null &&
           ctrl.library != null) {
         final dir = await getApplicationDocumentsDirectory();
-        final coverFile = File('${dir.path}/cover_${ctrl.mediaId!.hashCode}.jpg');
+        final coverFile = File(
+          '${dir.path}/cover_${ctrl.mediaId!.hashCode}.jpg',
+        );
         await coverFile.writeAsBytes(bytes, flush: true);
         final entry = ctrl.library!.entryFor(ctrl.mediaId!);
         if (entry != null) {
@@ -485,16 +530,22 @@ class _ReaderScreenState extends State<ReaderScreen>
             entry.copyWith(customCoverPath: coverFile.path),
           );
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Custom cover updated')),
-            );
+            showMangrinSnackBar(context, 'Custom cover updated');
           }
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Action failed: $e')),
+        final actionLabel = switch (action) {
+          'save' => 'Could not save page',
+          'share' => 'Could not share page',
+          'cover' => 'Could not update cover',
+          _ => 'Action failed',
+        };
+        showMangrinSnackBar(
+          context,
+          '$actionLabel: ${friendlyErrorMessage(e)}',
+          isError: true,
         );
       }
     }
@@ -508,10 +559,34 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (ctrl.loading || _switchingByOverscroll || ctrl.pages.isEmpty) {
       return false;
     }
-    final threshold = ctrl.settings.overscrollThreshold;
     final metrics = notification.metrics;
+    final expectedAxis =
+        ctrl.readerMode.isHorizontal ||
+            ctrl.readerMode == ReaderMode.continuousHorizontal
+        ? Axis.horizontal
+        : Axis.vertical;
+    if (metrics.axis != expectedAxis) return false;
+    final threshold = ctrl.settings.overscrollThreshold;
     final isTop = metrics.pixels < metrics.minScrollExtent;
     final isBottom = metrics.pixels > metrics.maxScrollExtent;
+
+    Future<void> triggerOverscroll(Future<void> Function() action) async {
+      _switchingByOverscroll = true;
+      HapticFeedback.mediumImpact();
+      try {
+        await action();
+      } finally {
+        if (mounted) {
+          setState(() {
+            _pullTopProgress = 0.0;
+            _pullBottomProgress = 0.0;
+            _switchingByOverscroll = false;
+          });
+        } else {
+          _switchingByOverscroll = false;
+        }
+      }
+    }
 
     if (isTop && ctrl.hasPreviousChapter) {
       final over = metrics.minScrollExtent - metrics.pixels;
@@ -523,9 +598,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         });
       }
       if (prog >= 1.0) {
-        _switchingByOverscroll = true;
-        HapticFeedback.mediumImpact();
-        unawaited(ctrl.previousChapter());
+        unawaited(triggerOverscroll(ctrl.previousChapter));
       }
     } else if (isBottom && ctrl.hasNextChapter) {
       final over = metrics.pixels - metrics.maxScrollExtent;
@@ -537,9 +610,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         });
       }
       if (prog >= 1.0) {
-        _switchingByOverscroll = true;
-        HapticFeedback.mediumImpact();
-        unawaited(ctrl.nextChapter());
+        unawaited(triggerOverscroll(ctrl.nextChapter));
       }
     } else if (notification is ScrollEndNotification &&
         (_pullTopProgress > 0 || _pullBottomProgress > 0)) {
@@ -555,33 +626,97 @@ class _ReaderScreenState extends State<ReaderScreen>
     return switch (s.colorFilterPreset) {
       ReaderColorFilterPreset.none => null,
       ReaderColorFilterPreset.grayscale => const ColorFilter.matrix([
-          0.2126, 0.7152, 0.0722, 0, 0,
-          0.2126, 0.7152, 0.0722, 0, 0,
-          0.2126, 0.7152, 0.0722, 0, 0,
-          0, 0, 0, 1, 0,
-        ]),
+        0.2126,
+        0.7152,
+        0.0722,
+        0,
+        0,
+        0.2126,
+        0.7152,
+        0.0722,
+        0,
+        0,
+        0.2126,
+        0.7152,
+        0.0722,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
       ReaderColorFilterPreset.inverted => const ColorFilter.matrix([
-          -1, 0, 0, 0, 255,
-          0, -1, 0, 0, 255,
-          0, 0, -1, 0, 255,
-          0, 0, 0, 1, 0,
-        ]),
+        -1,
+        0,
+        0,
+        0,
+        255,
+        0,
+        -1,
+        0,
+        0,
+        255,
+        0,
+        0,
+        -1,
+        0,
+        255,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
       ReaderColorFilterPreset.sepia => const ColorFilter.matrix([
-          0.393, 0.769, 0.189, 0, 0,
-          0.349, 0.686, 0.168, 0, 0,
-          0.272, 0.534, 0.131, 0, 0,
-          0, 0, 0, 1, 0,
-        ]),
+        0.393,
+        0.769,
+        0.189,
+        0,
+        0,
+        0.349,
+        0.686,
+        0.168,
+        0,
+        0,
+        0.272,
+        0.534,
+        0.131,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
       ReaderColorFilterPreset.warm => const ColorFilter.matrix([
-          1.0, 0, 0, 0, 12,
-          0, 0.94, 0, 0, 2,
-          0, 0, 0.80, 0, -10,
-          0, 0, 0, 1, 0,
-        ]),
+        1.0,
+        0,
+        0,
+        0,
+        12,
+        0,
+        0.94,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0.80,
+        0,
+        -10,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
       ReaderColorFilterPreset.custom => ColorFilter.mode(
-          Color(s.customTintArgb),
-          BlendMode.srcATop,
-        ),
+        Color(s.customTintArgb),
+        BlendMode.srcATop,
+      ),
     };
   }
 
@@ -602,7 +737,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         final bg = s.background.resolve(brightness);
         final colorFilter = _buildColorFilter(s);
         final tracked = (ctrl.mediaId != null && ctrl.library != null)
-            ? ctrl.library!.entryFor(ctrl.mediaId!)
+            ? ctrl.library!.stateFor(ctrl.mediaId!)
             : null;
         final isRtl = ctrl.readerMode.isRtl;
 
@@ -642,8 +777,8 @@ class _ReaderScreenState extends State<ReaderScreen>
                             onPressed: () async {
                               final ok = await MahomiService.shared
                                   .solveChallengeForSource(
-                                ctrl.challengeSourceId!,
-                              );
+                                    ctrl.challengeSourceId!,
+                                  );
                               if (ok) await ctrl.loadCurrentChapter();
                             },
                             style: FilledButton.styleFrom(
@@ -682,13 +817,24 @@ class _ReaderScreenState extends State<ReaderScreen>
           Widget content;
           if (s.mode == ReaderMode.webtoonVertical ||
               s.mode == ReaderMode.continuousVerticalGaps) {
-            final gap = s.mode == ReaderMode.continuousVerticalGaps ? 12.0 : 0.0;
-            content = InteractiveViewer(
-              transformationController: _transformController,
-              minScale: s.disableWebtoonZoomOut ? 1.0 : 0.65,
-              maxScale: 3.5,
+            final gap = s.mode == ReaderMode.continuousVerticalGaps
+                ? 12.0
+                : 0.0;
+            content = ValueListenableBuilder<bool>(
+              valueListenable: _isZoomed,
+              builder: (context, zoomed, child) => InteractiveViewer(
+                transformationController: _transformController,
+                panEnabled: zoomed,
+                scaleEnabled: true,
+                minScale: s.disableWebtoonZoomOut ? 1.0 : 0.65,
+                maxScale: 3.5,
+                child: child!,
+              ),
               child: ListView.separated(
+                key: ValueKey('webtoon_${ctrl.currentChapterIndex}'),
                 controller: _scrollController,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(2600.0),
+                addAutomaticKeepAlives: true,
                 physics: const BouncingScrollPhysics(
                   parent: AlwaysScrollableScrollPhysics(),
                 ),
@@ -698,22 +844,34 @@ class _ReaderScreenState extends State<ReaderScreen>
                 itemBuilder: (_, i) => GestureDetector(
                   onLongPress: () => _showPageLongPressMenu(i, ctrl),
                   child: _CachedReaderPageView(
-                    key: ValueKey('${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i'),
+                    key: ValueKey(
+                      '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                    ),
                     controller: ctrl,
                     pageIndex: i,
                     fit: s.fitMode.boxFit,
+                    estimatedWidth: screenW - (horizontalPad * 2),
                   ),
                 ),
               ),
             );
           } else if (s.mode == ReaderMode.continuousHorizontal) {
-            content = InteractiveViewer(
-              transformationController: _transformController,
-              minScale: s.disableWebtoonZoomOut ? 1.0 : 0.65,
-              maxScale: 3.5,
+            content = ValueListenableBuilder<bool>(
+              valueListenable: _isZoomed,
+              builder: (context, zoomed, child) => InteractiveViewer(
+                transformationController: _transformController,
+                panEnabled: zoomed,
+                scaleEnabled: true,
+                minScale: s.disableWebtoonZoomOut ? 1.0 : 0.65,
+                maxScale: 3.5,
+                child: child!,
+              ),
               child: ListView.builder(
+                key: ValueKey('ch_${ctrl.currentChapterIndex}'),
                 controller: _scrollController,
                 scrollDirection: Axis.horizontal,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(2200.0),
+                addAutomaticKeepAlives: true,
                 physics: const BouncingScrollPhysics(
                   parent: AlwaysScrollableScrollPhysics(),
                 ),
@@ -721,17 +879,22 @@ class _ReaderScreenState extends State<ReaderScreen>
                 itemBuilder: (_, i) => GestureDetector(
                   onLongPress: () => _showPageLongPressMenu(i, ctrl),
                   child: _CachedReaderPageView(
-                    key: ValueKey('${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i'),
+                    key: ValueKey(
+                      '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                    ),
                     controller: ctrl,
                     pageIndex: i,
                     fit: s.fitMode.boxFit,
+                    isHorizontal: true,
                   ),
                 ),
               ),
             );
           } else {
             content = PageView.builder(
+              key: ValueKey('paged_${ctrl.currentChapterIndex}'),
               controller: _pageController,
+              allowImplicitScrolling: true,
               scrollDirection: s.mode == ReaderMode.pagedVertical
                   ? Axis.vertical
                   : Axis.horizontal,
@@ -741,25 +904,40 @@ class _ReaderScreenState extends State<ReaderScreen>
               ),
               itemCount: ctrl.pages.length,
               onPageChanged: (page) {
-                _transformController.value = Matrix4.identity();
+                _resetAllPageTransforms();
                 ctrl.setPage(page);
               },
-              itemBuilder: (_, i) => InteractiveViewer(
-                transformationController: _transformController,
-                minScale: 1.0,
-                maxScale: 3.5,
-                child: GestureDetector(
-                  onLongPress: () => _showPageLongPressMenu(i, ctrl),
-                  child: Center(
-                    child: _CachedReaderPageView(
-                      key: ValueKey('${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i'),
-                      controller: ctrl,
-                      pageIndex: i,
-                      fit: s.fitMode.boxFit,
+              itemBuilder: (_, i) {
+                final pageTx = _transformForPage(i);
+                return ValueListenableBuilder<bool>(
+                  valueListenable: _isZoomed,
+                  builder: (context, zoomed, child) => InteractiveViewer(
+                    transformationController: pageTx,
+                    panEnabled: zoomed,
+                    scaleEnabled: true,
+                    minScale: 1.0,
+                    maxScale: 3.5,
+                    onInteractionEnd: (_) {
+                      final scale = pageTx.value.getMaxScaleOnAxis();
+                      _isZoomed.value = scale > 1.02;
+                    },
+                    child: child!,
+                  ),
+                  child: GestureDetector(
+                    onLongPress: () => _showPageLongPressMenu(i, ctrl),
+                    child: Center(
+                      child: _CachedReaderPageView(
+                        key: ValueKey(
+                          '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                        ),
+                        controller: ctrl,
+                        pageIndex: i,
+                        fit: s.fitMode.boxFit,
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             );
           }
 
@@ -768,17 +946,25 @@ class _ReaderScreenState extends State<ReaderScreen>
           }
           return NotificationListener<ScrollNotification>(
             onNotification: (n) => _onOverscrollNotification(n, ctrl),
-            child: content,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: content,
+            ),
           );
         }
 
         // In RTL reading mode, Next chapter is on the left & Prev is on the right
         // to match natural right-to-left page-turning muscle memory.
         final leftAction = isRtl ? ctrl.nextChapter : ctrl.previousChapter;
-        final leftEnabled = isRtl ? ctrl.hasNextChapter : ctrl.hasPreviousChapter;
+        final leftEnabled = isRtl
+            ? ctrl.hasNextChapter
+            : ctrl.hasPreviousChapter;
         final rightAction = isRtl ? ctrl.previousChapter : ctrl.nextChapter;
-        final rightEnabled =
-            isRtl ? ctrl.hasPreviousChapter : ctrl.hasNextChapter;
+        final rightEnabled = isRtl
+            ? ctrl.hasPreviousChapter
+            : ctrl.hasNextChapter;
 
         return Scaffold(
           backgroundColor: bg,
@@ -920,10 +1106,14 @@ class _ReaderScreenState extends State<ReaderScreen>
                           bottom: Radius.circular(26),
                         ),
                         child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                           child: Container(
-                            padding:
-                                EdgeInsets.fromLTRB(14, topPad + 10, 10, 14),
+                            padding: EdgeInsets.fromLTRB(
+                              14,
+                              topPad + 10,
+                              10,
+                              14,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.72),
                               borderRadius: const BorderRadius.vertical(
@@ -963,14 +1153,21 @@ class _ReaderScreenState extends State<ReaderScreen>
                                       context,
                                       chapters: ctrl.chapters,
                                       currentIndex: ctrl.currentChapterIndex,
+                                      chaptersRead: tracked?.chaptersRead ?? 0,
+                                      chapterReadWatermark:
+                                          tracked?.chapterReadWatermark,
                                       readKeys:
                                           tracked?.readChapterKeys ?? const {},
+                                      unreadKeys:
+                                          tracked?.unreadChapterKeys ??
+                                          const {},
                                       bookmarkedKeys:
                                           tracked?.bookmarkedChapterKeys ??
-                                              const {},
+                                          const {},
                                       downloadedKeys:
                                           tracked?.downloadedChapterKeys ??
-                                              const {},
+                                          const {},
+                                      mediaTitle: widget.title,
                                       onSelectIndex: ctrl.loadChapter,
                                     ),
                                     child: Container(
@@ -979,9 +1176,12 @@ class _ReaderScreenState extends State<ReaderScreen>
                                         vertical: 7,
                                       ),
                                       decoration: BoxDecoration(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.12),
-                                        borderRadius: BorderRadius.circular(999),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
                                       ),
                                       child: Row(
                                         children: [
@@ -1086,7 +1286,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(32),
                         child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
@@ -1121,26 +1321,34 @@ class _ReaderScreenState extends State<ReaderScreen>
                                             trackHeight: 4,
                                             thumbShape:
                                                 const RoundSliderThumbShape(
-                                              enabledThumbRadius: 7,
-                                            ),
+                                                  enabledThumbRadius: 7,
+                                                ),
                                             overlayShape:
                                                 const RoundSliderOverlayShape(
-                                              overlayRadius: 14,
-                                            ),
+                                                  overlayRadius: 14,
+                                                ),
                                             activeTrackColor: colors.primary,
                                             inactiveTrackColor: Colors.white
                                                 .withValues(alpha: 0.2),
                                             thumbColor: colors.secondary,
                                           ),
-                                          child: Slider(
-                                            value: ctrl.currentPageIndex
-                                                .clamp(0, ctrl.pages.length - 1)
-                                                .toDouble(),
-                                            min: 0,
-                                            max: (ctrl.pages.length - 1)
-                                                .toDouble(),
-                                            onChanged: (v) =>
-                                                _jumpToPage(v.round()),
+                                          child: Directionality(
+                                            textDirection: s.mode.isRtl
+                                                ? TextDirection.rtl
+                                                : TextDirection.ltr,
+                                            child: Slider(
+                                              value: ctrl.currentPageIndex
+                                                  .clamp(
+                                                    0,
+                                                    ctrl.pages.length - 1,
+                                                  )
+                                                  .toDouble(),
+                                              min: 0,
+                                              max: (ctrl.pages.length - 1)
+                                                  .toDouble(),
+                                              onChanged: (v) =>
+                                                  _jumpToPage(v.round()),
+                                            ),
                                           ),
                                         )
                                       : const SizedBox.shrink(),
@@ -1250,19 +1458,29 @@ class _CachedReaderPageView extends StatefulWidget {
     required this.controller,
     required this.pageIndex,
     required this.fit,
+    this.estimatedWidth,
+    this.isHorizontal = false,
   });
 
   final ReaderController controller;
   final int pageIndex;
   final BoxFit fit;
+  final double? estimatedWidth;
+  final bool isHorizontal;
 
   @override
   State<_CachedReaderPageView> createState() => _CachedReaderPageViewState();
 }
 
-class _CachedReaderPageViewState extends State<_CachedReaderPageView> {
+class _CachedReaderPageViewState extends State<_CachedReaderPageView>
+    with AutomaticKeepAliveClientMixin {
   Uint8List? _syncBytes;
   Future<Uint8List>? _future;
+  double? _aspectRatio;
+  String? _pageUrl;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -1279,34 +1497,104 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView> {
     }
   }
 
+  void _resolveAspectRatio(Uint8List bytes, String url) {
+    final cached = widget.controller.cache.aspectRatioFor(url);
+    if (cached != null) {
+      _aspectRatio = cached;
+      return;
+    }
+    final provider = MemoryImage(bytes);
+    final stream = provider.resolve(const ImageConfiguration());
+    late ImageStreamListener listener;
+    listener = ImageStreamListener((info, _) {
+      final w = info.image.width.toDouble();
+      final h = info.image.height.toDouble();
+      if (w > 0 && h > 0) {
+        final ratio = w / h;
+        widget.controller.cache.putAspectRatio(url, ratio);
+        if (mounted && _pageUrl == url && _aspectRatio == null) {
+          setState(() => _aspectRatio = ratio);
+        }
+      }
+      stream.removeListener(listener);
+    }, onError: (_, _) => stream.removeListener(listener));
+    stream.addListener(listener);
+  }
+
   void _initBytes() {
     final ctrl = widget.controller;
+    _aspectRatio = null;
+    _pageUrl = widget.pageIndex < ctrl.pages.length
+        ? ctrl.pages[widget.pageIndex].url.trim()
+        : null;
+    if (_pageUrl != null) {
+      _aspectRatio = ctrl.cache.aspectRatioFor(_pageUrl!);
+    }
     final local = ctrl.localBytesAt(widget.pageIndex);
     if (local != null) {
       _syncBytes = local;
       _future = null;
+      if (_pageUrl != null && _aspectRatio == null) {
+        _resolveAspectRatio(local, _pageUrl!);
+      }
       return;
     }
-    if (widget.pageIndex < ctrl.pages.length) {
-      final cached = ctrl.cache.peek(ctrl.pages[widget.pageIndex].url.trim());
+    if (_pageUrl != null) {
+      final cached = ctrl.cache.peek(_pageUrl!);
       if (cached != null) {
         _syncBytes = cached;
         _future = null;
+        if (_aspectRatio == null) {
+          _resolveAspectRatio(cached, _pageUrl!);
+        }
         return;
       }
       _syncBytes = null;
-      _future = ctrl.loadPageBytes(widget.pageIndex);
+      _future = ctrl.loadPageBytes(widget.pageIndex).then((bytes) {
+        if (_pageUrl != null) {
+          _resolveAspectRatio(bytes, _pageUrl!);
+        }
+        return bytes;
+      });
     }
   }
 
   void _retry() => setState(_initBytes);
 
+  Widget _placeholder() {
+    if (widget.isHorizontal) {
+      return const SizedBox(
+        width: 280,
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2.2)),
+      );
+    }
+    final w = widget.estimatedWidth;
+    final ratio = _aspectRatio;
+    if (w != null && w > 0) {
+      final h = ratio != null ? (w / ratio) : (w * 1.42);
+      return SizedBox(
+        width: w,
+        height: h.clamp(220.0, 2600.0),
+        child: ColoredBox(
+          color: Colors.white.withValues(alpha: 0.03),
+          child: const Center(
+            child: CircularProgressIndicator(strokeWidth: 2.2),
+          ),
+        ),
+      );
+    }
+    return const SizedBox(
+      height: 460,
+      child: Center(child: CircularProgressIndicator(strokeWidth: 2.2)),
+    );
+  }
+
   Widget _errorView(Object? error) {
     final msg = error == null
         ? 'Failed to load page'
-        : error.toString().replaceFirst('Exception: ', '');
+        : friendlyErrorMessage(error, fallback: 'Failed to load page');
     return SizedBox(
-      height: 220,
+      height: 260,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1326,10 +1614,7 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.white70, fontSize: 12.5),
               ),
-              TextButton(
-                onPressed: _retry,
-                child: const Text('Retry'),
-              ),
+              TextButton(onPressed: _retry, child: const Text('Retry')),
             ],
           ),
         ),
@@ -1337,32 +1622,43 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView> {
     );
   }
 
+  Widget _buildImage(Uint8List bytes) {
+    final img = Image.memory(
+      bytes,
+      fit: widget.fit,
+      width: widget.isHorizontal ? null : widget.estimatedWidth,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded) return child;
+        return AnimatedOpacity(
+          opacity: frame == null ? 0.0 : 1.0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: child,
+        );
+      },
+      errorBuilder: (_, _, _) => _errorView('Corrupt image data'),
+    );
+    final ratio = _aspectRatio;
+    final wrapped = (!widget.isHorizontal && ratio != null)
+        ? AspectRatio(aspectRatio: ratio, child: img)
+        : img;
+    return RepaintBoundary(child: wrapped);
+  }
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     if (_syncBytes != null) {
-      return Image.memory(
-        _syncBytes!,
-        fit: widget.fit,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _errorView('Corrupt image data'),
-      );
+      return _buildImage(_syncBytes!);
     }
     return FutureBuilder<Uint8List>(
       future: _future,
       builder: (context, snap) {
         if (snap.hasError) return _errorView(snap.error);
-        if (snap.hasData) {
-          return Image.memory(
-            snap.data!,
-            fit: widget.fit,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => _errorView('Corrupt image data'),
-          );
-        }
-        return const SizedBox(
-          height: 260,
-          child: Center(child: CircularProgressIndicator()),
-        );
+        if (snap.hasData) return _buildImage(snap.data!);
+        return _placeholder();
       },
     );
   }

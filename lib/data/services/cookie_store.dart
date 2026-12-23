@@ -11,13 +11,25 @@ class CookieStore {
 
   static const String _storageKey = 'mangrin_cookies_v1';
 
+  static const Set<String> _cookieAttributes = {
+    'path',
+    'domain',
+    'expires',
+    'max-age',
+    'samesite',
+    'httponly',
+    'secure',
+    'priority',
+    'partitioned',
+  };
+
   SharedPreferences? _prefs;
   final Map<String, Map<String, String>> _store = {};
-  bool _loaded = false;
+  Future<void>? _loadFuture;
 
-  Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
+  Future<void> load() => _loadFuture ??= _loadInternal();
+
+  Future<void> _loadInternal() async {
     try {
       _prefs ??= await SharedPreferences.getInstance();
       final raw = _prefs!.getString(_storageKey);
@@ -42,14 +54,19 @@ class CookieStore {
 
   Map<String, String> cookiesForHost(String urlOrHost) {
     final host = _hostOf(urlOrHost);
-    final exact = _store[host];
-    if (exact != null && exact.isNotEmpty) return Map.unmodifiable(exact);
-    // Match parent domain cookies (e.g. mangafire.to matching subdomain).
+    // Merge parent-domain cookies first so exact-host cookies override them
+    // without dropping broader clearance cookies (e.g. cf_clearance).
     final merged = <String, String>{};
-    for (final entry in _store.entries) {
-      if (host == entry.key || host.endsWith('.${entry.key}')) {
-        merged.addAll(entry.value);
-      }
+    final parents = _store.entries
+        .where((e) => host != e.key && host.endsWith('.${e.key}'))
+        .toList()
+      ..sort((a, b) => a.key.length.compareTo(b.key.length));
+    for (final entry in parents) {
+      merged.addAll(entry.value);
+    }
+    final exact = _store[host];
+    if (exact != null && exact.isNotEmpty) {
+      merged.addAll(exact);
     }
     return Map.unmodifiable(merged);
   }
@@ -72,7 +89,9 @@ class CookieStore {
       if (eq <= 0) continue;
       final name = part.substring(0, eq).trim();
       final value = part.substring(eq + 1).trim();
-      if (name.isEmpty) continue;
+      if (name.isEmpty || _cookieAttributes.contains(name.toLowerCase())) {
+        continue;
+      }
       if (value.isEmpty) {
         if (jar.remove(name) != null) changed = true;
       } else if (jar[name] != value) {
@@ -90,17 +109,21 @@ class CookieStore {
     final jar = _store.putIfAbsent(host, () => {});
     var changed = false;
     for (final raw in setCookies) {
-      final first = raw.split(';').first.trim();
-      final eq = first.indexOf('=');
-      if (eq <= 0) continue;
-      final name = first.substring(0, eq).trim();
-      final value = first.substring(eq + 1).trim();
-      if (name.isEmpty) continue;
-      if (value.isEmpty) {
-        if (jar.remove(name) != null) changed = true;
-      } else if (jar[name] != value) {
-        jar[name] = value;
-        changed = true;
+      for (final line in raw.split('\n')) {
+        final first = line.split(';').first.trim();
+        final eq = first.indexOf('=');
+        if (eq <= 0) continue;
+        final name = first.substring(0, eq).trim();
+        final value = first.substring(eq + 1).trim();
+        if (name.isEmpty || _cookieAttributes.contains(name.toLowerCase())) {
+          continue;
+        }
+        if (value.isEmpty) {
+          if (jar.remove(name) != null) changed = true;
+        } else if (jar[name] != value) {
+          jar[name] = value;
+          changed = true;
+        }
       }
     }
     if (changed) await _persist();

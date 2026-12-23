@@ -6,36 +6,90 @@ import '../../core/constants/app_constants.dart';
 import '../models/media_format.dart';
 import '../models/media_item.dart';
 import '../sources/anilist_source.dart';
+import '../sources/mal_metadata_source.dart';
 import '../sources/mangrin_custom_source.dart';
 import '../sources/metadata_source.dart';
 
-/// Unified metadata repository with in-memory + disk caching and in-flight
-/// request deduplication so data flows effortlessly across tabs and offline launches.
+/// Unified metadata repository with automatic **AniList → MyAnimeList**
+/// fallback, in-memory + disk caching, and in-flight request deduplication.
 class MetadataRepository {
   MetadataRepository({
     MetadataSource? primarySource,
+    MetadataSource? fallbackSource,
     MangrinCustomSource? customSource,
     this._prefs,
-  })  : _anilist = primarySource ?? AniListSource(),
-        _customSource = customSource ?? const MangrinCustomSource();
+  }) : _anilist = primarySource ?? AniListSource(),
+       _mal = fallbackSource ?? MalMetadataSource(),
+       _customSource = customSource ?? const MangrinCustomSource();
 
   final MetadataSource _anilist;
+  final MetadataSource _mal;
   final MangrinCustomSource _customSource;
   SharedPreferences? _prefs;
 
   final Map<String, List<MediaItem>> _cache = {};
   final Map<String, Future<List<MediaItem>>> _inFlight = {};
-  bool _diskLoaded = false;
+  Future<void>? _diskLoadFuture;
+  String? _lastUsedSourceId;
 
   MetadataSource get _activeSource =>
       _customSource.isConfigured ? _customSource : _anilist;
 
-  String get activeSourceLabel =>
-      _customSource.isConfigured ? 'Mangrin Service' : 'AniList';
+  String? get lastUsedSourceId => _lastUsedSourceId;
 
-  Future<void> loadDiskCache() async {
-    if (_diskLoaded) return;
-    _diskLoaded = true;
+  String get activeSourceLabel {
+    if (_customSource.isConfigured) return 'Mangrin Service';
+    if (_lastUsedSourceId == 'mal') return 'MyAnimeList';
+    return 'AniList';
+  }
+
+  Future<List<MediaItem>> _fetchWithFallback({
+    required Future<List<MediaItem>> Function(MetadataSource source) call,
+    bool Function(MetadataSource source)? canUse,
+  }) async {
+    // Try primary (Mangrin service when configured, otherwise AniList), then
+    // AniList (if it was bypassed), then optional MyAnimeList fallback.
+    final sources = <MetadataSource>[];
+    void addSource(MetadataSource source) {
+      if (!sources.any((existing) => identical(existing, source))) {
+        sources.add(source);
+      }
+    }
+
+    addSource(_activeSource);
+    addSource(_anilist);
+    addSource(_mal);
+
+    Object? firstError;
+    StackTrace? firstStack;
+    var hadSuccess = false;
+    for (final source in sources) {
+      if (canUse != null && !canUse(source)) continue;
+      try {
+        final items = await call(source);
+        hadSuccess = true;
+        if (items.isNotEmpty) {
+          _lastUsedSourceId = source.sourceId;
+          return items;
+        }
+      } catch (error, stackTrace) {
+        firstError ??= error;
+        firstStack ??= stackTrace;
+      }
+    }
+
+    // At least one source answered successfully (even with zero matches):
+    // treat that as a valid empty result instead of surfacing fallback errors.
+    if (hadSuccess) return const <MediaItem>[];
+    if (firstError != null && firstStack != null) {
+      Error.throwWithStackTrace(firstError, firstStack);
+    }
+    return const <MediaItem>[];
+  }
+
+  Future<void> loadDiskCache() => _diskLoadFuture ??= _loadDiskCacheInternal();
+
+  Future<void> _loadDiskCacheInternal() async {
     try {
       _prefs ??= await SharedPreferences.getInstance();
       final raw = _prefs!.getString(AppConstants.homeCacheStorageKey);
@@ -43,14 +97,17 @@ class MetadataRepository {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       for (final entry in decoded.entries) {
         final list = (entry.value as List<dynamic>)
-            .whereType<Map<String, dynamic>>()
-            .map(MediaItem.fromJson)
+            .whereType<Map>()
+            .map((m) => MediaItem.fromJson(Map<String, dynamic>.from(m)))
+            .where((m) => m.id.isNotEmpty)
             .toList();
         if (list.isNotEmpty) {
           _cache[entry.key] = list;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      _diskLoadFuture = null;
+    }
   }
 
   List<MediaItem>? getCachedSorted({
@@ -58,7 +115,8 @@ class MetadataRepository {
     int perPage = 24,
     MediaFormat? formatFilter,
   }) {
-    final key = 'sorted:${sort.join(',')}:${formatFilter?.name ?? 'all'}:$perPage';
+    final key =
+        'sorted:${sort.join(',')}:${formatFilter?.name ?? 'all'}:$perPage';
     return _cache[key];
   }
 
@@ -77,9 +135,13 @@ class MetadataRepository {
       return _cache[key]!;
     }
     return _dedupe(key, () async {
-      final items = await _activeSource.fetchTrending(formatFilter: formatFilter);
-      _cache[key] = items;
-      await _saveDiskCache();
+      final items = await _fetchWithFallback(
+        call: (source) => source.fetchTrending(formatFilter: formatFilter),
+      );
+      if (items.isNotEmpty) {
+        _cache[key] = items;
+        await _saveDiskCache();
+      }
       return items;
     });
   }
@@ -91,18 +153,23 @@ class MetadataRepository {
     bool forceRefresh = false,
   }) async {
     await loadDiskCache();
-    final key = 'sorted:${sort.join(',')}:${formatFilter?.name ?? 'all'}:$perPage';
+    final key =
+        'sorted:${sort.join(',')}:${formatFilter?.name ?? 'all'}:$perPage';
     if (!forceRefresh && _cache.containsKey(key)) {
       return _cache[key]!;
     }
     return _dedupe(key, () async {
-      final items = await _activeSource.fetchSorted(
-        sort: sort,
-        formatFilter: formatFilter,
-        perPage: perPage,
+      final items = await _fetchWithFallback(
+        call: (source) => source.fetchSorted(
+          sort: sort,
+          formatFilter: formatFilter,
+          perPage: perPage,
+        ),
       );
-      _cache[key] = items;
-      await _saveDiskCache();
+      if (items.isNotEmpty) {
+        _cache[key] = items;
+        await _saveDiskCache();
+      }
       return items;
     });
   }
@@ -127,14 +194,17 @@ class MetadataRepository {
     } else {
       final fetchCount = (perPage * 2).clamp(24, 50);
       try {
-        pool = await _activeSource.fetchSorted(
-          sort: sort,
-          perPage: fetchCount,
+        pool = await _fetchWithFallback(
+          call: (source) => source.fetchSorted(sort: sort, perPage: fetchCount),
         );
         if (pool.isNotEmpty) {
           _cache[cacheKey] = pool;
           _pruneOldDailyKeys(now);
           await _saveDiskCache();
+        } else {
+          // A successful-but-empty fetch (e.g. unsupported fallback sort) must
+          // not wipe the last good daily rotation.
+          pool = _cache[cacheKey] ?? _findLatestDailyFallback(sort) ?? const [];
         }
       } catch (_) {
         pool = _cache[cacheKey] ?? _findLatestDailyFallback(sort) ?? const [];
@@ -144,10 +214,25 @@ class MetadataRepository {
     if (pool.isEmpty) return const [];
     final daySeed = now.year * 372 + now.month * 31 + now.day;
     final shift = (daySeed + rotationOffset * 3) % pool.length;
-    final rotated = <MediaItem>[
-      ...pool.skip(shift),
-      ...pool.take(shift),
-    ];
+    final rotated = <MediaItem>[...pool.skip(shift), ...pool.take(shift)];
+    return rotated.take(perPage).toList(growable: false);
+  }
+
+  List<MediaItem>? getCachedDaily({
+    required List<String> sort,
+    int perPage = 20,
+    int rotationOffset = 0,
+    DateTime? now,
+  }) {
+    final ref = now ?? DateTime.now();
+    final dateKey =
+        '${ref.year}-${ref.month.toString().padLeft(2, '0')}-${ref.day.toString().padLeft(2, '0')}';
+    final cacheKey = 'daily:${sort.join(',')}:$dateKey:$perPage';
+    final pool = _cache[cacheKey] ?? _findLatestDailyFallback(sort);
+    if (pool == null || pool.isEmpty) return null;
+    final daySeed = ref.year * 372 + ref.month * 31 + ref.day;
+    final shift = (daySeed + rotationOffset * 3) % pool.length;
+    final rotated = <MediaItem>[...pool.skip(shift), ...pool.take(shift)];
     return rotated.take(perPage).toList(growable: false);
   }
 
@@ -204,6 +289,7 @@ class MetadataRepository {
     try {
       _prefs ??= await SharedPreferences.getInstance();
       final raw = _prefs!.getString(AppConstants.genresCacheStorageKey);
+      var cacheIsFresh = false;
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         final cachedG = (decoded['genres'] as List<dynamic>? ?? const [])
@@ -214,14 +300,28 @@ class MetadataRepository {
             .toList();
         if (cachedG.isNotEmpty) _genres = cachedG;
         if (cachedT.isNotEmpty) _tags = cachedT;
+        final updatedAtMs = decoded['updatedAt'] as int?;
+        if (updatedAtMs != null && cachedG.isNotEmpty && cachedT.isNotEmpty) {
+          final age = DateTime.now().difference(
+            DateTime.fromMillisecondsSinceEpoch(updatedAtMs),
+          );
+          cacheIsFresh = age < const Duration(days: 7);
+        }
       }
+      // Genres & tags rarely change; skip the AniList call when cache is fresh.
+      if (cacheIsFresh) return;
       if (_anilist is AniListSource) {
         final fetched = await _anilist.fetchGenresAndTags();
         if (fetched.genres.isNotEmpty) _genres = fetched.genres;
         if (fetched.tags.isNotEmpty) _tags = fetched.tags;
+        if (fetched.genres.isEmpty && fetched.tags.isEmpty) return;
         await _prefs!.setString(
           AppConstants.genresCacheStorageKey,
-          jsonEncode({'genres': _genres, 'tags': _tags}),
+          jsonEncode({
+            'genres': _genres,
+            'tags': _tags,
+            'updatedAt': DateTime.now().millisecondsSinceEpoch,
+          }),
         );
       }
     } catch (_) {}
@@ -232,10 +332,18 @@ class MetadataRepository {
     MediaFormat? formatFilter,
     List<String> genres = const [],
     List<String> tags = const [],
+    List<String>? sort,
     bool forceRefresh = false,
   }) async {
     final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty && genres.isEmpty && tags.isEmpty) {
+      if (sort != null && sort.isNotEmpty) {
+        return fetchSorted(
+          sort: sort,
+          formatFilter: formatFilter,
+          forceRefresh: forceRefresh,
+        );
+      }
       return fetchTrending(
         formatFilter: formatFilter,
         forceRefresh: forceRefresh,
@@ -243,27 +351,36 @@ class MetadataRepository {
     }
 
     final key =
-        'search:${formatFilter?.name ?? 'all'}:${genres.join(',')}:${tags.join(',')}:$normalized';
+        'search:${formatFilter?.name ?? 'all'}:${sort?.join(',') ?? 'default'}:${genres.join(',')}:${tags.join(',')}:$normalized';
     if (!forceRefresh && _cache.containsKey(key)) {
       return _cache[key]!;
     }
+    final hasTaxonomyFilters = genres.isNotEmpty || tags.isNotEmpty;
     return _dedupe(key, () async {
-      final source = _activeSource;
-      final List<MediaItem> items;
-      if (source is AniListSource && (genres.isNotEmpty || tags.isNotEmpty)) {
-        items = await source.searchFiltered(
-          query,
-          formatFilter: formatFilter,
-          genres: genres,
-          tags: tags,
-        );
-      } else {
-        items = await source.search(
-          query,
-          formatFilter: formatFilter,
-        );
+      final items = await _fetchWithFallback(
+        // Only AniList can honor AniList genre/tag filters. Skip MAL and
+        // unfiltered providers rather than returning titles that contradict
+        // the active filters.
+        canUse: hasTaxonomyFilters ? (source) => source is AniListSource : null,
+        call: (source) {
+          if (source is AniListSource) {
+            if (hasTaxonomyFilters) {
+              return source.searchFiltered(
+                query,
+                formatFilter: formatFilter,
+                genres: genres,
+                tags: tags,
+                sort: sort,
+              );
+            }
+            return source.search(query, formatFilter: formatFilter, sort: sort);
+          }
+          return source.search(query, formatFilter: formatFilter);
+        },
+      );
+      if (items.isNotEmpty) {
+        _cache[key] = items;
       }
-      _cache[key] = items;
       return items;
     });
   }
@@ -289,8 +406,7 @@ class MetadataRepository {
       final homeEntries = <String, dynamic>{};
       for (final entry in _cache.entries) {
         if (!entry.key.startsWith('search:')) {
-          homeEntries[entry.key] =
-              entry.value.map((m) => m.toJson()).toList();
+          homeEntries[entry.key] = entry.value.map((m) => m.toJson()).toList();
         }
       }
       await _prefs!.setString(

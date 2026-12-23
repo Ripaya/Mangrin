@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
+import '../../core/utils/network_error_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/mahomi_service.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -56,12 +58,9 @@ class _MahomiScreenState extends State<MahomiScreen> {
   Future<void> _openWebView(String sourceId) async {
     final solved = await _mahomi.solveChallengeForSource(sourceId);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          solved ? 'Session cookies saved' : 'Verification cancelled',
-        ),
-      ),
+    showMangrinSnackBar(
+      context,
+      solved ? 'Session cookies saved' : 'Verification cancelled',
     );
   }
 
@@ -71,14 +70,20 @@ class _MahomiScreenState extends State<MahomiScreen> {
     final res = await _mahomi.refreshBundle(force: true);
     if (!mounted) return;
     setState(() => _refreshingBundle = false);
+    final versionLabel = res.bundle?.displayVersion;
     final msg = res.updated
-        ? 'Updated to ${res.bundle?.bundleVersion ?? 'latest bundle'}'
+        ? 'Updated to Mahomi ${versionLabel != null && versionLabel.isNotEmpty ? 'v$versionLabel' : 'latest'}'
         : res.skippedUnchanged
-            ? 'Bundle already up to date'
+            ? 'Mahomi is already up to date${versionLabel != null && versionLabel.isNotEmpty ? ' (v$versionLabel)' : ''}'
             : res.usedFallbackCache
                 ? 'Using cached bundle (refresh failed)'
-                : (res.error?.toString() ?? 'Bundle not configured');
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                : res.error != null
+                    ? friendlyErrorMessage(
+                        res.error!,
+                        fallback: 'Could not refresh bundle. Please try again.',
+                      )
+                    : 'Bundle not configured';
+    showMangrinSnackBar(context, msg);
   }
 
   @override
@@ -91,10 +96,22 @@ class _MahomiScreenState extends State<MahomiScreen> {
         listenable: Listenable.merge([widget.prefs, _mahomi, _searchController]),
         builder: (context, _) {
           final q = _searchController.query.trim().toLowerCase();
+          final filter = _searchController.activeFilter ?? 'All';
+          final showSources = filter == 'All' || filter == 'Sources';
+          final showLanguage = filter == 'All' || filter == 'Language';
           final isManual =
               widget.prefs.mahomiSourceMode == MahomiSourceMode.manual;
-          final blockedSources =
-              _mahomi.statuses.values.where((s) => s.blocked).toList();
+          // Only surface blocked-source warnings when no healthy source is
+          // available; a blocked source must stay silent while another source
+          // is serving content normally.
+          final activeSources = _mahomi.statuses.values
+              .where((s) => !s.disabled)
+              .toList();
+          final hasUsableSource =
+              activeSources.any((s) => !s.blocked);
+          final blockedSources = hasUsableSource
+              ? const <MahomiSourceStatus>[]
+              : activeSources.where((s) => s.blocked).toList();
 
           bool matches(String text) => q.isEmpty || text.toLowerCase().contains(q);
 
@@ -213,7 +230,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w800,
-                                    color: colors.onBackground,
+                                    color: colors.secondaryInk,
                                   ),
                                 ),
                               ),
@@ -276,7 +293,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       ],
                     ],
                     // Manual mode: per-data-type source pickers + WebView button
-                    if (isManual &&
+                    if (showSources && isManual &&
                         matches('manual sources search metadata chapters pages webview')) ...[
                       _Card(
                         colors: colors,
@@ -297,7 +314,8 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                 dataType: dt,
                                 selectedSourceId:
                                     widget.prefs.mahomiManualSources[dt] ??
-                                        MahomiService.mangafireSourceId,
+                                        _mahomi.sourceIdForCapability(dt) ??
+                                        '',
                                 options: _mahomi.sourcesSupporting(dt),
                                 colors: colors,
                                 onSelect: (srcId) => widget.prefs
@@ -315,7 +333,8 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (matches('default chapter language system')) ...[
+                    if (showLanguage &&
+                        matches('default chapter language system')) ...[
                       _Card(
                         colors: colors,
                         child: Column(
@@ -331,6 +350,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                             ),
                             const SizedBox(height: 10),
                             DropdownButtonFormField<String>(
+                              isExpanded: true,
                               initialValue: MahomiService.knownLanguages
                                       .containsKey(
                                         widget.prefs.defaultChapterLanguage,
@@ -361,7 +381,8 @@ class _MahomiScreenState extends State<MahomiScreen> {
                         ),
                       ),
                     ],
-                    if (matches('bundle sync refresh version cache sources health cookies')) ...[
+                    if (showSources &&
+                        matches('bundle sync refresh version cache sources health cookies')) ...[
                       const SizedBox(height: 12),
                       _Card(
                         colors: colors,
@@ -377,55 +398,65 @@ class _MahomiScreenState extends State<MahomiScreen> {
                               ),
                             ),
                             const SizedBox(height: 10),
-                            for (final src in _mahomi.statuses.values) ...[
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          src.name,
-                                          style: TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: colors.onBackground,
+                            if (_mahomi.statuses.isEmpty)
+                              Text(
+                                'No sources loaded yet — refresh bundle',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: colors.tertiary,
+                                ),
+                              )
+                            else
+                              for (final src in _mahomi.statuses.values) ...[
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            src.name,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: colors.onBackground,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          [
-                                            src.disabled
-                                                ? 'DISABLED'
-                                                : (src.blocked
-                                                    ? 'BLOCKED'
-                                                    : src.healthStatus
-                                                        .toUpperCase()),
-                                            if (src.overallScore != null)
-                                              '${src.overallScore!.toStringAsFixed(1)}/100',
-                                          ].join(' • '),
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: src.blocked || src.disabled
-                                                ? colors.primary
-                                                : colors.tertiary,
+                                          Text(
+                                            [
+                                              src.disabled
+                                                  ? 'DISABLED'
+                                                  : (src.blocked
+                                                      ? 'BLOCKED'
+                                                      : src.healthStatus
+                                                          .toUpperCase()),
+                                              if (src.overallScore != null)
+                                                '${src.overallScore!.toStringAsFixed(1)}/100',
+                                            ].join(' • '),
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: src.blocked || src.disabled
+                                                  ? colors.primary
+                                                  : colors.mutedInk,
+                                            ),
                                           ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (isManual || src.blocked)
+                                      IconButton(
+                                        tooltip: 'Open ${src.name} WebView',
+                                        icon: Icon(
+                                          Icons.public_rounded,
+                                          size: 20,
+                                          color: colors.primary,
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Open ${src.name} WebView',
-                                    icon: Icon(
-                                      Icons.public_rounded,
-                                      size: 20,
-                                      color: colors.primary,
-                                    ),
-                                    onPressed: () => _openWebView(src.id),
-                                  ),
-                                ],
-                              ),
-                            ],
+                                        onPressed: () => _openWebView(src.id),
+                                      ),
+                                  ],
+                                ),
+                              ],
                           ],
                         ),
                       ),
@@ -448,11 +479,24 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    _mahomi.activeBundleVersion ??
-                                        (_mahomi.isBundleConfigured
+                                    _mahomi.activeMahomiVersion != null
+                                        ? [
+                                            'v${_mahomi.activeMahomiVersion!}',
+                                            if (_mahomi.activeSchemaVersion !=
+                                                    null &&
+                                                _mahomi.activeSchemaVersion!
+                                                    .isNotEmpty)
+                                              'Schema ${_mahomi.activeSchemaVersion}',
+                                            if (_mahomi.activeMinAppVersion !=
+                                                    null &&
+                                                _mahomi.activeMinAppVersion!
+                                                    .isNotEmpty)
+                                              'Min ${_mahomi.activeMinAppVersion}',
+                                          ].join(' • ')
+                                        : (_mahomi.isBundleConfigured
                                             ? 'Not synced yet'
                                             : 'Drive link not configured'),
-                                    maxLines: 1,
+                                    maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 12,
@@ -467,10 +511,9 @@ class _MahomiScreenState extends State<MahomiScreen> {
                               onPressed: () async {
                                 await _mahomi.clearAllCookies();
                                 if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Session cookies cleared'),
-                                  ),
+                                showMangrinSnackBar(
+                                  context,
+                                  'Session cookies cleared',
                                 );
                               },
                               icon: Icon(
@@ -551,6 +594,29 @@ class _DataTypeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = '${dataType[0].toUpperCase()}${dataType.substring(1)}';
+    if (options.isEmpty) {
+      return Row(
+        children: [
+          SizedBox(
+            width: 78,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: colors.tertiary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              'No sources available',
+              style: TextStyle(fontSize: 12.5, color: colors.tertiary),
+            ),
+          ),
+        ],
+      );
+    }
     final effective = options.any((o) => o.id == selectedSourceId)
         ? selectedSourceId
         : options.first.id;

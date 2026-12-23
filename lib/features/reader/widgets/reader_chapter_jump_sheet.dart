@@ -14,26 +14,38 @@ class ReaderChapterJumpSheet extends StatelessWidget {
     required this.chapters,
     required this.currentIndex,
     required this.onSelectIndex,
+    this.chaptersRead = 0,
+    this.chapterReadWatermark,
     this.readKeys = const {},
+    this.unreadKeys = const {},
     this.bookmarkedKeys = const {},
     this.downloadedKeys = const {},
+    this.mediaTitle,
   });
 
   final List<DEpisode> chapters;
   final int currentIndex;
   final ValueChanged<int> onSelectIndex;
+  final double chaptersRead;
+  final double? chapterReadWatermark;
   final Set<String> readKeys;
+  final Set<String> unreadKeys;
   final Set<String> bookmarkedKeys;
   final Set<String> downloadedKeys;
+  final String? mediaTitle;
 
   static Future<void> show(
     BuildContext context, {
     required List<DEpisode> chapters,
     required int currentIndex,
     required ValueChanged<int> onSelectIndex,
+    double chaptersRead = 0,
+    double? chapterReadWatermark,
     Set<String> readKeys = const {},
+    Set<String> unreadKeys = const {},
     Set<String> bookmarkedKeys = const {},
     Set<String> downloadedKeys = const {},
+    String? mediaTitle,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -44,9 +56,13 @@ class ReaderChapterJumpSheet extends StatelessWidget {
         chapters: chapters,
         currentIndex: currentIndex,
         onSelectIndex: onSelectIndex,
+        chaptersRead: chaptersRead,
+        chapterReadWatermark: chapterReadWatermark,
         readKeys: readKeys,
+        unreadKeys: unreadKeys,
         bookmarkedKeys: bookmarkedKeys,
         downloadedKeys: downloadedKeys,
+        mediaTitle: mediaTitle,
       ),
     );
   }
@@ -59,7 +75,7 @@ class ReaderChapterJumpSheet extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.sizeOf(context).height * 0.7,
@@ -102,7 +118,14 @@ class ReaderChapterJumpSheet extends StatelessWidget {
                       final ep = chapters[i];
                       final key = chapterKey(ep);
                       final isCurrent = i == currentIndex;
-                      final isRead = readKeys.contains(key);
+                      final isRead = isChapterMarkedRead(
+                        ep,
+                        chaptersRead: chaptersRead,
+                        chapterReadWatermark: chapterReadWatermark,
+                        readKeys: readKeys,
+                        unreadKeys: unreadKeys,
+                        title: mediaTitle,
+                      );
                       final isBm = bookmarkedKeys.contains(key);
                       final isDl = downloadedKeys.contains(key);
                       return Material(

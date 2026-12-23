@@ -63,11 +63,12 @@ class MangrinFloatingNavBar extends StatelessWidget {
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: Container(
+        child: RepaintBoundary(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+              child: Container(
               padding: const EdgeInsets.all(_innerPadding),
               decoration: BoxDecoration(
                 color: colors.background.withValues(alpha: 0.76),
@@ -112,6 +113,7 @@ class MangrinFloatingNavBar extends StatelessWidget {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

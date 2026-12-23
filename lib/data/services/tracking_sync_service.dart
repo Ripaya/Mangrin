@@ -1,3 +1,5 @@
+import '../../core/utils/chapter_utils.dart';
+import '../../core/utils/network_error_utils.dart';
 import '../models/publishing_status.dart';
 import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
@@ -34,7 +36,8 @@ class TrackingSyncService {
     AppPreferencesRepository? prefs,
   ) {
     final defCat =
-        (prefs?.defaultCategory ?? AppPreferencesRepository.initialDefaultCategory)
+        (prefs?.defaultCategory ??
+                AppPreferencesRepository.initialDefaultCategory)
             .trim()
             .toLowerCase();
     if (defCat.isEmpty) return false;
@@ -110,9 +113,12 @@ class TrackingSyncService {
     TrackedEntry local,
     TrackerServiceState remote,
   ) {
-    final chapters =
-        remote.chaptersRead > local.chaptersRead ? remote.chaptersRead : local.chaptersRead;
-    final rereads = remote.rereads > local.rereads ? remote.rereads : local.rereads;
+    final chapters = remote.chaptersRead > local.chaptersRead
+        ? remote.chaptersRead
+        : local.chaptersRead;
+    final rereads = remote.rereads > local.rereads
+        ? remote.rereads
+        : local.rereads;
     final status = _highestStatus(local.status, remote.status);
     final startDate = local.startDate ?? remote.startDate;
     final endDate = local.endDate ?? remote.endDate;
@@ -183,10 +189,13 @@ class TrackingSyncService {
       }
       return const TrackingSyncResult();
     } catch (e) {
-      final text = e.toString();
-      final message =
-          text.startsWith('Exception: ') ? text.substring(11) : text;
-      return TrackingSyncResult(synced: false, error: message);
+      return TrackingSyncResult(
+        synced: false,
+        error: friendlyErrorMessage(
+          e,
+          fallback: 'AniList sync failed. Check your connection and try again.',
+        ),
+      );
     }
   }
 
@@ -221,10 +230,7 @@ class TrackingSyncService {
         final intendedState =
             entry.trackerStates['AniList'] ?? _stateFromLocal(entry);
         var next = entry.copyWith(
-          trackerStates: {
-            ...entry.trackerStates,
-            'AniList': intendedState,
-          },
+          trackerStates: {...entry.trackerStates, 'AniList': intendedState},
         );
         // Only mirror into Local when Local is marked as an exception service.
         if (exceptions.contains('Local')) {
@@ -254,10 +260,7 @@ class TrackingSyncService {
           final saved = library.entryFor(entry.id) ?? next;
           await library.upsertEntry(
             saved.copyWith(
-              trackerStates: {
-                ...saved.trackerStates,
-                'AniList': intendedState,
-              },
+              trackerStates: {...saved.trackerStates, 'AniList': intendedState},
             ),
           );
         }
@@ -268,9 +271,7 @@ class TrackingSyncService {
       // trackerStates (including isolated AniList state) intact.
       await library.upsertEntry(entry);
 
-      if (aniConnected &&
-          anilistId != null &&
-          exceptions.contains('AniList')) {
+      if (aniConnected && anilistId != null && exceptions.contains('AniList')) {
         final result = await _pushToAniList(
           anilistMediaId: anilistId,
           auth: anilistAuth,
@@ -298,10 +299,7 @@ class TrackingSyncService {
           );
           await library.upsertEntry(
             latest.copyWith(
-              trackerStates: {
-                ...latest.trackerStates,
-                'AniList': localState,
-              },
+              trackerStates: {...latest.trackerStates, 'AniList': localState},
             ),
           );
         }
@@ -319,10 +317,13 @@ class TrackingSyncService {
       try {
         remoteState = await anilistAuth.fetchMediaListEntry(anilistId);
       } catch (e) {
-        final text = e.toString();
         result = TrackingSyncResult(
           synced: false,
-          error: text.startsWith('Exception: ') ? text.substring(11) : text,
+          error: friendlyErrorMessage(
+            e,
+            fallback:
+                'AniList sync failed. Check your connection and try again.',
+          ),
         );
       }
     }
@@ -360,48 +361,83 @@ class TrackingSyncService {
       } else if (!result.hasError) {
         final syncedState = _stateFromLocal(resolved);
         resolved = resolved.copyWith(
-          trackerStates: {
-            ...resolved.trackerStates,
-            'AniList': syncedState,
-          },
+          trackerStates: {...resolved.trackerStates, 'AniList': syncedState},
         );
       }
     }
 
+    final latest = library.entryFor(entry.id);
+    if (latest != null && latest.updatedAt != entry.updatedAt) {
+      resolved = resolved.copyWith(
+        readChapterKeys: latest.readChapterKeys != entry.readChapterKeys
+            ? {...resolved.readChapterKeys, ...latest.readChapterKeys}
+            : resolved.readChapterKeys,
+        unreadChapterKeys: latest.unreadChapterKeys != entry.unreadChapterKeys
+            ? latest.unreadChapterKeys
+            : resolved.unreadChapterKeys,
+        downloadedChapterKeys: latest.downloadedChapterKeys,
+        bookmarkedChapterKeys: latest.bookmarkedChapterKeys,
+        preferredLanguage: latest.preferredLanguage,
+        preferredScanlator: latest.preferredScanlator,
+        stickToScanlator: latest.stickToScanlator,
+        matchedSourceId: latest.matchedSourceId,
+        matchedUrl: latest.matchedUrl,
+        matchedTitle: latest.matchedTitle,
+        matchedSlug: latest.matchedSlug,
+        perSeriesReaderSettings: latest.perSeriesReaderSettings,
+      );
+    }
     await library.upsertEntry(resolved);
     return result;
   }
 
-  /// Records reader progress for a tracked entry and syncs it according to
-  /// the active tracking mode. Untracked titles are left untouched.
+  /// Records reader progress for a tracked or controlled entry and syncs it
+  /// according to the active tracking mode. Non-Stack entries record exact
+  /// local chapter read keys without pushing to AniList or polluting Stack.
   ///
   /// [chapterKey] identifies the chapter just opened so read/unread bookkeeping
   /// stays in sync with numeric progress. Decimal progress is preserved locally
   /// while AniList receives its floored integer chapter count.
+  ///
+  /// Crucially, `chapterReadWatermark` is only advanced when the read is
+  /// contiguous (or the entry previously had no gap) so jumping from chapter 0
+  /// straight to chapter 10 does NOT falsely mark chapters 1–9 as read!
   static Future<TrackingSyncResult> syncReadingProgress({
     required String mediaId,
     required double chaptersRead,
     String? chapterKey,
+    bool syncDuplicateNumbers = true,
     required LibraryRepository library,
     required AppPreferencesRepository? prefs,
     required AniListAuthService? anilistAuth,
   }) async {
-    if (!chaptersRead.isFinite || chaptersRead <= 0) {
+    if (!chaptersRead.isFinite || chaptersRead < 0) {
       return const TrackingSyncResult();
     }
     // Incognito Mode pauses progress, lastReadAt, and external AniList sync.
     if (prefs?.incognitoMode == true) {
       return const TrackingSyncResult();
     }
-    final existing = library.entryFor(mediaId);
+    final existing = library.stateFor(mediaId);
     if (existing == null) return const TrackingSyncResult();
 
     final progressed = chaptersRead > existing.chaptersRead + 1e-9;
     final key = chapterKey?.trim();
     final hasKey = key != null && key.isNotEmpty;
+    final numKey = syncDuplicateNumbers
+        ? canonicalNumberKey(chaptersRead)
+        : null;
     final marksNewReadKey =
-        hasKey && !existing.readChapterKeys.contains(key);
-    final promotesStatus = existing.status == ReadingStatus.planToRead;
+        (hasKey &&
+            (!existing.readChapterKeys.contains(key) ||
+                existing.unreadChapterKeys.contains(key))) ||
+        (numKey != null &&
+            (!existing.readChapterKeys.contains(numKey) ||
+                existing.unreadChapterKeys.contains(numKey)));
+    final promotesStatus =
+        existing.inStack &&
+        existing.status == ReadingStatus.planToRead &&
+        chaptersRead > 0;
 
     if (!progressed && !marksNewReadKey && !promotesStatus) {
       return const TrackingSyncResult();
@@ -413,14 +449,36 @@ class TrackingSyncService {
       readKeys.add(key);
       unreadKeys.remove(key);
     }
+    if (numKey != null) {
+      readKeys.add(numKey);
+      unreadKeys.remove(numKey);
+    }
+
+    // Advance watermark strictly when contiguous (e.g. from 0->1 or 5->6)
+    // or on decimal continuation within the same integer chapter (1.0->1.5).
+    final prevWatermark =
+        existing.chapterReadWatermark ?? existing.chaptersRead;
+    final nextWatermark =
+        chaptersRead > prevWatermark &&
+            chaptersRead <= prevWatermark + 1.0 + 1e-9
+        ? chaptersRead
+        : prevWatermark;
 
     final updated = existing.copyWith(
       chaptersRead: progressed ? chaptersRead : existing.chaptersRead,
+      chapterReadWatermark: nextWatermark,
       status: promotesStatus ? ReadingStatus.reading : existing.status,
       readChapterKeys: readKeys,
       unreadChapterKeys: unreadKeys,
       lastReadAt: DateTime.now(),
     );
+
+    // Non-Stack entries stay strictly local and never sync to AniList.
+    if (!existing.inStack) {
+      await library.upsertControlState(updated);
+      return const TrackingSyncResult();
+    }
+
     if (!progressed && !promotesStatus) {
       await library.upsertEntry(updated);
       return const TrackingSyncResult();

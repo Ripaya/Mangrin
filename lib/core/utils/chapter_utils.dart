@@ -66,33 +66,135 @@ String formatChapterNumber(double? value) {
 
 String formatChapterValue(double? value) => formatChapterNumber(value);
 
+/// Exact per-chapter key used for downloads, bookmarks, and source-specific identity.
 String chapterKey(DEpisode episode) =>
     episode.url ?? episode.name ?? episode.episodeNumber;
 
+/// Canonical chapter number key (e.g. `ch:12` or `ch:12.5`) so read/unread
+/// state remains consistent across scanlators, refreshes, and source switches.
+String? canonicalChapterNumberKey(DEpisode episode, {String? title}) {
+  final n = parseEpisodeNumber(episode, title: title);
+  if (n == null || !n.isFinite || n < 0) return null;
+  return 'ch:${formatChapterNumber(n)}';
+}
+
+/// Canonical number key from a raw parsed chapter number.
+String? canonicalNumberKey(double? number) {
+  if (number == null || !number.isFinite || number < 0) return null;
+  return 'ch:${formatChapterNumber(number)}';
+}
+
+/// Returns a human-readable upload/added date label for [rawDate], supporting
+/// ISO-8601 strings, epoch seconds, and epoch milliseconds.
+String? formatChapterUploadDate(String? rawDate, {DateTime? now}) {
+  final raw = rawDate?.trim() ?? '';
+  if (raw.isEmpty) return null;
+
+  DateTime? parsed;
+  final asInt = int.tryParse(raw);
+  if (asInt != null) {
+    // Heuristic: values >= 1e12 are milliseconds, otherwise seconds.
+    final ms = asInt >= 1000000000000 ? asInt : asInt * 1000;
+    if (ms > 0) {
+      parsed = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
+    }
+  } else {
+    parsed = DateTime.tryParse(raw)?.toLocal();
+  }
+
+  if (parsed == null) {
+    // Return cleaned raw date string if already human-formatted by source.
+    return raw.length <= 24 ? raw : raw.substring(0, 24);
+  }
+
+  final ref = now ?? DateTime.now();
+  final diff = ref.difference(parsed);
+  if (!diff.isNegative) {
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    if (diff.inDays == 1) return 'Yesterday';
+    if (diff.inDays < 7) return '${diff.inDays}d ago';
+  }
+
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final m = months[(parsed.month - 1).clamp(0, 11)];
+  return '$m ${parsed.day}, ${parsed.year}';
+}
+
+/// Single source of truth for whether [episode] is marked read.
+///
+/// Priority order:
+/// 1. Explicit `unreadKeys` (exact key OR canonical `ch:<num>` key) always wins.
+/// 2. Explicit `readKeys` (exact key OR canonical `ch:<num>` key) wins next.
+/// 3. Optional numeric baseline: [chapterReadWatermark] if provided (explicit
+///    contiguous/imported progress), otherwise [chaptersRead] for legacy/tracker
+///    entries. When a user reads out-of-order chapters (e.g. jumps to Ch 10),
+///    callers keep [chapterReadWatermark] untouched so Ch 1–9 stay unread!
 bool isChapterMarkedRead(
   DEpisode episode, {
   double chaptersRead = 0,
+  double? chapterReadWatermark,
   Set<String> readKeys = const {},
   Set<String> unreadKeys = const {},
+  String? title,
 }) {
   final key = chapterKey(episode);
+  final numKey = canonicalChapterNumberKey(episode, title: title);
+
   if (unreadKeys.contains(key)) return false;
+  if (numKey != null && unreadKeys.contains(numKey)) return false;
+
   if (readKeys.contains(key)) return true;
-  final number = parseChapterValue(episode.episodeNumber, fallbackText: episode.name);
-  return number != null && number > 0 && number <= chaptersRead + 1e-9;
+  if (numKey != null && readKeys.contains(numKey)) return true;
+
+  final baseline = chapterReadWatermark ?? chaptersRead;
+  if (baseline <= 0) return false;
+  final number = parseEpisodeNumber(episode, title: title);
+  return number != null && number > 0 && number <= baseline + 1e-9;
+}
+
+/// Counts unread chapters using the exact same [isChapterMarkedRead] logic.
+int countUnreadChapters(
+  List<DEpisode> chapters, {
+  double chaptersRead = 0,
+  double? chapterReadWatermark,
+  Set<String> readKeys = const {},
+  Set<String> unreadKeys = const {},
+  String? title,
+}) {
+  var count = 0;
+  for (final ep in chapters) {
+    if (!isChapterMarkedRead(
+      ep,
+      chaptersRead: chaptersRead,
+      chapterReadWatermark: chapterReadWatermark,
+      readKeys: readKeys,
+      unreadKeys: unreadKeys,
+      title: title,
+    )) {
+      count++;
+    }
+  }
+  return count;
 }
 
 /// Chooses the chapter that should open when the user taps "Read".
 int nextUnreadChapterIndex(
   List<DEpisode> chapters,
   double chaptersRead, {
+  double? chapterReadWatermark,
   Set<String> readKeys = const {},
   Set<String> unreadKeys = const {},
+  String? title,
 }) {
   if (chapters.isEmpty) return 0;
 
   final numbers = chapters
-      .map((e) => parseChapterValue(e.episodeNumber, fallbackText: e.name))
+      .map((e) => parseEpisodeNumber(e, title: title))
       .toList();
   final first = numbers.first;
   final last = numbers.last;
@@ -103,8 +205,10 @@ int nextUnreadChapterIndex(
     if (!isChapterMarkedRead(
       chapters[i],
       chaptersRead: chaptersRead,
+      chapterReadWatermark: chapterReadWatermark,
       readKeys: readKeys,
       unreadKeys: unreadKeys,
+      title: title,
     )) {
       unread.add(i);
     }
@@ -113,12 +217,13 @@ int nextUnreadChapterIndex(
     return isNewestFirst ? 0 : chapters.length - 1;
   }
 
-  if (chaptersRead > 0) {
+  final baseline = chapterReadWatermark ?? chaptersRead;
+  if (baseline > 0) {
     int? nextAfterProgress;
     double? nextAfterProgressNum;
     for (final i in unread) {
       final n = numbers[i];
-      if (n == null || n <= chaptersRead + 1e-9) continue;
+      if (n == null || n <= baseline + 1e-9) continue;
       if (nextAfterProgressNum == null || n < nextAfterProgressNum) {
         nextAfterProgressNum = n;
         nextAfterProgress = i;
@@ -139,4 +244,112 @@ int nextUnreadChapterIndex(
   }
   if (firstByNumber != null) return firstByNumber;
   return unread.first;
+}
+
+/// Summary of scanlator coverage and continuation availability beyond the
+/// primary scanlator's latest chapter.
+class ScanlatorContinuityInfo {
+  const ScanlatorContinuityInfo({
+    required this.chapterCounts,
+    this.primaryScanlator,
+    this.primaryMaxChapter,
+    this.overallMaxChapter,
+    this.continuationScanlators = const [],
+  });
+
+  final Map<String, int> chapterCounts;
+  final String? primaryScanlator;
+  final double? primaryMaxChapter;
+  final double? overallMaxChapter;
+  final List<String> continuationScanlators;
+
+  bool get hasContinuation =>
+      primaryScanlator != null &&
+      primaryMaxChapter != null &&
+      overallMaxChapter != null &&
+      overallMaxChapter! > primaryMaxChapter! + 1e-6 &&
+      continuationScanlators.isNotEmpty;
+}
+
+/// Analyses raw chapter maps to pick the scanlator with the most distinct
+/// chapters and identify other scanlators that posted further ahead.
+ScanlatorContinuityInfo analyzeScanlatorContinuity(
+  List<Map<String, dynamic>> rawChapters, {
+  String? preferredScanlator,
+}) {
+  final byScanlator = <String, Set<String>>{};
+  final maxByScanlator = <String, double>{};
+  double? overallMax;
+
+  for (final raw in rawChapters) {
+    final scan = (raw['scanlator']?.toString() ?? '').trim();
+    final numVal = parseChapterValue(
+      raw['number']?.toString(),
+      fallbackText: raw['name']?.toString(),
+    );
+    if (numVal != null && (overallMax == null || numVal > overallMax)) {
+      overallMax = numVal;
+    }
+    if (scan.isEmpty) continue;
+    final key = numVal != null
+        ? 'ch:${formatChapterNumber(numVal)}'
+        : (raw['id']?.toString() ?? raw['name']?.toString() ?? '');
+    if (key.isNotEmpty) {
+      byScanlator.putIfAbsent(scan, () => <String>{}).add(key);
+    }
+    if (numVal != null) {
+      final prev = maxByScanlator[scan];
+      if (prev == null || numVal > prev) maxByScanlator[scan] = numVal;
+    }
+  }
+
+  final counts = <String, int>{
+    for (final e in byScanlator.entries) e.key: e.value.length,
+  };
+
+  String? primary;
+  final prefTrim = preferredScanlator?.trim();
+  if (prefTrim != null && prefTrim.isNotEmpty) {
+    for (final s in counts.keys) {
+      if (s.toLowerCase() == prefTrim.toLowerCase()) {
+        primary = s;
+        break;
+      }
+    }
+  }
+  if (primary == null && counts.isNotEmpty) {
+    final sorted = counts.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        if (byCount != 0) return byCount;
+        final ma = maxByScanlator[a.key] ?? 0;
+        final mb = maxByScanlator[b.key] ?? 0;
+        return mb.compareTo(ma);
+      });
+    primary = sorted.first.key;
+  }
+
+  final primaryMax = primary != null ? maxByScanlator[primary] : null;
+  final continuations = <String>[];
+  if (primary != null && primaryMax != null) {
+    final entries = maxByScanlator.entries
+        .where((e) => e.key != primary && e.value > primaryMax + 1e-6)
+        .toList()
+      ..sort((a, b) {
+        final byMax = b.value.compareTo(a.value);
+        if (byMax != 0) return byMax;
+        return (counts[b.key] ?? 0).compareTo(counts[a.key] ?? 0);
+      });
+    for (final e in entries) {
+      continuations.add(e.key);
+    }
+  }
+
+  return ScanlatorContinuityInfo(
+    chapterCounts: counts,
+    primaryScanlator: primary,
+    primaryMaxChapter: primaryMax,
+    overallMaxChapter: overallMax,
+    continuationScanlators: continuations,
+  );
 }

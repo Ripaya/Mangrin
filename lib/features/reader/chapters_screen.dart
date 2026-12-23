@@ -4,7 +4,9 @@ import '../../data/models/source_models.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
+import '../../core/services/native_platform_service.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
@@ -12,14 +14,15 @@ import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
+import '../../data/services/history_service.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/mahomi_service.dart';
+import '../../data/services/stack_content_cache.dart';
 import '../../data/services/tracking_sync_service.dart';
-import '../content/stack_category_sheet.dart';
+import '../content/widgets/content_menu_sheet.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../stack/widgets/downloads_queue_sheet.dart';
-import '../stack/widgets/stack_entry_sheet.dart';
 import 'models/reader_settings.dart';
 import 'reader_controller.dart';
 import 'reader_screen.dart';
@@ -39,7 +42,14 @@ class ChaptersScreen extends StatefulWidget {
     this.activeLanguage,
     this.availableLanguages = const [],
     this.scanlators = const [],
+    this.scanlatorChapterCounts = const {},
+    this.primaryScanlator,
+    this.primaryScanlatorMaxChapter,
+    this.continuationScanlators = const [],
     this.matchedId,
+    this.matchedTitle,
+    this.confirmedChapterCount,
+    this.chapterCountFromSource = false,
   });
 
   final MediaItem media;
@@ -51,7 +61,14 @@ class ChaptersScreen extends StatefulWidget {
   final String? activeLanguage;
   final List<String> availableLanguages;
   final List<String> scanlators;
+  final Map<String, int> scanlatorChapterCounts;
+  final String? primaryScanlator;
+  final double? primaryScanlatorMaxChapter;
+  final List<String> continuationScanlators;
   final String? matchedId;
+  final String? matchedTitle;
+  final int? confirmedChapterCount;
+  final bool chapterCountFromSource;
 
   static Future<void> open(
     BuildContext context, {
@@ -64,7 +81,14 @@ class ChaptersScreen extends StatefulWidget {
     String? activeLanguage,
     List<String> availableLanguages = const [],
     List<String> scanlators = const [],
+    Map<String, int> scanlatorChapterCounts = const {},
+    String? primaryScanlator,
+    double? primaryScanlatorMaxChapter,
+    List<String> continuationScanlators = const [],
     String? matchedId,
+    String? matchedTitle,
+    int? confirmedChapterCount,
+    bool chapterCountFromSource = false,
   }) {
     return Navigator.of(context).push<void>(
       MangrinPageRoute<void>(
@@ -78,7 +102,14 @@ class ChaptersScreen extends StatefulWidget {
           activeLanguage: activeLanguage,
           availableLanguages: availableLanguages,
           scanlators: scanlators,
+          scanlatorChapterCounts: scanlatorChapterCounts,
+          primaryScanlator: primaryScanlator,
+          primaryScanlatorMaxChapter: primaryScanlatorMaxChapter,
+          continuationScanlators: continuationScanlators,
           matchedId: matchedId,
+          matchedTitle: matchedTitle,
+          confirmedChapterCount: confirmedChapterCount,
+          chapterCountFromSource: chapterCountFromSource,
         ),
       ),
     );
@@ -95,12 +126,39 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
   String? _selectedScanlator;
   final Set<String> _selectedIds = {};
   String? _lastSelectedKey;
+  bool _filterSortVisible = true;
+
+  bool _handleChapterScroll(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta ?? 0;
+      if (notification.metrics.pixels <= 16) {
+        if (!_filterSortVisible) setState(() => _filterSortVisible = true);
+      } else if (delta > 6 && _filterSortVisible) {
+        setState(() => _filterSortVisible = false);
+      } else if (delta < -6 && !_filterSortVisible) {
+        setState(() => _filterSortVisible = true);
+      }
+    }
+    return false;
+  }
 
   late List<DEpisode> _chapters;
+  late Source? _activeSource;
   late String? _activeLanguage;
   late List<String> _availableLanguages;
   late List<String> _scanlators;
+  late Map<String, int> _scanlatorChapterCounts;
+  String? _primaryScanlator;
+  double? _primaryScanlatorMaxChapter;
+  List<String> _continuationScanlators = const [];
   String? _matchedId;
+  String? _matchedTitle;
+  int? _confirmedChapterCount;
+  bool _chapterCountFromSource = false;
 
   final ChapterDownloadService _downloads = ChapterDownloadService.shared;
 
@@ -110,56 +168,140 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
   void initState() {
     super.initState();
     _chapters = List<DEpisode>.from(widget.chapters);
+    _activeSource = widget.source;
     _activeLanguage = widget.activeLanguage;
     _availableLanguages = List<String>.from(widget.availableLanguages);
     _scanlators = List<String>.from(widget.scanlators);
+    _scanlatorChapterCounts = Map<String, int>.from(widget.scanlatorChapterCounts);
+    _primaryScanlator = widget.primaryScanlator;
+    _primaryScanlatorMaxChapter = widget.primaryScanlatorMaxChapter;
+    _continuationScanlators = List<String>.from(widget.continuationScanlators);
     _matchedId = widget.matchedId;
-    final tracked = widget.library.entryFor(widget.media.id);
-    if (tracked != null) {
-      unawaited(_downloads.reconcileEntryDownloads(tracked, widget.library));
+    _matchedTitle = widget.matchedTitle;
+    _confirmedChapterCount = widget.confirmedChapterCount;
+    _chapterCountFromSource = widget.chapterCountFromSource;
+    final state = widget.library.stateFor(widget.media.id);
+    if (state != null) {
+      unawaited(_downloads.reconcileEntryDownloads(state, widget.library));
     }
   }
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    showMangrinSnackBar(context, message);
   }
 
   Future<TrackedEntry> _ensureEntry({
     ReadingStatus status = ReadingStatus.planToRead,
   }) async {
-    final existing = widget.library.entryFor(widget.media.id);
-    if (existing != null) return existing;
-    return widget.library.trackMedia(widget.media, status: status);
+    return widget.library.ensureState(widget.media, status: status);
   }
 
-  Future<void> _refreshChapters({String? overrideLanguage}) async {
+  Future<void> _refreshChapters({
+    String? overrideSourceId,
+    String? overrideLanguage,
+    String? overrideScanlator,
+    bool? overrideStickToScanlator,
+    String? forcedMatchedId,
+    String? forcedMatchedUrl,
+    String? forcedMatchedSlug,
+    String? forcedMatchedTitle,
+    bool clearManualMatch = false,
+  }) async {
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = widget.prefs ?? scope?.prefs;
-    final tracked = widget.library.entryFor(widget.media.id);
+    final state = widget.library.stateFor(widget.media.id);
+    final rawSourceId = overrideSourceId ??
+        (state?.sourceExtensionId?.startsWith('mahomi:') == true
+            ? state!.sourceExtensionId!.substring('mahomi:'.length)
+            : null);
     try {
+      final prevSourceId = state?.sourceExtensionId?.startsWith('mahomi:') == true
+          ? state!.sourceExtensionId!.substring('mahomi:'.length)
+          : null;
+      final rawSourceChanged =
+          overrideSourceId != null && overrideSourceId != prevSourceId;
+      final dropMatch = clearManualMatch || rawSourceChanged;
       final result = await MahomiService.shared.loadChaptersForMedia(
         widget.media,
+        forcedSourceId: rawSourceId,
         overrideLanguage:
-            overrideLanguage ?? tracked?.preferredLanguage ?? _activeLanguage,
-        preferredScanlator: _selectedScanlator ?? tracked?.preferredScanlator,
-        forcedMatchedId: _matchedId,
+            overrideLanguage ?? state?.preferredLanguage ?? _activeLanguage,
+        preferredScanlator:
+            overrideScanlator ?? _selectedScanlator ?? state?.preferredScanlator,
+        stickToScanlator:
+            overrideStickToScanlator ?? state?.stickToScanlator ?? false,
+        forcedMatchedId: dropMatch
+            ? null
+            : (forcedMatchedId ?? _matchedId ?? state?.matchedSourceId),
+        forcedMatchedUrl: dropMatch
+            ? null
+            : (forcedMatchedUrl ?? state?.matchedUrl),
+        forcedMatchedSlug: dropMatch
+            ? null
+            : (forcedMatchedSlug ?? state?.matchedSlug),
+        forcedMatchedTitle: dropMatch
+            ? null
+            : (forcedMatchedTitle ?? _matchedTitle ?? state?.matchedTitle),
         prefs: prefs,
       );
       if (!mounted) return;
       setState(() {
         _chapters = result.chapters;
+        _activeSource = result.source;
         _activeLanguage = result.language;
         _availableLanguages = result.availableLanguages;
         _scanlators = result.scanlators;
+        _scanlatorChapterCounts = result.scanlatorChapterCounts;
+        _primaryScanlator = result.primaryScanlator;
+        _primaryScanlatorMaxChapter = result.primaryScanlatorMaxChapter;
+        _continuationScanlators = result.continuationScanlators;
         _matchedId = result.matchedId;
+        _matchedTitle = result.matchedTitle;
+        _confirmedChapterCount = result.confirmedChapterCount;
+        _chapterCountFromSource = result.chapterCountFromSource;
       });
-      if (overrideLanguage != null) {
-        final entry = await _ensureEntry();
-        await widget.library.upsertEntry(
-          entry.copyWith(preferredLanguage: overrideLanguage),
+      unawaited(
+        StackContentCache.shared.put(
+          widget.media.id,
+          CachedStackChapters(
+            chapters: result.chapters,
+            language: result.language,
+            availableLanguages: result.availableLanguages,
+            scanlators: result.scanlators,
+            cachedAt: DateTime.now(),
+            matchedId: result.matchedId,
+            matchedTitle: result.matchedTitle,
+            matchedUrl: result.matchedUrl,
+            matchedSlug: result.matchedSlug,
+            sourceId: result.source.id,
+            sourceName: result.source.name,
+            sourceBaseUrl: result.source.baseUrl,
+            primaryScanlator: result.primaryScanlator,
+            primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
+            continuationScanlators: result.continuationScanlators,
+            scanlatorChapterCounts: result.scanlatorChapterCounts,
+            confirmedChapterCount: result.confirmedChapterCount,
+          ),
+        ),
+      );
+      final latestState = widget.library.stateFor(widget.media.id);
+      if (latestState != null && result.confirmedChapterCount != null) {
+        final nextMedia = result.confirmedChapterCount! > 0
+            ? latestState.media.copyWith(totalChapters: result.confirmedChapterCount)
+            : latestState.media;
+        await widget.library.upsertControlState(
+          latestState.copyWith(
+            media: nextMedia,
+            preferredLanguage: overrideLanguage ?? latestState.preferredLanguage,
+            latestChapterNumber: result.sourceChapterCount?.toDouble() ??
+                latestState.latestChapterNumber,
+          ),
+        );
+      } else if (overrideLanguage != null) {
+        final rec = await _ensureEntry();
+        await widget.library.upsertControlState(
+          rec.copyWith(preferredLanguage: overrideLanguage),
         );
       }
     } on MahomiChallengeException catch (e) {
@@ -189,7 +331,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       if (!mounted) return;
       await _pickLanguage(e.availableLanguages);
     } catch (e) {
-      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+      _showMessage(mahomiErrorMessage(e));
     }
   }
 
@@ -237,7 +379,10 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     return copy;
   }
 
-  Future<void> _markChaptersRead(Set<String> keys) async {
+  Future<void> _markChaptersRead(
+    Set<String> keys, {
+    bool updateWatermark = false,
+  }) async {
     if (keys.isEmpty) return;
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = widget.prefs ?? scope?.prefs;
@@ -249,13 +394,19 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
         if (keys.contains(chapterKey(ep))) ep,
     ];
 
-    // Auto-mark duplicate chapter numbers from other scanlators as read.
-    if (prefs?.autoMarkDuplicateChapters == true) {
-      final readNums = <double>{
-        for (final ep in episodes)
-          if (parseEpisodeNumber(ep, title: widget.media.title) != null)
-            parseEpisodeNumber(ep, title: widget.media.title)!,
-      };
+    // Add canonical `ch:<num>` keys when auto-marking duplicates so read state
+    // stays consistent across scanlators and source refreshes.
+    final syncDupes = prefs?.autoMarkDuplicateChapters != false;
+    final readNums = <double>{
+      for (final ep in episodes)
+        if (parseEpisodeNumber(ep, title: widget.media.title) != null)
+          parseEpisodeNumber(ep, title: widget.media.title)!,
+    };
+    if (syncDupes) {
+      for (final n in readNums) {
+        final nk = canonicalNumberKey(n);
+        if (nk != null) effectiveKeys.add(nk);
+      }
       for (final ep in _chapters) {
         final n = parseEpisodeNumber(ep, title: widget.media.title);
         if (n != null && readNums.contains(n)) {
@@ -264,38 +415,46 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       }
     }
 
-    var entry = widget.library.entryFor(widget.media.id);
-    final created = entry == null;
-    var progress = entry?.chaptersRead ?? 0.0;
-    for (final ep in episodes) {
-      final number = parseEpisodeNumber(ep, title: widget.media.title);
-      if (number != null && number > progress) {
-        progress = number;
+    final existing = await _ensureEntry();
+    var progress = existing.chaptersRead;
+    var watermark = existing.chapterReadWatermark ?? existing.chaptersRead;
+    var maxNumMarked = 0.0;
+    for (final n in readNums) {
+      if (n > progress) progress = n;
+      if (n > maxNumMarked) maxNumMarked = n;
+    }
+
+    if (updateWatermark && maxNumMarked > watermark) {
+      watermark = maxNumMarked;
+    } else if (readNums.isNotEmpty) {
+      final sortedNums = readNums.toList()..sort();
+      for (final n in sortedNums) {
+        if (n > watermark && n <= watermark + 1.0 + 1e-9) {
+          watermark = n;
+        }
       }
     }
 
-    final nextStatus = entry == null
+    final nextStatus = (existing.inStack &&
+            existing.status == ReadingStatus.planToRead &&
+            progress > 0)
         ? ReadingStatus.reading
-        : (entry.status == ReadingStatus.planToRead && progress > 0
-            ? ReadingStatus.reading
-            : entry.status);
+        : existing.status;
 
-    entry ??= await widget.library.trackMedia(
-      widget.media,
+    final updated = existing.copyWith(
       status: nextStatus,
       chaptersRead: progress,
+      chapterReadWatermark: watermark,
+      readChapterKeys: {...existing.readChapterKeys, ...effectiveKeys},
+      unreadChapterKeys: {...existing.unreadChapterKeys}..removeAll(effectiveKeys),
+      lastReadAt:
+          prefs?.incognitoMode == true ? existing.lastReadAt : DateTime.now(),
     );
 
-    final updated = entry.copyWith(
-      status: nextStatus,
-      chaptersRead: progress,
-      readChapterKeys: {...entry.readChapterKeys, ...effectiveKeys},
-      unreadChapterKeys: {...entry.unreadChapterKeys}..removeAll(effectiveKeys),
-      lastReadAt: prefs?.incognitoMode == true ? entry.lastReadAt : DateTime.now(),
-    );
     final progressChanged =
-        entry.chaptersRead != progress || entry.status != nextStatus;
-    if ((created || progressChanged) &&
+        existing.chaptersRead != progress || existing.status != nextStatus;
+    if (existing.inStack &&
+        progressChanged &&
         prefs?.incognitoMode != true &&
         prefs?.syncOnManualMarkRead != false) {
       final result = await TrackingSyncService.saveAndSyncEntry(
@@ -309,17 +468,23 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
         _showMessage(result.error!);
       }
     } else {
-      await widget.library.upsertEntry(updated);
+      await widget.library.upsertControlState(updated);
     }
   }
 
   Future<void> _markChaptersUnread(Set<String> keys) async {
     if (keys.isEmpty) return;
     final entry = await _ensureEntry();
-    await widget.library.upsertEntry(
+    final effectiveKeys = Set<String>.from(keys);
+    for (final ep in _chapters) {
+      if (!keys.contains(chapterKey(ep))) continue;
+      final nk = canonicalChapterNumberKey(ep, title: widget.media.title);
+      if (nk != null) effectiveKeys.add(nk);
+    }
+    await widget.library.upsertControlState(
       entry.copyWith(
-        readChapterKeys: {...entry.readChapterKeys}..removeAll(keys),
-        unreadChapterKeys: {...entry.unreadChapterKeys, ...keys},
+        readChapterKeys: {...entry.readChapterKeys}..removeAll(effectiveKeys),
+        unreadChapterKeys: {...entry.unreadChapterKeys, ...effectiveKeys},
       ),
     );
   }
@@ -329,17 +494,19 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final idx = ordered.indexOf(targetEp);
     if (idx < 0) return;
     final keys = {for (var i = 0; i <= idx; i++) chapterKey(ordered[i])};
-    await _markChaptersRead(keys);
+    await _markChaptersRead(keys, updateWatermark: true);
   }
 
   Future<void> _toggleRead(DEpisode ep) async {
     final key = chapterKey(ep);
-    final existing = widget.library.entryFor(widget.media.id);
+    final existing = widget.library.stateFor(widget.media.id);
     final currentlyRead = isChapterMarkedRead(
       ep,
       chaptersRead: existing?.chaptersRead ?? 0,
+      chapterReadWatermark: existing?.chapterReadWatermark,
       readKeys: existing?.readChapterKeys ?? const {},
       unreadKeys: existing?.unreadChapterKeys ?? const {},
+      title: widget.media.title,
     );
     if (!currentlyRead) {
       await _markChaptersRead({key});
@@ -353,7 +520,41 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final entry = await _ensureEntry();
     final tags = {...entry.bookmarkedChapterKeys};
     if (!tags.add(key)) tags.remove(key);
-    await widget.library.upsertEntry(entry.copyWith(bookmarkedChapterKeys: tags));
+    await widget.library.upsertControlState(
+      entry.copyWith(bookmarkedChapterKeys: tags),
+    );
+  }
+
+  Future<void> _maybePromptBatteryOptimization(
+    AppPreferencesRepository? prefs,
+  ) async {
+    if (prefs == null || prefs.batteryOptPrompted) return;
+    final ignoring =
+        await NativePlatformService.instance.isIgnoringBatteryOptimizations();
+    await prefs.markBatteryOptPrompted();
+    if (ignoring || !mounted) return;
+    final allow = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Background Downloads'),
+        content: const Text(
+          'Allow unrestricted battery usage so Mangrin can finish downloading chapters reliably in the background.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Allow'),
+          ),
+        ],
+      ),
+    );
+    if (allow == true) {
+      await NativePlatformService.instance.requestIgnoreBatteryOptimizations();
+    }
   }
 
   Future<void> _toggleDownload(DEpisode ep) async {
@@ -371,6 +572,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       );
       _showMessage('Download removed');
     } else {
+      await _maybePromptBatteryOptimization(prefs);
       await _downloads.enqueueChapter(
         entry: entry,
         episode: ep,
@@ -427,7 +629,11 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final episodes = _chapters
         .where((e) => _selectedIds.contains(chapterKey(e)))
         .toList();
-    setState(() => _selectedIds.clear());
+    setState(() {
+      _selectedIds.clear();
+      _lastSelectedKey = null;
+    });
+    await _maybePromptBatteryOptimization(prefs);
     await _downloads.enqueueMultiple(
       entry: entry,
       episodes: episodes,
@@ -440,7 +646,10 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
   Future<void> _deleteSelectedDownloads() async {
     if (_selectedIds.isEmpty) return;
     final keys = Set<String>.from(_selectedIds);
-    setState(() => _selectedIds.clear());
+    setState(() {
+      _selectedIds.clear();
+      _lastSelectedKey = null;
+    });
     for (final k in keys) {
       await _downloads.deleteDownloadedChapter(
         mediaId: widget.media.id,
@@ -451,8 +660,236 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     _showMessage('Removed ${keys.length} download(s)');
   }
 
+  void _openManageSheet(
+    TrackedEntry? tracked,
+    AppPreferencesRepository? prefs,
+    AniListAuthService? anilistAuth,
+  ) {
+    ContentMenuSheet.show(
+      context,
+      media: tracked?.media ?? widget.media,
+      library: widget.library,
+      prefs: prefs,
+      anilistAuth: anilistAuth,
+      chapters: _chapters,
+      activeLanguage: _activeLanguage,
+      availableLanguages: _availableLanguages,
+      scanlators: _scanlators,
+      scanlatorChapterCounts: _scanlatorChapterCounts,
+      primaryScanlator: _primaryScanlator,
+      activeScanlator: _selectedScanlator ?? tracked?.preferredScanlator,
+      matchedSourceId: _matchedId,
+      matchedTitle: _matchedTitle,
+      confirmedChapterCount: _confirmedChapterCount,
+      chapterCountFromSource: _chapterCountFromSource,
+      onSourceChanged: ({
+        String? sourceId,
+        String? language,
+        String? scanlator,
+        bool? stickToScanlator,
+        MahomiSearchCandidate? manualMatch,
+        bool clearManualMatch = false,
+      }) async {
+        if (mounted) {
+          setState(() => _selectedScanlator = scanlator);
+        }
+        await _refreshChapters(
+          overrideSourceId: sourceId,
+          overrideLanguage: language,
+          overrideScanlator: scanlator,
+          overrideStickToScanlator: stickToScanlator,
+          forcedMatchedId: manualMatch?.id,
+          forcedMatchedUrl: manualMatch?.url,
+          forcedMatchedSlug: manualMatch?.slug,
+          forcedMatchedTitle: manualMatch?.title,
+          clearManualMatch: clearManualMatch,
+        );
+      },
+      ensureChaptersLoaded: () async => _chapters,
+    );
+  }
+
+  Future<void> _openFilterSheet(
+    AppPreferencesRepository? prefs,
+    ChapterDisplayMode displayMode,
+  ) async {
+    final colors = MangrinColors.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colors.tertiary.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Filter',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onBackground,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final f in const [
+                      'All',
+                      'Unread',
+                      'Read',
+                      'Bookmarked',
+                      'Downloaded',
+                    ])
+                      ChoiceChip(
+                        label: Text(f),
+                        selected: _filter == f,
+                        selectedColor: colors.primary.withValues(alpha: 0.18),
+                        onSelected: (_) {
+                          setState(() => _filter = f);
+                          setModalState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                if (prefs != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Display Mode',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: colors.tertiary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: ChapterDisplayMode.values.map((m) {
+                      final active = prefs.chapterDisplayMode == m;
+                      return ChoiceChip(
+                        label: Text(m.label),
+                        selected: active,
+                        selectedColor: colors.secondary.withValues(alpha: 0.35),
+                        onSelected: (_) {
+                          prefs.setChapterDisplayMode(m);
+                          setModalState(() {});
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSortSheet() async {
+    final colors = MangrinColors.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colors.tertiary.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Sort',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onBackground,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                for (final option in const ['Number', 'Source'])
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      'By $option',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    leading: Icon(
+                      _sortBy == option
+                          ? (_newestFirst
+                              ? Icons.arrow_downward_rounded
+                              : Icons.arrow_upward_rounded)
+                          : Icons.sort_rounded,
+                      color: _sortBy == option
+                          ? colors.primary
+                          : colors.tertiary,
+                    ),
+                    trailing: _sortBy == option
+                        ? Text(
+                            _newestFirst ? 'Newest' : 'Oldest',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: colors.primary,
+                            ),
+                          )
+                        : null,
+                    onTap: () {
+                      setState(() {
+                        if (_sortBy == option) {
+                          _newestFirst = !_newestFirst;
+                        } else {
+                          _sortBy = option;
+                        }
+                      });
+                      setModalState(() {});
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openReader(DEpisode episode) {
-    if (widget.source == null || _chapters.isEmpty) {
+    final activeSource = _activeSource ?? widget.source;
+    if (activeSource == null || _chapters.isEmpty) {
       _showMessage('No active source selected');
       return;
     }
@@ -464,7 +901,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final ordered = _canonicalAscendingChapters();
     final targetKey = chapterKey(episode);
     final initialIdx = ordered.indexWhere((e) => chapterKey(e) == targetKey);
-    final tracked = widget.library.entryFor(widget.media.id);
+    final tracked = widget.library.stateFor(widget.media.id);
     final baseSettings = prefs?.readerSettings ?? const ReaderSettings();
     final effectiveSettings = tracked?.perSeriesReaderSettings != null
         ? ReaderSettings.fromJson(
@@ -474,17 +911,51 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
         : baseSettings;
 
     final ctrl = ReaderController(
-      source: widget.source!,
+      source: activeSource,
       chapters: ordered,
       initialChapterIndex: initialIdx >= 0 ? initialIdx : 0,
       initialSettings: effectiveSettings,
       hasSeriesOverride: tracked?.perSeriesReaderSettings != null,
       mediaId: widget.media.id,
+      mediaTitle: widget.media.title,
       library: widget.library,
       prefs: prefs,
-      pageLoader: widget.source?.id == 'mahomi:mangafire'
+      pageLoader: (activeSource.id?.startsWith('mahomi') ?? false)
           ? MahomiService.shared.getChapterPages
           : null,
+      primaryScanlator: _primaryScanlator,
+      primaryScanlatorMaxChapter: _primaryScanlatorMaxChapter,
+      continuationScanlators: _continuationScanlators,
+      onScanlatorLimitReached: ({
+        required String currentScanlator,
+        required String nextScanlator,
+        required double limitChapter,
+      }) =>
+          showScanlatorLimitDialog(
+        context,
+        currentScanlator: currentScanlator,
+        nextScanlator: nextScanlator,
+        limitChapter: limitChapter,
+      ),
+      onContinueWithScanlator: (nextScanlator) async {
+        final st = widget.library.stateFor(widget.media.id);
+        if (st != null) {
+          await widget.library.upsertControlState(
+            st.copyWith(stickToScanlator: false),
+          );
+        }
+        if (mounted) Navigator.of(context).pop();
+        await _refreshChapters(overrideStickToScanlator: false);
+        if (mounted && _chapters.isNotEmpty) {
+          final ordered = [..._chapters].reversed.toList();
+          final nextIdx = ordered.indexWhere(
+            (c) =>
+                (c.scanlator ?? '').trim().toLowerCase() ==
+                nextScanlator.trim().toLowerCase(),
+          );
+          _openReader(ordered[nextIdx >= 0 ? nextIdx : 0]);
+        }
+      },
       onChapterChanged: (ep) {
         final chapterNumber =
             parseEpisodeNumber(ep, title: widget.media.title);
@@ -494,6 +965,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
               mediaId: widget.media.id,
               chaptersRead: chapterNumber,
               chapterKey: chapterKey(ep),
+              syncDuplicateNumbers: prefs?.autoMarkDuplicateChapters ?? true,
               library: widget.library,
               prefs: prefs,
               anilistAuth: auth,
@@ -512,7 +984,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           );
           if (prefs.downloadAheadCount > 0) {
             final idx = ordered.indexWhere((c) => chapterKey(c) == chapterKey(ep));
-            final current = widget.library.entryFor(widget.media.id);
+            final current = widget.library.stateFor(widget.media.id);
             if (idx >= 0 && current != null) {
               final ahead = ordered
                   .skip(idx + 1)
@@ -530,6 +1002,19 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           }
         }
       },
+    );
+    final openedEp = ctrl.currentChapter;
+    final openedNum = openedEp != null
+        ? parseEpisodeNumber(openedEp, title: widget.media.title)
+        : null;
+    unawaited(
+      HistoryService.shared.recordRead(
+        widget.media,
+        chapterLabel: openedEp?.name,
+        chapterNumber: openedNum,
+        incognito:
+            MangrinShellScope.maybeOf(context)?.prefs?.incognitoMode ?? false,
+      ),
     );
     ReaderScreen.open(
       context,
@@ -585,8 +1070,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           ?prefs,
         ]),
         builder: (context, _) {
-          final tracked = widget.library.entryFor(widget.media.id);
+          final tracked = widget.library.stateFor(widget.media.id);
           final chaptersReadCount = tracked?.chaptersRead ?? 0;
+          final chapterWatermark = tracked?.chapterReadWatermark;
           final readKeys = tracked?.readChapterKeys ?? const <String>{};
           final unreadKeys = tracked?.unreadChapterKeys ?? const <String>{};
           final bookmarkedKeys =
@@ -604,8 +1090,10 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
             final isRead = isChapterMarkedRead(
               ep,
               chaptersRead: chaptersReadCount,
+              chapterReadWatermark: chapterWatermark,
               readKeys: readKeys,
               unreadKeys: unreadKeys,
+              title: widget.media.title,
             );
             return switch (_filter) {
               'Unread' => !isRead,
@@ -714,32 +1202,19 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     bottomRight: Radius.circular(9),
                                   ),
                                   child: InkWell(
-                                    onTap: () {
-                                      if (tracked == null) {
-                                        StackCategorySheet.show(
-                                          context,
-                                          media: widget.media,
-                                          library: widget.library,
-                                          prefs: prefs,
-                                          anilistAuth: anilistAuth,
-                                        );
-                                      } else {
-                                        StackEntrySheet.show(
-                                          context,
-                                          entry: tracked,
-                                          library: widget.library,
-                                          showOpenDetailButton: false,
-                                          prefs: prefs,
-                                          anilistAuth: anilistAuth,
-                                        );
-                                      }
-                                    },
-                                    child: Center(
-                                      child: Icon(
-                                        tracked != null
-                                            ? Icons.fact_check_rounded
-                                            : Icons.add_rounded,
-                                        color: Colors.black,
+                                    onTap: () => _openManageSheet(
+                                      tracked,
+                                      prefs,
+                                      anilistAuth,
+                                    ),
+                                    child: const Tooltip(
+                                      message: 'Menu',
+                                      child: Center(
+                                        child: Icon(
+                                          Icons.menu_rounded,
+                                          color: Colors.black,
+                                          size: 24,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -764,8 +1239,10 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       final idx = nextUnreadChapterIndex(
                                         ordered,
                                         chaptersReadCount,
+                                        chapterReadWatermark: chapterWatermark,
                                         readKeys: readKeys,
                                         unreadKeys: unreadKeys,
+                                        title: widget.media.title,
                                       );
                                       _openReader(ordered[idx]);
                                     },
@@ -796,138 +1273,32 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final f in const [
-                                'All',
-                                'Unread',
-                                'Read',
-                                'Bookmarked',
-                                'Downloaded',
-                              ])
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ChoiceChip(
-                                    label: Text(f),
-                                    selected: _filter == f,
-                                    onSelected: (_) =>
-                                        setState(() => _filter = f),
-                                  ),
-                                ),
-                              ActionChip(
-                                avatar: Icon(
-                                  _newestFirst
-                                      ? Icons.arrow_downward_rounded
-                                      : Icons.arrow_upward_rounded,
-                                  size: 15,
-                                ),
-                                label: Text(_sortBy),
-                                onPressed: () => setState(() {
-                                  _newestFirst = !_newestFirst;
-                                }),
-                              ),
-                              const SizedBox(width: 6),
-                              ActionChip(
-                                label: Text(
-                                  _sortBy == 'Number' ? 'Num' : 'Src',
-                                ),
-                                onPressed: () => setState(() {
-                                  _sortBy = _sortBy == 'Number'
-                                      ? 'Source'
-                                      : 'Number';
-                                }),
-                              ),
-                              if (prefs != null) ...[
-                                const SizedBox(width: 6),
-                                ActionChip(
-                                  label: Text(
-                                    displayMode == ChapterDisplayMode.full
-                                        ? 'Full'
-                                        : 'Short',
-                                  ),
-                                  onPressed: () => prefs.setChapterDisplayMode(
-                                    displayMode == ChapterDisplayMode.full
-                                        ? ChapterDisplayMode.compact
-                                        : ChapterDisplayMode.full,
-                                  ),
-                                ),
-                              ],
-                              if (_activeLanguage != null ||
-                                  _availableLanguages.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                ActionChip(
-                                  avatar: const Icon(Icons.translate_rounded,
-                                      size: 15),
-                                  label: Text(
-                                    (_activeLanguage ?? 'en').toUpperCase(),
-                                  ),
-                                  onPressed: () =>
-                                      _pickLanguage(_availableLanguages),
-                                ),
-                              ],
-                              if (_scanlators.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                ActionChip(
-                                  label: Text(_selectedScanlator ?? 'Group'),
-                                  onPressed: () async {
-                                    final picked =
-                                        await showModalBottomSheet<String?>(
-                                      context: context,
-                                      builder: (ctx) => SafeArea(
-                                        child: ListView(
-                                          shrinkWrap: true,
-                                          children: [
-                                            ListTile(
-                                              title: const Text('All groups'),
-                                              onTap: () =>
-                                                  Navigator.of(ctx).pop(''),
-                                            ),
-                                            for (final s in _scanlators)
-                                              ListTile(
-                                                title: Text(s),
-                                                onTap: () =>
-                                                    Navigator.of(ctx).pop(s),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                    if (picked == null) return;
-                                    setState(() {
-                                      _selectedScanlator =
-                                          picked.isEmpty ? null : picked;
-                                    });
-                                  },
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
                       ],
                     ),
                   ),
 
-                  // Chapters List with Pull-to-Refresh, Gap notices & Swipe actions
+                  // Chapters List with Floating Auto-Hiding Filter & Sort Pills
                   Expanded(
-                    child: RefreshIndicator(
-                      color: colors.primary,
-                      onRefresh: _refreshChapters,
-                      child: ListView.separated(
-                        physics: const AlwaysScrollableScrollPhysics(
-                          parent: BouncingScrollPhysics(),
-                        ),
-                        padding: EdgeInsets.fromLTRB(
-                          16,
-                          4,
-                          16,
-                          (_selectionMode ? 104 : 24) + bottomPad,
-                        ),
-                        itemCount: rows.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
+                    child: Stack(
+                      children: [
+                        NotificationListener<ScrollNotification>(
+                          onNotification: _handleChapterScroll,
+                          child: RefreshIndicator(
+                            color: colors.primary,
+                            onRefresh: _refreshChapters,
+                            child: ListView.separated(
+                              physics: const AlwaysScrollableScrollPhysics(
+                                parent: BouncingScrollPhysics(),
+                              ),
+                              padding: EdgeInsets.fromLTRB(
+                                16,
+                                58,
+                                16,
+                                (_selectionMode ? 104 : 24) + bottomPad,
+                              ),
+                              itemCount: rows.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
                           final row = rows[index];
                           if (row.missingCount != null) {
                             return Padding(
@@ -973,8 +1344,10 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                           final isRead = isChapterMarkedRead(
                             ep,
                             chaptersRead: chaptersReadCount,
+                            chapterReadWatermark: chapterWatermark,
                             readKeys: readKeys,
                             unreadKeys: unreadKeys,
+                            title: widget.media.title,
                           );
                           final isBookmarked = bookmarkedKeys.contains(key);
                           final isDownloaded = downloadedKeys.contains(key);
@@ -986,6 +1359,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       numVal != null
                                   ? 'Chapter ${formatChapterNumber(numVal)}'
                                   : (ep.name ?? 'Chapter ${ep.episodeNumber}');
+                          final uploadDateLabel =
+                              formatChapterUploadDate(ep.dateUpload);
 
                           final tile = Material(
                             color: selected
@@ -1040,6 +1415,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               ),
                               subtitle: Text(
                                 [
+                                  if (uploadDateLabel != null &&
+                                      uploadDateLabel.isNotEmpty)
+                                    uploadDateLabel,
                                   if (ep.language != null &&
                                       ep.language!.isNotEmpty)
                                     ep.language!.toUpperCase(),
@@ -1193,101 +1571,359 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                         },
                       ),
                     ),
+                        ),
+                        // Floating auto-hiding Filter & Sort pills
+                        Positioned(
+                          top: 8,
+                          left: 20,
+                          right: 20,
+                          child: IgnorePointer(
+                            ignoring: !_filterSortVisible,
+                            child: AnimatedSlide(
+                              offset: _filterSortVisible
+                                  ? Offset.zero
+                                  : const Offset(0, -1.5),
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              child: AnimatedOpacity(
+                                opacity: _filterSortVisible ? 1.0 : 0.0,
+                                duration: const Duration(milliseconds: 180),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Material(
+                                        color: _filter != 'All'
+                                            ? colors.primary
+                                            : colors.surfaceElevated,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        elevation: 4,
+                                        shadowColor: Colors.black
+                                            .withValues(alpha: 0.22),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          onTap: () => _openFilterSheet(
+                                            prefs,
+                                            displayMode,
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 10,
+                                            ),
+                                            child: Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Icon(
+                                                  Icons.filter_list_rounded,
+                                                  size: 18,
+                                                  color: _filter != 'All'
+                                                      ? Colors.white
+                                                      : colors.onBackground,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Flexible(
+                                                  child: Text(
+                                                    _filter == 'All'
+                                                        ? 'Filter'
+                                                        : 'Filter · $_filter',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      fontSize: 13.5,
+                                                      color: _filter != 'All'
+                                                          ? Colors.white
+                                                          : colors.onBackground,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Material(
+                                        color: colors.surfaceElevated,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        elevation: 4,
+                                        shadowColor: Colors.black
+                                            .withValues(alpha: 0.22),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          onTap: _openSortSheet,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 10,
+                                            ),
+                                            child: Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Icon(
+                                                  _newestFirst
+                                                      ? Icons
+                                                          .arrow_downward_rounded
+                                                      : Icons
+                                                          .arrow_upward_rounded,
+                                                  size: 18,
+                                                  color: colors.onBackground,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Flexible(
+                                                  child: Text(
+                                                    'Sort · $_sortBy',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      fontSize: 13.5,
+                                                      color:
+                                                          colors.onBackground,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
 
-              // Mass Selection Bottom Toolbar
+              // Stack-style floating capsule selection toolbar
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
+                left: 16,
+                right: 16,
+                bottom: 20 + bottomPad,
                 child: IgnorePointer(
                   ignoring: !_selectionMode,
                   child: AnimatedSlide(
                     offset:
-                        _selectionMode ? Offset.zero : const Offset(0, 1.3),
+                        _selectionMode ? Offset.zero : const Offset(0, 1.5),
                     duration: MangrinSpecs.fastAnim,
                     curve: Curves.easeOutCubic,
-                    child: Container(
-                      padding: EdgeInsets.fromLTRB(
-                        12,
-                        12,
-                        12,
-                        12 + bottomPad,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.tertiary,
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(26),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          IconButton(
-                            tooltip: 'Download selected',
-                            icon: Icon(Icons.download_rounded,
-                                color: colors.background),
-                            onPressed: _downloadSelected,
+                    child: AnimatedOpacity(
+                      opacity: _selectionMode ? 1.0 : 0.0,
+                      duration: MangrinSpecs.fastAnim,
+                      child: Builder(
+                        builder: (context) {
+                        var dlCount = 0;
+                        var nonDlCount = 0;
+                        var readCount = 0;
+                        var unreadCount = 0;
+                        var bmCount = 0;
+                        var unbmCount = 0;
+
+                        for (final ep in _chapters) {
+                          final key = chapterKey(ep);
+                          if (!_selectedIds.contains(key)) continue;
+                          if (downloadedKeys.contains(key)) {
+                            dlCount++;
+                          } else {
+                            nonDlCount++;
+                          }
+                          final isRead = isChapterMarkedRead(
+                            ep,
+                            chaptersRead: chaptersReadCount,
+                            chapterReadWatermark: chapterWatermark,
+                            readKeys: readKeys,
+                            unreadKeys: unreadKeys,
+                            title: widget.media.title,
+                          );
+                          if (isRead) {
+                            readCount++;
+                          } else {
+                            unreadCount++;
+                          }
+                          if (bookmarkedKeys.contains(key)) {
+                            bmCount++;
+                          } else {
+                            unbmCount++;
+                          }
+                        }
+
+                        // Majority decides; ties / confusion default to Download,
+                        // Mark Read, and Bookmark respectively.
+                        final showDelete = dlCount > nonDlCount;
+                        final showMarkUnread = readCount > unreadCount;
+                        final showRemoveBookmark = bmCount > unbmCount;
+                        final allVisibleSelected = visible.isNotEmpty &&
+                            visible.every(
+                              (e) => _selectedIds.contains(chapterKey(e)),
+                            );
+
+                        final barBg = colors.onBackground;
+                        final fg = colors.background;
+
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
                           ),
-                          IconButton(
-                            tooltip: 'Delete downloaded',
-                            icon: Icon(Icons.delete_outline_rounded,
-                                color: colors.background),
-                            onPressed: _deleteSelectedDownloads,
+                          decoration: BoxDecoration(
+                            color: barBg,
+                            borderRadius: BorderRadius.circular(999),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.24),
+                                blurRadius: 16,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            tooltip: 'Bookmark selected',
-                            icon: Icon(Icons.bookmark_add_rounded,
-                                color: colors.background),
-                            onPressed: () async {
-                              final keys = Set<String>.from(_selectedIds);
-                              final entry = await _ensureEntry();
-                              await widget.library.upsertEntry(
-                                entry.copyWith(
-                                  bookmarkedChapterKeys: {
-                                    ...entry.bookmarkedChapterKeys,
-                                    ...keys,
-                                  },
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
                                 ),
-                              );
-                              if (mounted) {
-                                setState(() => _selectedIds.clear());
-                              }
-                            },
+                                decoration: BoxDecoration(
+                                  color: fg.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${_selectedIds.length}',
+                                  style: TextStyle(
+                                    color: fg,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: showDelete
+                                    ? 'Delete downloads'
+                                    : 'Download selected',
+                                icon: Icon(
+                                  showDelete
+                                      ? Icons.delete_outline_rounded
+                                      : Icons.download_rounded,
+                                  color: showDelete ? colors.primary : fg,
+                                ),
+                                onPressed: showDelete
+                                    ? _deleteSelectedDownloads
+                                    : _downloadSelected,
+                              ),
+                              IconButton(
+                                tooltip: showRemoveBookmark
+                                    ? 'Remove bookmark'
+                                    : 'Bookmark selected',
+                                icon: Icon(
+                                  showRemoveBookmark
+                                      ? Icons.bookmark_remove_rounded
+                                      : Icons.bookmark_add_rounded,
+                                  color: fg,
+                                ),
+                                onPressed: () async {
+                                  final keys = Set<String>.from(_selectedIds);
+                                  final entry = await _ensureEntry();
+                                  final nextBm = {
+                                    ...entry.bookmarkedChapterKeys,
+                                  };
+                                  if (showRemoveBookmark) {
+                                    nextBm.removeAll(keys);
+                                  } else {
+                                    nextBm.addAll(keys);
+                                  }
+                                  await widget.library.upsertControlState(
+                                    entry.copyWith(
+                                      bookmarkedChapterKeys: nextBm,
+                                    ),
+                                  );
+                                  if (mounted) {
+                                    setState(() {
+                                      _selectedIds.clear();
+                                      _lastSelectedKey = null;
+                                    });
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                tooltip: showMarkUnread
+                                    ? 'Mark unread'
+                                    : 'Mark read',
+                                icon: Icon(
+                                  showMarkUnread
+                                      ? Icons.remove_done_rounded
+                                      : Icons.done_all_rounded,
+                                  color: fg,
+                                ),
+                                onPressed: () async {
+                                  final keys = Set<String>.from(_selectedIds);
+                                  setState(() {
+                                    _selectedIds.clear();
+                                    _lastSelectedKey = null;
+                                  });
+                                  if (showMarkUnread) {
+                                    await _markChaptersUnread(keys);
+                                  } else {
+                                    await _markChaptersRead(keys);
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                tooltip: allVisibleSelected
+                                    ? 'Deselect all'
+                                    : 'Select all',
+                                icon: Icon(
+                                  allVisibleSelected
+                                      ? Icons.deselect_rounded
+                                      : Icons.select_all_rounded,
+                                  color: fg,
+                                ),
+                                onPressed: () => setState(() {
+                                  if (allVisibleSelected) {
+                                    _selectedIds.clear();
+                                    _lastSelectedKey = null;
+                                  } else {
+                                    for (final ep in visible) {
+                                      _selectedIds.add(chapterKey(ep));
+                                    }
+                                    if (visible.isNotEmpty) {
+                                      _lastSelectedKey =
+                                          chapterKey(visible.last);
+                                    }
+                                  }
+                                }),
+                              ),
+                              IconButton(
+                                tooltip: 'Clear selection',
+                                icon: Icon(Icons.close_rounded, color: fg),
+                                onPressed: () => setState(() {
+                                  _selectedIds.clear();
+                                  _lastSelectedKey = null;
+                                }),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            tooltip: 'Mark read',
-                            icon: Icon(Icons.done_all_rounded,
-                                color: colors.background),
-                            onPressed: () async {
-                              final keys = Set<String>.from(_selectedIds);
-                              setState(() => _selectedIds.clear());
-                              await _markChaptersRead(keys);
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'Mark unread',
-                            icon: Icon(Icons.remove_done_rounded,
-                                color: colors.background),
-                            onPressed: () async {
-                              final keys = Set<String>.from(_selectedIds);
-                              setState(() => _selectedIds.clear());
-                              await _markChaptersUnread(keys);
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'Clear selection',
-                            icon: Icon(Icons.close_rounded,
-                                color: colors.background),
-                            onPressed: () => setState(() {
-                              _selectedIds.clear();
-                              _lastSelectedKey = null;
-                            }),
-                          ),
-                        ],
-                      ),
+                        );
+                      },
+                    ),
                     ),
                   ),
                 ),

@@ -6,12 +6,16 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
+import '../../data/models/source_models.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
+import '../../data/services/stack_content_cache.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
 import '../reader/models/reader_settings.dart';
@@ -20,8 +24,8 @@ import '../reader/reader_screen.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_image.dart';
-import '../stack/widgets/stack_entry_sheet.dart';
-import 'stack_category_sheet.dart';
+import 'widgets/content_menu_sheet.dart';
+import 'widgets/trailer_banner_player.dart';
 
 /// Redesigned Content View with morphing marquee header, dominant-color
 /// fallback poster, mesh-blurred poster-to-cover transition, staff dropdown,
@@ -62,27 +66,30 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool _staffExpanded = false;
   bool _descExpanded = false;
 
-  double _pullUpProgress = 0.0;
+  final ValueNotifier<double> _pullUpProgress = ValueNotifier<double>(0.0);
   bool _fetchingChapters = false;
+  bool _navigatingToChapters = false;
   bool _chaptersError = false;
+  CachedStackChapters? _cachedChapters;
 
   Future<void> _triggerLoadChapters({
     bool openReaderDirectly = false,
+    String? overrideSourceId,
     String? overrideLanguage,
+    String? overrideScanlator,
+    bool? overrideStickToScanlator,
     String? forcedMatchedId,
     String? forcedMatchedUrl,
     String? forcedMatchedSlug,
     String? forcedMatchedTitle,
   }) async {
-    if (_fetchingChapters) return;
+    if (_fetchingChapters || _navigatingToChapters) return;
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = scope?.prefs;
     final mahomiEnabled = prefs?.mahomiEnabled ?? true;
     if (!mahomiEnabled) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Mahomi is turned off')),
-        );
+        showMangrinSnackBar(context, 'Mahomi is turned off');
       }
       return;
     }
@@ -91,15 +98,28 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       _chaptersError = false;
     });
     try {
-      final tracked = widget.library.entryFor(widget.media.id);
+      final state = widget.library.stateFor(widget.media.id);
+      final rawSourceId = overrideSourceId ??
+          (state?.sourceExtensionId?.startsWith('mahomi:') == true
+              ? state!.sourceExtensionId!.substring('mahomi:'.length)
+              : null);
+      final effectiveMatchedId = forcedMatchedId ?? state?.matchedSourceId;
+      final effectiveMatchedUrl = forcedMatchedUrl ?? state?.matchedUrl;
+      final effectiveMatchedSlug = forcedMatchedSlug ?? state?.matchedSlug;
+      final effectiveMatchedTitle = forcedMatchedTitle ?? state?.matchedTitle;
+      final effectiveStick =
+          overrideStickToScanlator ?? state?.stickToScanlator ?? false;
+
       final result = await MahomiService.shared.loadChaptersForMedia(
         widget.media,
-        overrideLanguage: overrideLanguage ?? tracked?.preferredLanguage,
-        preferredScanlator: tracked?.preferredScanlator,
-        forcedMatchedId: forcedMatchedId,
-        forcedMatchedUrl: forcedMatchedUrl,
-        forcedMatchedSlug: forcedMatchedSlug,
-        forcedMatchedTitle: forcedMatchedTitle,
+        forcedSourceId: rawSourceId,
+        overrideLanguage: overrideLanguage ?? state?.preferredLanguage,
+        preferredScanlator: overrideScanlator ?? state?.preferredScanlator,
+        stickToScanlator: effectiveStick,
+        forcedMatchedId: effectiveMatchedId,
+        forcedMatchedUrl: effectiveMatchedUrl,
+        forcedMatchedSlug: effectiveMatchedSlug,
+        forcedMatchedTitle: effectiveMatchedTitle,
         prefs: prefs,
       );
       final matchedSource = result.source;
@@ -108,33 +128,73 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         throw StateError('No chapters returned by Mahomi');
       }
 
-      final boundKey = matchedSource.id ?? 'mahomi:mangafire';
-      final latestTracked = widget.library.entryFor(widget.media.id);
-      if (latestTracked != null &&
-          latestTracked.sourceExtensionId != boundKey) {
-        await widget.library.upsertEntry(
-          latestTracked.copyWith(sourceExtensionId: boundKey),
+      // Persist confirmed chapter count (from AniList, or from source when
+      // AniList had none), source binding, match info, and cached chapters.
+      final confirmedMedia = (result.confirmedChapterCount != null &&
+              result.confirmedChapterCount! > 0 &&
+              result.confirmedChapterCount != widget.media.totalChapters)
+          ? widget.media.copyWith(totalChapters: result.confirmedChapterCount)
+          : widget.media;
+
+      final boundKey =
+          matchedSource.id ?? MahomiService.shared.createMahomiSource().id;
+      final latestState = widget.library.stateFor(widget.media.id);
+      final cached = CachedStackChapters(
+        chapters: chapters,
+        language: result.language,
+        availableLanguages: result.availableLanguages,
+        scanlators: result.scanlators,
+        cachedAt: DateTime.now(),
+        matchedId: result.matchedId,
+        matchedTitle: result.matchedTitle,
+        matchedUrl: result.matchedUrl,
+        matchedSlug: result.matchedSlug,
+        sourceId: matchedSource.id,
+        sourceName: matchedSource.name,
+        sourceBaseUrl: matchedSource.baseUrl,
+        primaryScanlator: result.primaryScanlator,
+        primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
+        continuationScanlators: result.continuationScanlators,
+        scanlatorChapterCounts: result.scanlatorChapterCounts,
+        confirmedChapterCount: result.confirmedChapterCount,
+      );
+      _cachedChapters = cached;
+      unawaited(StackContentCache.shared.put(widget.media.id, cached));
+
+      if (latestState != null) {
+        await widget.library.upsertControlState(
+          latestState.copyWith(
+            media: confirmedMedia,
+            sourceExtensionId: boundKey,
+            matchedSourceId: result.matchedId,
+            matchedTitle: result.matchedTitle ?? latestState.matchedTitle,
+            matchedUrl: result.matchedUrl ?? latestState.matchedUrl,
+            matchedSlug: result.matchedSlug ?? latestState.matchedSlug,
+            latestChapterNumber: result.sourceChapterCount?.toDouble() ??
+                latestState.latestChapterNumber,
+          ),
         );
       }
 
       if (!mounted) return;
+      _pullUpProgress.value = 0.0;
+      _navigatingToChapters = true;
       setState(() {
         _fetchingChapters = false;
-        _pullUpProgress = 0.0;
       });
       if (openReaderDirectly) {
-        final currentTracked =
-            widget.library.entryFor(widget.media.id) ?? tracked;
+        final currentState =
+            widget.library.stateFor(widget.media.id) ?? state;
         // Canonical ascending order so Prev/Next arrows always match direction.
         final ordered = [...chapters]..sort((a, b) {
-            final na = parseEpisodeNumber(a, title: widget.media.title) ?? 0;
-            final nb = parseEpisodeNumber(b, title: widget.media.title) ?? 0;
+            final na = parseEpisodeNumber(a, title: confirmedMedia.title) ?? 0;
+            final nb = parseEpisodeNumber(b, title: confirmedMedia.title) ?? 0;
             return na.compareTo(nb);
           });
         final baseSettings = prefs?.readerSettings ?? const ReaderSettings();
-        final effectiveSettings = currentTracked?.perSeriesReaderSettings != null
+        final effectiveSettings = currentState?.perSeriesReaderSettings != null
             ? ReaderSettings.fromJson(
-                currentTracked!.perSeriesReaderSettings,
+                currentState!.perSeriesReaderSettings,
                 fallback: baseSettings,
               )
             : baseSettings;
@@ -143,25 +203,59 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           chapters: ordered,
           initialChapterIndex: nextUnreadChapterIndex(
             ordered,
-            currentTracked?.chaptersRead ?? 0,
-            readKeys: currentTracked?.readChapterKeys ?? const {},
-            unreadKeys: currentTracked?.unreadChapterKeys ?? const {},
+            currentState?.chaptersRead ?? 0,
+            chapterReadWatermark: currentState?.chapterReadWatermark,
+            readKeys: currentState?.readChapterKeys ?? const {},
+            unreadKeys: currentState?.unreadChapterKeys ?? const {},
+            title: confirmedMedia.title,
           ),
           initialSettings: effectiveSettings,
-          hasSeriesOverride: currentTracked?.perSeriesReaderSettings != null,
-          mediaId: widget.media.id,
+          hasSeriesOverride: currentState?.perSeriesReaderSettings != null,
+          mediaId: confirmedMedia.id,
+          mediaTitle: confirmedMedia.title,
           library: widget.library,
           prefs: prefs,
           pageLoader: MahomiService.shared.getChapterPages,
+          primaryScanlator: result.primaryScanlator,
+          primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
+          continuationScanlators: result.continuationScanlators,
+          onScanlatorLimitReached: ({
+            required String currentScanlator,
+            required String nextScanlator,
+            required double limitChapter,
+          }) =>
+              showScanlatorLimitDialog(
+            context,
+            currentScanlator: currentScanlator,
+            nextScanlator: nextScanlator,
+            limitChapter: limitChapter,
+          ),
+          onContinueWithScanlator: (nextScanlator) async {
+            final st = widget.library.stateFor(widget.media.id);
+            if (st != null) {
+              await widget.library.upsertControlState(
+                st.copyWith(stickToScanlator: false),
+              );
+            }
+            if (mounted) {
+              _navigatingToChapters = false;
+              Navigator.of(context).pop();
+              await _triggerLoadChapters(
+                openReaderDirectly: true,
+                overrideStickToScanlator: false,
+              );
+            }
+          },
           onChapterChanged: (ep) {
             final chapterNumber =
-                parseEpisodeNumber(ep, title: widget.media.title);
+                parseEpisodeNumber(ep, title: confirmedMedia.title);
             if (chapterNumber == null) return;
             unawaited(
               TrackingSyncService.syncReadingProgress(
-                mediaId: widget.media.id,
+                mediaId: confirmedMedia.id,
                 chaptersRead: chapterNumber,
                 chapterKey: chapterKey(ep),
+                syncDuplicateNumbers: prefs?.autoMarkDuplicateChapters ?? true,
                 library: widget.library,
                 prefs: prefs,
                 anilistAuth: scope?.anilistAuth,
@@ -169,15 +263,27 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             );
           },
         );
+        final openedEp = ctrl.currentChapter;
+        final openedNum = openedEp != null
+            ? parseEpisodeNumber(openedEp, title: confirmedMedia.title)
+            : null;
+        unawaited(
+          HistoryService.shared.recordRead(
+            confirmedMedia,
+            chapterLabel: openedEp?.name,
+            chapterNumber: openedNum,
+            incognito: prefs?.incognitoMode ?? false,
+          ),
+        );
         await ReaderScreen.open(
           context,
-          title: widget.media.title,
+          title: confirmedMedia.title,
           controller: ctrl,
         );
       } else {
         await ChaptersScreen.open(
           context,
-          media: widget.media,
+          media: confirmedMedia,
           library: widget.library,
           chapters: chapters,
           source: matchedSource,
@@ -186,15 +292,23 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           activeLanguage: result.language,
           availableLanguages: result.availableLanguages,
           scanlators: result.scanlators,
+          scanlatorChapterCounts: result.scanlatorChapterCounts,
+          primaryScanlator: result.primaryScanlator,
+          primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
+          continuationScanlators: result.continuationScanlators,
           matchedId: result.matchedId,
+          matchedTitle: result.matchedTitle,
+          confirmedChapterCount: result.confirmedChapterCount,
+          chapterCountFromSource: result.chapterCountFromSource,
         );
       }
     } on MahomiChallengeException catch (e) {
       if (!mounted) return;
+      _pullUpProgress.value = 0.0;
+      _navigatingToChapters = false;
       setState(() {
         _fetchingChapters = false;
         _chaptersError = true;
-        _pullUpProgress = 0.0;
       });
       final openWv = await showDialog<bool>(
         context: context,
@@ -228,15 +342,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       }
     } on MahomiLanguageUnavailableException catch (e) {
       if (!mounted) return;
+      _pullUpProgress.value = 0.0;
+      _navigatingToChapters = false;
       setState(() {
         _fetchingChapters = false;
         _chaptersError = false;
-        _pullUpProgress = 0.0;
       });
       if (e.availableLanguages.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
+        showMangrinSnackBar(context, mahomiErrorMessage(e), isError: true);
         return;
       }
       final picked = await showModalBottomSheet<String>(
@@ -279,24 +392,67 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+      final cached = _cachedChapters ??
+          await StackContentCache.shared.get(widget.media.id);
+      if (!mounted) return;
+      if (cached != null && cached.chapters.isNotEmpty && !openReaderDirectly) {
+        _cachedChapters = cached;
+        _pullUpProgress.value = 0.0;
+        _navigatingToChapters = true;
+        setState(() {
+          _fetchingChapters = false;
+          _chaptersError = false;
+        });
+        try {
+          await ChaptersScreen.open(
+            context,
+            media: widget.media,
+            library: widget.library,
+            chapters: cached.chapters,
+            source: Source(
+              id: cached.sourceId ?? MahomiService.shared.createMahomiSource().id,
+              name: cached.sourceName ?? 'Mahomi',
+              baseUrl: cached.sourceBaseUrl ?? '',
+              lang: cached.language,
+              itemType: ItemType.manga,
+            ),
+            prefs: prefs,
+            anilistAuth: scope?.anilistAuth,
+            activeLanguage: cached.language,
+            availableLanguages: cached.availableLanguages,
+            scanlators: cached.scanlators,
+            scanlatorChapterCounts: cached.scanlatorChapterCounts,
+            primaryScanlator: cached.primaryScanlator,
+            primaryScanlatorMaxChapter: cached.primaryScanlatorMaxChapter,
+            continuationScanlators: cached.continuationScanlators,
+            matchedId: cached.matchedId,
+            matchedTitle: cached.matchedTitle,
+            confirmedChapterCount: cached.confirmedChapterCount,
+          );
+        } finally {
+          _navigatingToChapters = false;
+        }
+        return;
+      }
+      _pullUpProgress.value = 0.0;
+      _navigatingToChapters = false;
       setState(() {
         _fetchingChapters = false;
         _chaptersError = true;
-        _pullUpProgress = 0.0;
       });
-      final msg = e is StateError ? e.message : 'Unable to load chapters';
+      final msg = mahomiErrorMessage(e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            action: SnackBarAction(
-              label: 'Pick Match',
-              onPressed: () =>
-                  _openManualMatchPicker(openReaderDirectly: openReaderDirectly),
-            ),
-          ),
+        showMangrinSnackBar(
+          context,
+          msg,
+          isError: true,
+          actionLabel: 'Pick Match',
+          onAction: () =>
+              _openManualMatchPicker(openReaderDirectly: openReaderDirectly),
         );
       }
+    } finally {
+      _navigatingToChapters = false;
     }
   }
 
@@ -322,7 +478,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         });
       } catch (e) {
         setModalState(() {
-          err = e.toString();
+          err = mahomiErrorMessage(e);
           loading = false;
         });
       }
@@ -428,13 +584,29 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollDerived());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _updateScrollDerived();
+      final incognito =
+          MangrinShellScope.maybeOf(context)?.prefs?.incognitoMode ?? false;
+      unawaited(
+        HistoryService.shared.recordVisited(widget.media, incognito: incognito),
+      );
+    });
+    unawaited(
+      StackContentCache.shared.get(widget.media.id).then((cached) {
+        if (mounted && cached != null) {
+          setState(() => _cachedChapters = cached);
+        }
+      }),
+    );
   }
 
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _pullUpProgress.dispose();
     super.dispose();
   }
 
@@ -505,26 +677,106 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  void _handleStackAction(TrackedEntry? tracked) {
+  void _openContentMenu() {
     final scope = MangrinShellScope.maybeOf(context);
-    if (tracked == null) {
-      StackCategorySheet.show(
-        context,
-        media: widget.media,
-        library: widget.library,
-        prefs: scope?.prefs,
-        anilistAuth: scope?.anilistAuth,
-      );
-      return;
-    }
-
-    StackEntrySheet.show(
+    final prefs = scope?.prefs;
+    final state = widget.library.stateFor(widget.media.id);
+    ContentMenuSheet.show(
       context,
-      entry: tracked,
+      media: state?.media ?? widget.media,
       library: widget.library,
-      showOpenDetailButton: false,
-      prefs: scope?.prefs,
+      prefs: prefs,
       anilistAuth: scope?.anilistAuth,
+      chapters: _cachedChapters?.chapters ?? const [],
+      activeLanguage: state?.preferredLanguage ?? _cachedChapters?.language,
+      availableLanguages: _cachedChapters?.availableLanguages ?? const [],
+      scanlators: _cachedChapters?.scanlators ?? const [],
+      scanlatorChapterCounts:
+          _cachedChapters?.scanlatorChapterCounts ?? const {},
+      primaryScanlator: _cachedChapters?.primaryScanlator,
+      activeScanlator: state?.preferredScanlator,
+      matchedSourceId: state?.matchedSourceId ?? _cachedChapters?.matchedId,
+      matchedTitle: state?.matchedTitle ?? _cachedChapters?.matchedTitle,
+      confirmedChapterCount: _cachedChapters?.confirmedChapterCount,
+      onSourceChanged: ({
+        String? sourceId,
+        String? language,
+        String? scanlator,
+        bool? stickToScanlator,
+        MahomiSearchCandidate? manualMatch,
+        bool clearManualMatch = false,
+      }) async {
+        // Reload chapter cache silently when user changes source/match.
+        try {
+          final result = await MahomiService.shared.loadChaptersForMedia(
+            widget.media,
+            forcedSourceId: sourceId,
+            overrideLanguage: language,
+            preferredScanlator: scanlator,
+            stickToScanlator: stickToScanlator ?? false,
+            forcedMatchedId: clearManualMatch ? null : manualMatch?.id,
+            forcedMatchedUrl: clearManualMatch ? null : manualMatch?.url,
+            forcedMatchedSlug: clearManualMatch ? null : manualMatch?.slug,
+            forcedMatchedTitle: clearManualMatch ? null : manualMatch?.title,
+            prefs: prefs,
+          );
+          final cached = CachedStackChapters(
+            chapters: result.chapters,
+            language: result.language,
+            availableLanguages: result.availableLanguages,
+            scanlators: result.scanlators,
+            cachedAt: DateTime.now(),
+            matchedId: result.matchedId,
+            matchedTitle: result.matchedTitle,
+            matchedUrl: result.matchedUrl,
+            matchedSlug: result.matchedSlug,
+            sourceId: result.source.id,
+            sourceName: result.source.name,
+            sourceBaseUrl: result.source.baseUrl,
+            primaryScanlator: result.primaryScanlator,
+            primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
+            continuationScanlators: result.continuationScanlators,
+            scanlatorChapterCounts: result.scanlatorChapterCounts,
+            confirmedChapterCount: result.confirmedChapterCount,
+          );
+          if (mounted) setState(() => _cachedChapters = cached);
+          await StackContentCache.shared.put(widget.media.id, cached);
+        } catch (_) {}
+      },
+      ensureChaptersLoaded: () async {
+        if (_cachedChapters != null && _cachedChapters!.chapters.isNotEmpty) {
+          return _cachedChapters!.chapters;
+        }
+        final res = await MahomiService.shared.loadChaptersForMedia(
+          widget.media,
+          overrideLanguage: state?.preferredLanguage,
+          preferredScanlator: state?.preferredScanlator,
+          forcedMatchedId: state?.matchedSourceId,
+          prefs: prefs,
+        );
+        final cached = CachedStackChapters(
+          chapters: res.chapters,
+          language: res.language,
+          availableLanguages: res.availableLanguages,
+          scanlators: res.scanlators,
+          cachedAt: DateTime.now(),
+          matchedId: res.matchedId,
+          matchedTitle: res.matchedTitle,
+          matchedUrl: res.matchedUrl,
+          matchedSlug: res.matchedSlug,
+          sourceId: res.source.id,
+          sourceName: res.source.name,
+          sourceBaseUrl: res.source.baseUrl,
+          primaryScanlator: res.primaryScanlator,
+          primaryScanlatorMaxChapter: res.primaryScanlatorMaxChapter,
+          continuationScanlators: res.continuationScanlators,
+          scanlatorChapterCounts: res.scanlatorChapterCounts,
+          confirmedChapterCount: res.confirmedChapterCount,
+        );
+        if (mounted) setState(() => _cachedChapters = cached);
+        await StackContentCache.shared.put(widget.media.id, cached);
+        return res.chapters;
+      },
     );
   }
 
@@ -567,18 +819,25 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                         notification.metrics.maxScrollExtent;
                     if (over > 0) {
                       final next = (over / 88.0).clamp(0.0, 1.0);
-                      if ((next - _pullUpProgress).abs() > 0.03) {
-                        setState(() => _pullUpProgress = next);
+                      if ((next - _pullUpProgress.value).abs() > 0.025) {
+                        _pullUpProgress.value = next;
                       }
-                      if (next >= 0.96 && !_fetchingChapters && !_chaptersError) {
+                      if (next >= 0.96 &&
+                          !_fetchingChapters &&
+                          !_navigatingToChapters &&
+                          !_chaptersError) {
+                        _pullUpProgress.value = 0.0;
                         WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted && !_fetchingChapters && !_chaptersError) {
+                          if (mounted &&
+                              !_fetchingChapters &&
+                              !_navigatingToChapters &&
+                              !_chaptersError) {
                             _triggerLoadChapters();
                           }
                         });
                       }
-                    } else if (_pullUpProgress > 0) {
-                      setState(() => _pullUpProgress = 0.0);
+                    } else if (_pullUpProgress.value > 0) {
+                      _pullUpProgress.value = 0.0;
                     }
                   }
                   return false;
@@ -593,6 +852,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                       hasBanner: hasBanner,
                       dominantColor: dominant,
                       topPad: topPad,
+                      trailerEnabled: !widget.library.isTracked(media.id),
                     ),
                   ),
                   SliverPadding(
@@ -770,8 +1030,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             Expanded(
                               child: _StatBox(
                                 label: 'Chapters',
-                                value: media.totalChapters != null
-                                    ? '${media.totalChapters}'
+                                value: (_cachedChapters?.confirmedChapterCount ??
+                                            media.totalChapters) !=
+                                        null
+                                    ? '${_cachedChapters?.confirmedChapterCount ?? media.totalChapters}'
                                     : 'Ongoing',
                               ),
                             ),
@@ -909,7 +1171,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           child: _SnappedActionPill(
                             tracked: tracked,
                             loading: _fetchingChapters,
-                            onAddTap: () => _handleStackAction(tracked),
+                            onAddTap: _openContentMenu,
                             onReadTap: () =>
                                 _triggerLoadChapters(openReaderDirectly: true),
                           ),
@@ -933,16 +1195,18 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                           color: colors.primary,
                                         )
                                       else
-                                        CircularProgressIndicator(
-                                          value: _chaptersError
-                                              ? 1.0
-                                              : _pullUpProgress,
-                                          strokeWidth: 2.8,
-                                          backgroundColor: colors.tertiary
-                                              .withValues(alpha: 0.2),
-                                          color: _chaptersError
-                                              ? colors.primary
-                                              : colors.secondary,
+                                        ValueListenableBuilder<double>(
+                                          valueListenable: _pullUpProgress,
+                                          builder: (_, value, _) =>
+                                              CircularProgressIndicator(
+                                            value: _chaptersError ? 1.0 : value,
+                                            strokeWidth: 2.8,
+                                            backgroundColor: colors.tertiary
+                                                .withValues(alpha: 0.2),
+                                            color: _chaptersError
+                                                ? colors.primary
+                                                : colors.secondary,
+                                          ),
                                         ),
                                       Icon(
                                         _chaptersError
@@ -1047,7 +1311,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                         child: _SnappedActionPill(
                           tracked: tracked,
                           loading: _fetchingChapters,
-                          onAddTap: () => _handleStackAction(tracked),
+                          onAddTap: _openContentMenu,
                           onReadTap: () =>
                               _triggerLoadChapters(openReaderDirectly: true),
                         ),
@@ -1082,12 +1346,14 @@ class _PosterAndCoverHero extends StatelessWidget {
     required this.hasBanner,
     required this.dominantColor,
     required this.topPad,
+    this.trailerEnabled = false,
   });
 
   final MediaItem media;
   final bool hasBanner;
   final Color dominantColor;
   final double topPad;
+  final bool trailerEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -1140,6 +1406,25 @@ class _PosterAndCoverHero extends StatelessWidget {
                               ),
                             ),
                           ),
+                  ),
+                  // Official YouTube trailer behind cover art when not in Stack (after 5s)
+                  Builder(
+                    builder: (context) {
+                      final prefs = MangrinShellScope.maybeOf(context)?.prefs;
+                      if (prefs == null) {
+                        return TrailerBannerOverlay(
+                          media: media,
+                          enabled: trailerEnabled,
+                        );
+                      }
+                      return ListenableBuilder(
+                        listenable: prefs,
+                        builder: (context, _) => TrailerBannerOverlay(
+                          media: media,
+                          enabled: trailerEnabled && prefs.showTrailers,
+                        ),
+                      );
+                    },
                   ),
                   // Soft natural radial/vertical ambient glow behind cover (not glassy)
                   Positioned(
@@ -1195,25 +1480,25 @@ class _PosterAndCoverHero extends StatelessWidget {
             child: Container(
               width: 156,
               height: 226,
+              padding: const EdgeInsets.all(2.5),
               decoration: BoxDecoration(
+                color: colors.background,
                 borderRadius: BorderRadius.circular(22),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.28),
-                    blurRadius: 24,
-                    offset: const Offset(0, 12),
+                    color: Colors.black.withValues(alpha: 0.24),
+                    blurRadius: 22,
+                    offset: const Offset(0, 10),
                   ),
                 ],
-                border: Border.all(
-                  color: colors.background,
-                  width: 3,
-                ),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: MangrinNetworkImage(
-                url: media.coverUrl,
-                fit: BoxFit.cover,
-                fallbackColor: dominantColor.withValues(alpha: 0.35),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(19.5),
+                child: MangrinNetworkImage(
+                  url: media.coverUrl,
+                  fit: BoxFit.cover,
+                  fallbackColor: dominantColor.withValues(alpha: 0.35),
+                ),
               ),
             ),
           ),
@@ -1401,7 +1686,7 @@ class _SnappedActionPill extends StatelessWidget {
       height: 54,
       child: Row(
         children: [
-          // Left 1 part: "+" / Stack category button in secondary color
+          // Left 1 part: Menu button in secondary color
           Expanded(
             flex: 1,
             child: Material(
@@ -1420,13 +1705,14 @@ class _SnappedActionPill extends StatelessWidget {
                   topRight: Radius.circular(9),
                   bottomRight: Radius.circular(9),
                 ),
-                child: Center(
-                  child: Icon(
-                    tracked != null
-                        ? Icons.fact_check_rounded
-                        : Icons.add_rounded,
-                    color: Colors.black,
-                    size: 24,
+                child: const Tooltip(
+                  message: 'Menu',
+                  child: Center(
+                    child: Icon(
+                      Icons.menu_rounded,
+                      color: Colors.black,
+                      size: 24,
+                    ),
                   ),
                 ),
               ),

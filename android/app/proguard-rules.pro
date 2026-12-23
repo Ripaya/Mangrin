@@ -1,15 +1,9 @@
 -keep class io.flutter.** { *; }
 -keep class com.mangrin.** { *; }
--keep class com.aayush262.** { *; }
--keep class eu.kanade.tachiyomi.** { *; }
--keep class okhttp3.** { *; }
--keep class okio.** { *; }
--keep class rx.** { *; }
--keep class org.jsoup.** { *; }
--keep class kotlinx.serialization.** { *; }
--keep class com.google.gson.** { *; }
--keep class dev.isar.** { *; }
 -keep class com.linusu.flutter_web_auth_2.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -dontwarn com.google.android.play.core.**
 -dontwarn java.lang.invoke.StringConcatFactory
 -dontwarn javax.annotation.**

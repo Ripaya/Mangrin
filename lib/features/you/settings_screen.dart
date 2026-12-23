@@ -130,24 +130,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: ContentViewLayout.values.map((layout) {
-                        final isLast = layout == ContentViewLayout.values.last;
-                        return Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(right: isLast ? 0 : 8),
-                            child: _SegmentChip(
-                              label: layout.label,
-                              selected: widget.prefs.preferredLayout == layout,
-                              onTap: () =>
-                                  widget.prefs.setPreferredLayout(layout),
+                        final selected = widget.prefs.preferredLayout == layout;
+                        return InkWell(
+                          onTap: () => widget.prefs.setPreferredLayout(layout),
+                          borderRadius: BorderRadius.circular(999),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 13,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? colors.primary
+                                  : colors.background,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              layout.label,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: selected
+                                    ? Colors.white
+                                    : colors.onBackground,
+                              ),
                             ),
                           ),
                         );
                       }).toList(),
                     ),
-                    if (widget.prefs.preferredLayout ==
-                        ContentViewLayout.grid) ...[
+                    if (widget.prefs.preferredLayout.isGrid) ...[
                       const SizedBox(height: 14),
                       Text(
                         'Grid size',
@@ -174,6 +191,89 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         }).toList(),
                       ),
                     ],
+                    const SizedBox(height: 14),
+                    Text(
+                      'App background',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: colors.mutedInk,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: AppBackgroundMode.values.map((mode) {
+                        final isLast = mode == AppBackgroundMode.values.last;
+                        return Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(right: isLast ? 0 : 8),
+                            child: _SegmentChip(
+                              label: mode == AppBackgroundMode.staticColor
+                                  ? 'Solid'
+                                  : (mode == AppBackgroundMode.vibrantGlow
+                                      ? 'Glow'
+                                      : 'Banner'),
+                              selected: widget.prefs.backgroundMode == mode,
+                              onTap: () => widget.prefs.setBackgroundMode(mode),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    if (widget.prefs.backgroundMode !=
+                        AppBackgroundMode.banner) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: const [
+                          '#98938B',
+                          '#E00001',
+                          '#2D3A3A',
+                          '#28385E',
+                          '#5E3040',
+                          '#4D5D38',
+                        ].map((hex) {
+                          final swatch =
+                              tryParseHexColor(hex) ?? colors.tertiary;
+                          final active =
+                              widget.prefs.backgroundHexColor.toUpperCase() ==
+                                  hex;
+                          return _BackgroundSwatchButton(
+                            color: swatch,
+                            active: active,
+                            onTap: () =>
+                                widget.prefs.setBackgroundHexColor(hex),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Appearance',
+              title: 'Trailers',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Show trailers',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.showTrailers,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setShowTrailers,
+                    ),
                   ],
                 ),
               ),
@@ -238,12 +338,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
                       ),
-                      Text(
-                        widget.prefs.defaultCategory,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: colors.primary,
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 150),
+                          child: Text(
+                            widget.prefs.defaultCategory,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: colors.primary,
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 4),
@@ -308,7 +417,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         return InkWell(
                           onTap: () => widget.prefs.setDefaultFormat(f),
                           borderRadius: BorderRadius.circular(999),
-                          child: Container(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 13,
                               vertical: 7,
@@ -324,7 +434,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w800,
-                                color: colors.onBackground,
+                                color: selected
+                                    ? Colors.black
+                                    : colors.onBackground,
                               ),
                             ),
                           ),
@@ -408,34 +520,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Chapter swipe left',
               card: _SettingCard(
                 colors: colors,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Chapter swipe left',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: colors.onBackground,
-                        ),
-                      ),
-                    ),
-                    DropdownButton<ChapterSwipeAction>(
-                      value: widget.prefs.chapterSwipeLeftAction,
-                      underline: const SizedBox.shrink(),
-                      items: ChapterSwipeAction.values
-                          .map(
-                            (a) => DropdownMenuItem(
-                              value: a,
-                              child: Text(a.label),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) widget.prefs.setChapterSwipeLeftAction(v);
-                      },
-                    ),
-                  ],
+                child: _SettingDropdownRow<ChapterSwipeAction>(
+                  colors: colors,
+                  label: 'Chapter swipe left',
+                  value: widget.prefs.chapterSwipeLeftAction,
+                  options: ChapterSwipeAction.values,
+                  labelOf: (a) => a.label,
+                  onChanged: (v) {
+                    if (v != null) widget.prefs.setChapterSwipeLeftAction(v);
+                  },
                 ),
               ),
             ),
@@ -444,36 +537,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Chapter swipe right',
               card: _SettingCard(
                 colors: colors,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Chapter swipe right',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: colors.onBackground,
-                        ),
-                      ),
-                    ),
-                    DropdownButton<ChapterSwipeAction>(
-                      value: widget.prefs.chapterSwipeRightAction,
-                      underline: const SizedBox.shrink(),
-                      items: ChapterSwipeAction.values
-                          .map(
-                            (a) => DropdownMenuItem(
-                              value: a,
-                              child: Text(a.label),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) {
-                          widget.prefs.setChapterSwipeRightAction(v);
-                        }
-                      },
-                    ),
-                  ],
+                child: _SettingDropdownRow<ChapterSwipeAction>(
+                  colors: colors,
+                  label: 'Chapter swipe right',
+                  value: widget.prefs.chapterSwipeRightAction,
+                  options: ChapterSwipeAction.values,
+                  labelOf: (a) => a.label,
+                  onChanged: (v) {
+                    if (v != null) {
+                      widget.prefs.setChapterSwipeRightAction(v);
+                    }
+                  },
                 ),
               ),
             ),
@@ -586,34 +660,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Auto-delete read downloads',
               card: _SettingCard(
                 colors: colors,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Auto-delete read downloads',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: colors.onBackground,
-                        ),
-                      ),
-                    ),
-                    DropdownButton<AutoDeleteReadMode>(
-                      value: widget.prefs.autoDeleteReadMode,
-                      underline: const SizedBox.shrink(),
-                      items: AutoDeleteReadMode.values
-                          .map(
-                            (m) => DropdownMenuItem(
-                              value: m,
-                              child: Text(m.label),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) widget.prefs.setAutoDeleteReadMode(v);
-                      },
-                    ),
-                  ],
+                child: _SettingDropdownRow<AutoDeleteReadMode>(
+                  colors: colors,
+                  label: 'Auto-delete read downloads',
+                  value: widget.prefs.autoDeleteReadMode,
+                  options: AutoDeleteReadMode.values,
+                  labelOf: (m) => m.label,
+                  onChanged: (v) {
+                    if (v != null) widget.prefs.setAutoDeleteReadMode(v);
+                  },
                 ),
               ),
             ),
@@ -785,6 +840,99 @@ class _SettingCard extends StatelessWidget {
   }
 }
 
+class _SettingDropdownRow<T> extends StatelessWidget {
+  const _SettingDropdownRow({
+    required this.colors,
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.labelOf,
+    required this.onChanged,
+  });
+
+  final MangrinColors colors;
+  final String label;
+  final T value;
+  final List<T> options;
+  final String Function(T option) labelOf;
+  final ValueChanged<T?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveValue = options.contains(value) ? value : options.first;
+    return Row(
+      children: [
+        Expanded(
+          flex: 5,
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: colors.onBackground,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          flex: 4,
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<T>(
+              value: effectiveValue,
+              isExpanded: true,
+              isDense: true,
+              dropdownColor: colors.surfaceElevated,
+              borderRadius: BorderRadius.circular(14),
+              icon: Icon(
+                Icons.expand_more_rounded,
+                size: 20,
+                color: colors.tertiary,
+              ),
+              selectedItemBuilder: (context) => options
+                  .map(
+                    (option) => Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        labelOf(option),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              items: options
+                  .map(
+                    (option) => DropdownMenuItem<T>(
+                      value: option,
+                      child: Text(
+                        labelOf(option),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _SegmentChip extends StatelessWidget {
   const _SegmentChip({
     required this.label,
@@ -812,12 +960,56 @@ class _SegmentChip extends StatelessWidget {
         ),
         child: Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w800,
             color: selected ? Colors.white : colors.onBackground,
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _BackgroundSwatchButton extends StatelessWidget {
+  const _BackgroundSwatchButton({
+    required this.color,
+    required this.active,
+    required this.onTap,
+  });
+
+  final Color color;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return InkWell(
+      onTap: onTap,
+      customBorder: const CircleBorder(),
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: active ? colors.onBackground : Colors.transparent,
+            width: 2.5,
+          ),
+        ),
+        child: active
+            ? Icon(
+                Icons.check_rounded,
+                size: 16,
+                color: color.computeLuminance() > 0.45
+                    ? Colors.black
+                    : Colors.white,
+              )
+            : null,
       ),
     );
   }

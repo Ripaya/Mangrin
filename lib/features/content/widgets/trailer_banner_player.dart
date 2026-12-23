@@ -1,0 +1,379 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/navigation/trailer_route_observer.dart';
+import '../../../data/models/media_item.dart';
+import '../../../data/services/trailer_service.dart';
+
+/// Plays an official YouTube trailer inline over a banner area after the user
+/// stays on the same screen for [delay] (default 5s) AND the content is NOT in
+/// their Stack. Cross-fades smoothly and never fails noisily when offline.
+///
+/// Playback stops immediately when the overlay is no longer visible to the
+/// user (covered by another route, hidden tab, app backgrounded, or scrolled
+/// off-screen). Once the trailer ends (or has started playing) for a media
+/// item, the banner returns and playback is not re-armed in a loop.
+class TrailerBannerOverlay extends StatefulWidget {
+  const TrailerBannerOverlay({
+    super.key,
+    required this.media,
+    required this.enabled,
+    this.delay = const Duration(seconds: 5),
+    this.volume = 35,
+    this.onPlayingChanged,
+  });
+
+  final MediaItem media;
+  final bool enabled;
+  final Duration delay;
+  final int volume;
+  final ValueChanged<bool>? onPlayingChanged;
+
+  @override
+  State<TrailerBannerOverlay> createState() => _TrailerBannerOverlayState();
+}
+
+class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
+    with WidgetsBindingObserver, RouteAware {
+  Timer? _timer;
+  TrailerInfo? _trailer;
+  bool _readyToShow = false;
+  String? _playedMediaId;
+  MethodChannel? _trailerChannel;
+
+  bool _treeVisible = true;
+  bool _tickerEnabled = true;
+  bool _routeIsCurrent = true;
+  bool _lifecycleActive = true;
+  bool _subscribingToRoute = false;
+  bool _evalScheduled = false;
+  Size? _screenSize;
+
+  ModalRoute<dynamic>? _subscribedRoute;
+  Map<ScrollableState, ScrollPosition> _scrollPositions = {};
+
+  bool get _supportsPlatformView => !kIsWeb && Platform.isAndroid;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleActive = switch (WidgetsBinding.instance.lifecycleState) {
+      null || AppLifecycleState.resumed => true,
+      _ => false,
+    };
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _treeVisible = Visibility.of(context);
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _screenSize = MediaQuery.maybeSizeOf(context);
+    _attachRoute();
+    _syncScrollListeners();
+    _scheduleEvaluate();
+  }
+
+  @override
+  void didUpdateWidget(covariant TrailerBannerOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final mediaChanged = oldWidget.media.id != widget.media.id;
+    if (mediaChanged) {
+      _playedMediaId = null;
+      _stopTimer();
+      _hideTrailer();
+    }
+    if (mediaChanged || oldWidget.enabled != widget.enabled) {
+      if (!widget.enabled) {
+        _stopTimer();
+        _hideTrailer();
+      } else {
+        _scheduleEvaluate();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    trailerRouteObserver.unsubscribe(this);
+    _subscribedRoute = null;
+    _detachScrollListeners();
+    _timer?.cancel();
+    _detachChannel();
+    super.dispose();
+  }
+
+  void _attachRoute() {
+    final route = ModalRoute.of(context);
+    if (identical(route, _subscribedRoute)) return;
+    if (_subscribedRoute != null) {
+      trailerRouteObserver.unsubscribe(this);
+    }
+    _subscribedRoute = route;
+    _routeIsCurrent = true;
+    if (route != null) {
+      _subscribingToRoute = true;
+      trailerRouteObserver.subscribe(this, route);
+      _subscribingToRoute = false;
+    }
+  }
+
+  @override
+  void didPush() {
+    _routeIsCurrent = true;
+    if (!_subscribingToRoute) _onVisibilityMaybeChanged();
+  }
+
+  @override
+  void didPopNext() {
+    _routeIsCurrent = true;
+    _onVisibilityMaybeChanged();
+  }
+
+  @override
+  void didPushNext() {
+    _routeIsCurrent = false;
+    _stopForHidden();
+  }
+
+  @override
+  void didPop() {
+    _routeIsCurrent = false;
+    _stopForHidden();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleActive = state == AppLifecycleState.resumed;
+    if (!_lifecycleActive) {
+      _stopForHidden();
+    } else {
+      _onVisibilityMaybeChanged();
+    }
+  }
+
+  void _syncScrollListeners() {
+    final current = <ScrollableState, ScrollPosition>{};
+    context.visitAncestorElements((element) {
+      if (element is StatefulElement && element.state is ScrollableState) {
+        final scrollable = element.state as ScrollableState;
+        try {
+          current[scrollable] = scrollable.position;
+        } catch (_) {
+          // Position not attached yet; retried after the frame.
+        }
+      }
+      return true;
+    });
+
+    for (final entry in _scrollPositions.entries) {
+      if (!identical(current[entry.key], entry.value)) {
+        entry.value.removeListener(_onScrollActivity);
+      }
+    }
+    for (final entry in current.entries) {
+      if (!identical(_scrollPositions[entry.key], entry.value)) {
+        entry.value.addListener(_onScrollActivity);
+      }
+    }
+    _scrollPositions = current;
+  }
+
+  void _detachScrollListeners() {
+    for (final position in _scrollPositions.values) {
+      position.removeListener(_onScrollActivity);
+    }
+    _scrollPositions = {};
+  }
+
+  void _onScrollActivity() {
+    // Scroll notifications can fire many times per frame; coalesce the
+    // off-screen visibility check into a single post-frame evaluation.
+    _scheduleEvaluate();
+  }
+
+  bool get _inBuildPhase =>
+      SchedulerBinding.instance.schedulerPhase ==
+      SchedulerPhase.persistentCallbacks;
+
+  void _scheduleEvaluate() {
+    if (_evalScheduled) return;
+    _evalScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _evalScheduled = false;
+      if (!mounted) return;
+      _syncScrollListeners();
+      _evaluate();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _onVisibilityMaybeChanged() {
+    if (!_isAvailableForPlayback()) {
+      _stopForHidden();
+    } else {
+      _scheduleEvaluate();
+    }
+  }
+
+  void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void _detachChannel() {
+    _trailerChannel?.setMethodCallHandler(null);
+    _trailerChannel = null;
+  }
+
+  void _bindChannel(int viewId) {
+    _detachChannel();
+    final channel = MethodChannel('manga.grin/trailer_$viewId');
+    _trailerChannel = channel;
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'ended' && mounted) {
+        _handleTrailerEnded();
+      }
+      return null;
+    });
+  }
+
+  void _clearTrailer({required bool notify}) {
+    final hadTrailer = _readyToShow || _trailer != null;
+    _detachChannel();
+    if (!hadTrailer) return;
+    if (notify) {
+      setState(() {
+        _readyToShow = false;
+        _trailer = null;
+      });
+    } else {
+      _readyToShow = false;
+      _trailer = null;
+    }
+    widget.onPlayingChanged?.call(false);
+  }
+
+  void _hideTrailer() => _clearTrailer(notify: true);
+
+  void _stopForHidden() {
+    _stopTimer();
+    if (!_readyToShow && _trailer == null) return;
+    if (_inBuildPhase) {
+      // Defer setState/callbacks if a visibility change is observed during a
+      // build pass (for example an ancestor IndexedStack/TickerMode update).
+      _scheduleEvaluate();
+      return;
+    }
+    _hideTrailer();
+  }
+
+  void _handleTrailerEnded() {
+    _detachChannel();
+    if (!mounted) return;
+    _stopTimer();
+    _clearTrailer(notify: true);
+  }
+
+  bool _computeInViewport() {
+    final renderObject = context.findRenderObject();
+    if (renderObject is! RenderBox ||
+        !renderObject.attached ||
+        !renderObject.hasSize) {
+      return true;
+    }
+    final screen = _screenSize ?? MediaQuery.maybeSizeOf(context);
+    if (screen == null || screen.isEmpty) return true;
+    final rect = renderObject.localToGlobal(Offset.zero) & renderObject.size;
+    final screenRect = Offset.zero & screen;
+    final overlap = rect.intersect(screenRect);
+    return overlap.width > 0.5 && overlap.height > 0.5;
+  }
+
+  bool _isAvailableForPlayback() {
+    if (!mounted || !widget.enabled || !_supportsPlatformView) return false;
+    if (!_treeVisible || !_tickerEnabled) return false;
+    if (!_routeIsCurrent || !_lifecycleActive) return false;
+    return _computeInViewport();
+  }
+
+  void _evaluate() {
+    if (!mounted) return;
+    if (!_isAvailableForPlayback()) {
+      _stopTimer();
+      _hideTrailer();
+      return;
+    }
+    if (_readyToShow || _trailer != null) return;
+    if (_playedMediaId == widget.media.id) return;
+    if (_timer != null) return;
+    _armTimer();
+  }
+
+  void _armTimer() {
+    _stopTimer();
+    final expectedId = widget.media.id;
+    _timer = Timer(widget.delay, () async {
+      _timer = null;
+      if (!mounted ||
+          widget.media.id != expectedId ||
+          !_isAvailableForPlayback() ||
+          _playedMediaId == expectedId) {
+        return;
+      }
+      final found = await TrailerService.shared.findTrailer(widget.media);
+      if (!mounted ||
+          widget.media.id != expectedId ||
+          !_isAvailableForPlayback() ||
+          _playedMediaId == expectedId ||
+          found == null) {
+        return;
+      }
+      _playedMediaId = expectedId;
+      setState(() {
+        _trailer = found;
+        _readyToShow = true;
+      });
+      widget.onPlayingChanged?.call(true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final show = widget.enabled &&
+        _readyToShow &&
+        _trailer != null &&
+        _treeVisible &&
+        _tickerEnabled &&
+        _routeIsCurrent &&
+        _lifecycleActive;
+    return SizedBox.expand(
+      child: show
+          ? AnimatedOpacity(
+              opacity: 1.0,
+              duration: const Duration(milliseconds: 450),
+              curve: Curves.easeOutCubic,
+              child: IgnorePointer(
+                child: AndroidView(
+                  key: ValueKey('trailer_${_trailer!.videoId}'),
+                  viewType: 'manga.grin/trailer_view',
+                  onPlatformViewCreated: _bindChannel,
+                  creationParams: <String, dynamic>{
+                    'videoId': _trailer!.videoId,
+                    'volume': widget.volume,
+                  },
+                  creationParamsCodec: const StandardMessageCodec(),
+                ),
+              ),
+            )
+          : const SizedBox.shrink(),
+    );
+  }
+}

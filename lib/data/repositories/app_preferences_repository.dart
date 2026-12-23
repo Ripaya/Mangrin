@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/theme/mangrin_theme.dart';
 import '../../features/reader/models/reader_settings.dart';
 import '../models/media_format.dart';
 import '../models/tracked_entry.dart';
@@ -85,6 +86,50 @@ enum AutoDeleteReadMode {
       );
 }
 
+/// Visual treatment of the app-wide background layer.
+enum AppBackgroundMode {
+  staticColor('Solid'),
+  vibrantGlow('Glow'),
+  banner('Banner');
+
+  const AppBackgroundMode(this.label);
+  final String label;
+
+  static AppBackgroundMode fromKey(String? key) {
+    return AppBackgroundMode.values.firstWhere(
+      (v) => v.name == key,
+      orElse: () => AppBackgroundMode.staticColor,
+    );
+  }
+}
+
+/// Parses `#RRGGBB`, `RRGGBB`, `#AARRGGBB`, `AARRGGBB`, or `#RGB` hex strings.
+/// Returns `null` when [raw] is not a valid hex color.
+Color? tryParseHexColor(String? raw) {
+  if (raw == null) return null;
+  var hex = raw.trim();
+  if (hex.startsWith('#')) hex = hex.substring(1);
+  if (!RegExp(r'^[0-9a-fA-F]+$').hasMatch(hex)) return null;
+  if (hex.length == 3) {
+    hex = hex.split('').map((c) => '$c$c').join();
+  }
+  if (hex.length == 6) {
+    hex = 'FF$hex';
+  }
+  if (hex.length != 8) return null;
+  final value = int.tryParse(hex, radix: 16);
+  return value == null ? null : Color(value);
+}
+
+String normalizeHexColor(String raw) {
+  final alphaRemoved = raw.trim().replaceFirst('#', '');
+  final upper = alphaRemoved.toUpperCase();
+  if (upper.length == 8 && upper.startsWith('FF')) {
+    return '#${upper.substring(2)}';
+  }
+  return '#$upper';
+}
+
 enum TrackingMode {
   global('Global Tracking'),
   specific('Specific Tracking');
@@ -149,6 +194,11 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool _mahomiEnabled = true;
   String _defaultCategory = initialDefaultCategory;
   bool _isLoaded = false;
+  AppBackgroundMode _backgroundMode = AppBackgroundMode.staticColor;
+  String _backgroundHexColor = '#98938B';
+  String? _customBackgroundImagePath;
+  bool _showTrailers = true;
+  bool _batteryOptPrompted = false;
 
   // Focused upgrade settings (Mahomi, Chapters, Reader, Downloads, Stack)
   MahomiSourceMode _mahomiSourceMode = MahomiSourceMode.auto;
@@ -206,6 +256,13 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get mahomiEnabled => _mahomiEnabled;
   String get defaultCategory => _defaultCategory;
   bool get isLoaded => _isLoaded;
+  AppBackgroundMode get backgroundMode => _backgroundMode;
+  String get backgroundHexColor => _backgroundHexColor;
+  String? get customBackgroundImagePath => _customBackgroundImagePath;
+  Color get resolvedBackgroundColor =>
+      tryParseHexColor(_backgroundHexColor) ?? MangrinColors.brandTertiary;
+  bool get showTrailers => _showTrailers;
+  bool get batteryOptPrompted => _batteryOptPrompted;
 
   MahomiSourceMode get mahomiSourceMode => _mahomiSourceMode;
   Map<String, String> get mahomiManualSources =>
@@ -233,6 +290,49 @@ class AppPreferencesRepository extends ChangeNotifier {
   Map<String, Map<String, dynamic>> get categoryConfigs =>
       Map.unmodifiable(_categoryConfigs);
   bool get syncOnManualMarkRead => _syncOnManualMarkRead;
+
+  Future<void> setBackgroundMode(AppBackgroundMode mode) async {
+    if (_backgroundMode == mode) return;
+    _backgroundMode = mode;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  /// Validates and persists a hex background color. Returns `false` and leaves
+  /// the current color untouched when [raw] is invalid.
+  Future<bool> setBackgroundHexColor(String raw) async {
+    final parsed = tryParseHexColor(raw);
+    if (parsed == null) return false;
+    final normalized = normalizeHexColor(raw);
+    if (_backgroundHexColor == normalized) return true;
+    _backgroundHexColor = normalized;
+    notifyListeners();
+    await _persistSettings();
+    return true;
+  }
+
+  Future<void> setCustomBackgroundImagePath(String? path) async {
+    final trimmed = path?.trim();
+    final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (_customBackgroundImagePath == next) return;
+    _customBackgroundImagePath = next;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setShowTrailers(bool value) async {
+    if (_showTrailers == value) return;
+    _showTrailers = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> markBatteryOptPrompted() async {
+    if (_batteryOptPrompted) return;
+    _batteryOptPrompted = true;
+    notifyListeners();
+    await _persistSettings();
+  }
 
   Future<void> setMahomiSourceMode(MahomiSourceMode mode) async {
     if (_mahomiSourceMode == mode) return;
@@ -751,6 +851,37 @@ class AppPreferencesRepository extends ChangeNotifier {
     _readerDefaultFit = 'fitWidth';
     _readerKeepScreenOn = true;
     _notificationPrompted = false;
+    _mahomiEnabled = true;
+    _defaultCategory = initialDefaultCategory;
+    _backgroundMode = AppBackgroundMode.staticColor;
+    _backgroundHexColor = '#98938B';
+    _customBackgroundImagePath = null;
+    _showTrailers = true;
+    _batteryOptPrompted = false;
+    _mahomiSourceMode = MahomiSourceMode.auto;
+    _mahomiManualSources = {};
+    _defaultChapterLanguage = 'system';
+    _readerSettings = const ReaderSettings();
+    _chapterDisplayMode = ChapterDisplayMode.full;
+    _chapterSwipeLeftAction = ChapterSwipeAction.toggleRead;
+    _chapterSwipeRightAction = ChapterSwipeAction.toggleBookmark;
+    _hideMissingChapterGaps = false;
+    _autoMarkDuplicateChapters = true;
+    _downloadWifiOnly = false;
+    _saveAsCbz = true;
+    _downloadAheadCount = 0;
+    _autoDeleteReadMode = AutoDeleteReadMode.off;
+    _autoDeleteProtectBookmarked = true;
+    _downloadedOnlyMode = false;
+    _incognitoMode = false;
+    _alwaysAskCategory = false;
+    _showUnreadBadges = true;
+    _showDownloadedBadges = true;
+    _showLanguageBadges = false;
+    _landscapeGridColumns = 5;
+    _perCategorySortEnabled = false;
+    _categoryConfigs = {};
+    _syncOnManualMarkRead = true;
     await library.replaceAllData(entries: const [], customCategories: const []);
     if (anilistAuth != null) {
       await anilistAuth.logOut();
@@ -834,6 +965,11 @@ class AppPreferencesRepository extends ChangeNotifier {
       'perCategorySortEnabled': _perCategorySortEnabled,
       'categoryConfigs': _categoryConfigs,
       'syncOnManualMarkRead': _syncOnManualMarkRead,
+      'backgroundMode': _backgroundMode.name,
+      'backgroundHexColor': _backgroundHexColor,
+      'customBackgroundImagePath': _customBackgroundImagePath,
+      'showTrailers': _showTrailers,
+      'batteryOptPrompted': _batteryOptPrompted,
     };
   }
 
@@ -929,6 +1065,17 @@ class AppPreferencesRepository extends ChangeNotifier {
     _hideMissingChapterGaps = boolean(json['hideMissingChapterGaps']) ?? false;
     _autoMarkDuplicateChapters =
         boolean(json['autoMarkDuplicateChapters']) ?? true;
+    _backgroundMode = AppBackgroundMode.fromKey(str(json['backgroundMode']));
+    final rawBgHex = str(json['backgroundHexColor']);
+    _backgroundHexColor =
+        tryParseHexColor(rawBgHex) != null
+            ? normalizeHexColor(rawBgHex!)
+            : '#98938B';
+    final rawBgPath = str(json['customBackgroundImagePath'])?.trim();
+    _customBackgroundImagePath =
+        (rawBgPath != null && rawBgPath.isNotEmpty) ? rawBgPath : null;
+    _showTrailers = boolean(json['showTrailers']) ?? true;
+    _batteryOptPrompted = boolean(json['batteryOptPrompted']) ?? false;
     _downloadWifiOnly = boolean(json['downloadWifiOnly']) ?? false;
     _saveAsCbz = boolean(json['saveAsCbz']) ?? true;
     _downloadAheadCount = (integer(json['downloadAheadCount']) ?? 0).clamp(0, 5);

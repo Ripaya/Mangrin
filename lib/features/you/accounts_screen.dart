@@ -230,12 +230,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     if (filteredServices.isNotEmpty) ...[
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius:
-                              BorderRadius.circular(MangrinSpecs.cardRadius),
-                        ),
+                      Material(
+                        color: colors.surfaceElevated,
+                        borderRadius:
+                            BorderRadius.circular(MangrinSpecs.cardRadius),
                         clipBehavior: Clip.antiAlias,
                         child: Column(
                           children: [
@@ -254,12 +252,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
                     ],
                     if (filteredSubHits.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius:
-                              BorderRadius.circular(MangrinSpecs.cardRadius),
-                        ),
+                      Material(
+                        color: colors.surfaceElevated,
+                        borderRadius:
+                            BorderRadius.circular(MangrinSpecs.cardRadius),
                         clipBehavior: Clip.antiAlias,
                         child: Column(
                           children: [
@@ -302,12 +298,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           ),
                         ),
                       ),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius:
-                              BorderRadius.circular(MangrinSpecs.cardRadius),
-                        ),
+                      Material(
+                        color: colors.surfaceElevated,
+                        borderRadius:
+                            BorderRadius.circular(MangrinSpecs.cardRadius),
                         clipBehavior: Clip.antiAlias,
                         child: Column(
                           children: [
@@ -502,12 +496,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           ),
                         ),
                       ),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius:
-                              BorderRadius.circular(MangrinSpecs.cardRadius),
-                        ),
+                      Material(
+                        color: colors.surfaceElevated,
+                        borderRadius:
+                            BorderRadius.circular(MangrinSpecs.cardRadius),
                         clipBehavior: Clip.antiAlias,
                         child: Column(
                           children: [

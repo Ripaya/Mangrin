@@ -1,11 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/core/utils/chapter_utils.dart';
 import 'package:mangrin/core/utils/media_match_utils.dart';
 import 'package:mangrin/data/models/media_format.dart';
 import 'package:mangrin/data/models/media_item.dart';
-import 'package:mangrin/data/models/promo_banner.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/models/reading_status.dart';
+import 'package:mangrin/data/models/source_models.dart';
 import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/services/tracking_sync_service.dart';
@@ -65,21 +66,152 @@ void main() {
         greaterThan(50));
   });
 
-  test('PromoBanner validates safe allowlisted actions and rejects unknown', () {
-    final ok = PromoBanner.fromJson({
-      'id': 'b1',
-      'title': 'Try Mahomi',
-      'image_url': 'https://example.com/banner.jpg',
-      'action': {'type': 'open_screen', 'target': 'mahomi'},
-    });
-    expect(ok.isValid, isTrue);
-    expect(ok.action!.isAllowed, isTrue);
+  test('dedupeChaptersByNumber picks dominant scanlator with most chapters', () {
+    final raw = <Map<String, dynamic>>[
+      // GroupA has chapters 1, 2, 3 (most chapters).
+      {'id': 'a1', 'number': 1, 'name': 'Ch 1', 'language': 'en', 'scanlator': 'GroupA'},
+      {'id': 'a2', 'number': 2, 'name': 'Ch 2', 'language': 'en', 'scanlator': 'GroupA'},
+      {'id': 'a3', 'number': 3, 'name': 'Ch 3', 'language': 'en', 'scanlator': 'GroupA'},
+      // GroupB has only chapter 1 (fancier name, newer timestamp) and chapter 4.
+      {
+        'id': 'b1',
+        'number': 1,
+        'name': 'Fancy Title One',
+        'language': 'en',
+        'scanlator': 'GroupB',
+        'updated_at': '2026-06-01T00:00:00Z',
+      },
+      {'id': 'b4', 'number': 4, 'name': 'Ch 4', 'language': 'en', 'scanlator': 'GroupB'},
+    ];
 
-    final bad = BannerAction.fromJson({
-      'type': 'eval_js',
-      'target': 'alert(1)',
-    });
-    expect(bad.isAllowed, isFalse);
+    final deduped = dedupeChaptersByNumber(raw, language: 'en');
+    final ch1 = deduped.firstWhere((c) => c['number'] == 1);
+    expect(ch1['scanlator'], 'GroupA');
+
+    final continuity = analyzeScanlatorContinuity(raw);
+    expect(continuity.primaryScanlator, 'GroupA');
+    expect(continuity.primaryMaxChapter, 3);
+    expect(continuity.hasContinuation, isTrue);
+    expect(continuity.continuationScanlators, equals(['GroupB']));
+  });
+
+  test('precise chapter tracking prevents out-of-order jumps from marking earlier chapters read', () {
+    final ch1 = DEpisode(episodeNumber: '1', url: 's1/1', name: 'Ch 1');
+    final ch5 = DEpisode(episodeNumber: '5', url: 's1/5', name: 'Ch 5');
+    final ch10 = DEpisode(episodeNumber: '10', url: 's1/10', name: 'Ch 10');
+    final ch10Alt = DEpisode(episodeNumber: '10', url: 's2/10', name: 'Ch 10');
+
+    // User jumped to Ch 10 -> chaptersRead=10, watermark=0, readKeys contains s1/10 + ch:10.
+    expect(
+      isChapterMarkedRead(
+        ch1,
+        chaptersRead: 10,
+        chapterReadWatermark: 0,
+        readKeys: const {'s1/10', 'ch:10'},
+      ),
+      isFalse,
+    );
+    expect(
+      isChapterMarkedRead(
+        ch5,
+        chaptersRead: 10,
+        chapterReadWatermark: 0,
+        readKeys: const {'s1/10', 'ch:10'},
+      ),
+      isFalse,
+    );
+    expect(
+      isChapterMarkedRead(
+        ch10,
+        chaptersRead: 10,
+        chapterReadWatermark: 0,
+        readKeys: const {'s1/10', 'ch:10'},
+      ),
+      isTrue,
+    );
+    // Canonical number key stays synced across scanlator switches.
+    expect(
+      isChapterMarkedRead(
+        ch10Alt,
+        chaptersRead: 10,
+        chapterReadWatermark: 0,
+        readKeys: const {'s1/10', 'ch:10'},
+      ),
+      isTrue,
+    );
+    // Explicit unread key beats watermark AND read key.
+    expect(
+      isChapterMarkedRead(
+        ch5,
+        chaptersRead: 10,
+        chapterReadWatermark: 10,
+        readKeys: const {'s1/5', 'ch:5'},
+        unreadKeys: const {'ch:5'},
+      ),
+      isFalse,
+    );
+  });
+
+  test('formatChapterUploadDate formats ISO strings, epoch timestamps, and relative dates', () {
+    final now = DateTime(2026, 12, 22, 12, 0);
+    expect(
+      formatChapterUploadDate('2026-12-22T10:00:00Z', now: now),
+      isNotNull,
+    );
+    expect(
+      formatChapterUploadDate(
+        now.subtract(const Duration(days: 1)).toIso8601String(),
+        now: now,
+      ),
+      'Yesterday',
+    );
+    expect(
+      formatChapterUploadDate(
+        now.subtract(const Duration(days: 3)).toIso8601String(),
+        now: now,
+      ),
+      '3d ago',
+    );
+    expect(
+      formatChapterUploadDate('2025-03-14T00:00:00Z', now: now),
+      'Mar 14, 2025',
+    );
+    expect(formatChapterUploadDate(null, now: now), isNull);
+    expect(formatChapterUploadDate('', now: now), isNull);
+  });
+
+  test('non-Stack control state persists without polluting Stack entries', () async {
+    SharedPreferences.setMockInitialValues({});
+    final library = LibraryRepository();
+    await library.load();
+    const media = MediaItem(
+      id: 'anilist:777',
+      source: 'anilist',
+      title: 'Unstacked Title',
+      format: MediaFormat.manga,
+      publishingStatus: PublishingStatus.releasing,
+    );
+
+    final state = await library.ensureState(media);
+    await library.upsertControlState(
+      state.copyWith(preferredLanguage: 'ja', preferredScanlator: 'GroupA'),
+    );
+
+    expect(library.entries, isEmpty);
+    expect(library.entryFor(media.id), isNull);
+    expect(library.stateFor(media.id)?.preferredLanguage, 'ja');
+    expect(library.stateFor(media.id)?.preferredScanlator, 'GroupA');
+
+    // Promoting to Stack keeps all saved control state intact.
+    await library.trackMedia(media, status: ReadingStatus.reading);
+    expect(library.entries, hasLength(1));
+    expect(library.entryFor(media.id)?.preferredLanguage, 'ja');
+    expect(library.entryFor(media.id)?.preferredScanlator, 'GroupA');
+
+    // Removing from Stack with keepControlState preserves local settings.
+    await library.removeFromStack(media.id, keepControlState: true);
+    expect(library.entries, isEmpty);
+    expect(library.stateFor(media.id)?.preferredLanguage, 'ja');
   });
 
   test('ReaderSettings JSON round-trip preserves all fields', () {

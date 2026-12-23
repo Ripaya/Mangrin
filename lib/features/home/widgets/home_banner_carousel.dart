@@ -5,30 +5,26 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/models/media_item.dart';
-import '../../../data/models/promo_banner.dart';
 import '../../../data/repositories/library_repository.dart';
+import '../../../data/services/mahomi_service.dart';
 import '../../content/content_detail_screen.dart';
 import '../../content/stack_category_sheet.dart';
+import '../../content/widgets/trailer_banner_player.dart';
 import '../../shell/mangrin_shell_scope.dart';
 import '../../shell/widgets/mangrin_image.dart';
-import '../../stack/widgets/downloads_queue_sheet.dart';
-import '../../you/about_screen.dart';
 import '../../you/mahomi_screen.dart';
 import '../../you/settings_screen.dart';
 
-/// Large sliding banner carousel of recommendations plus optional custom repo
-/// banners with declarative, allowlisted tap actions.
+/// Large sliding banner carousel of content recommendations.
 class HomeBannerCarousel extends StatefulWidget {
   const HomeBannerCarousel({
     super.key,
     required this.items,
     required this.library,
-    this.promoBanners = const [],
   });
 
   final List<MediaItem> items;
   final LibraryRepository library;
-  final List<PromoBanner> promoBanners;
 
   @override
   State<HomeBannerCarousel> createState() => _HomeBannerCarouselState();
@@ -37,6 +33,7 @@ class HomeBannerCarousel extends StatefulWidget {
 class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
   final _controller = PageController(viewportFraction: 0.90);
   int _activeIndex = 0;
+  final Set<String> _trailerPlayingIds = {};
 
   @override
   void dispose() {
@@ -54,7 +51,7 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(28),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
             child: Container(
               padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
@@ -110,70 +107,50 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
     );
   }
 
-  Future<void> _executeBannerAction(BannerAction? action) async {
-    if (action == null || !action.isAllowed || !mounted) return;
+  List<Map<String, dynamic>> _activeRepoBanners() {
+    final bundle = MahomiService.shared.activeBundle;
+    if (bundle == null || !bundle.killSwitches.bannersEnabled) return const [];
+    final disabled = bundle.killSwitches.disabledBanners.toSet();
+    return bundle.banners.where((raw) {
+      final id = raw['id']?.toString().trim() ?? '';
+      final image = raw['image_url']?.toString().trim() ?? '';
+      if (id.isNotEmpty && disabled.contains(id)) return false;
+      return image.startsWith('https://');
+    }).toList(growable: false);
+  }
+
+  Future<void> _handleRepoBannerTap(Map<String, dynamic> banner) async {
+    final action = banner['action'] is Map
+        ? Map<String, dynamic>.from(banner['action'] as Map)
+        : const <String, dynamic>{};
+    final kind = (action['type'] ?? banner['action_type'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final target = (action['target'] ?? action['url'] ?? banner['url'] ?? '')
+        .toString()
+        .trim();
     final scope = MangrinShellScope.maybeOf(context);
-    switch (action.type) {
-      case BannerActionType.openScreen:
-        switch (action.target?.toLowerCase()) {
-          case 'mahomi':
-            if (scope?.prefs != null) {
-              await MahomiScreen.open(context, prefs: scope!.prefs!);
-            }
-          case 'settings':
-            if (scope?.prefs != null) {
-              await SettingsScreen.open(context, prefs: scope!.prefs!);
-            }
-          case 'about':
-            await AboutScreen.open(context);
-          default:
-            break;
+    switch (kind) {
+      case 'open_screen':
+      case 'open_tool':
+        final prefs = scope?.prefs;
+        if (prefs == null) break;
+        if (target == 'mahomi') {
+          await MahomiScreen.open(context, prefs: prefs);
+        } else if (target == 'settings') {
+          await SettingsScreen.open(context, prefs: prefs);
         }
-      case BannerActionType.openTool:
-        switch (action.target?.toLowerCase()) {
-          case 'downloads':
-            await DownloadsQueueSheet.show(
-              context,
-              library: widget.library,
-              prefs: scope?.prefs,
-            );
-          case 'incognito_toggle':
-            if (scope?.prefs != null) {
-              await scope!.prefs!
-                  .setIncognitoMode(!scope.prefs!.incognitoMode);
-            }
-          case 'downloaded_only_toggle':
-            if (scope?.prefs != null) {
-              await scope!.prefs!
-                  .setDownloadedOnlyMode(!scope.prefs!.downloadedOnlyMode);
-            }
+        break;
+      case 'open_url':
+        final uri = Uri.tryParse(target);
+        if (uri != null && uri.scheme == 'https') {
+          try {
+            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          } catch (_) {}
         }
-      case BannerActionType.openContent:
-        final id = action.target;
-        if (id == null) return;
-        final found = widget.library.entryFor(id)?.media ??
-            widget.items.where((m) => m.id == id).firstOrNull;
-        if (found != null) {
-          await ContentDetailScreen.open(
-            context,
-            media: found,
-            library: widget.library,
-          );
-        }
-      case BannerActionType.openSearch:
-        final g = action.params['genre']?.toString();
-        final t = action.params['tag']?.toString();
-        scope?.onOpenHomeFilter(genre: g, tag: t);
-      case BannerActionType.openUrl:
-        final uri = Uri.tryParse(action.target ?? '');
-        if (uri != null) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
-        }
-      case BannerActionType.chain:
-        for (final step in action.steps) {
-          await _executeBannerAction(step);
-        }
-      case BannerActionType.unknown:
+        break;
+      default:
         break;
     }
   }
@@ -182,8 +159,8 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final scope = MangrinShellScope.maybeOf(context);
-    final promos = widget.promoBanners.where((b) => b.isValid).toList();
-    final totalCount = promos.length + widget.items.length;
+    final repoBanners = _activeRepoBanners();
+    final totalCount = repoBanners.length + widget.items.length;
     if (totalCount == 0) {
       return const SizedBox.shrink();
     }
@@ -198,8 +175,11 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
             itemCount: totalCount,
             onPageChanged: (i) => setState(() => _activeIndex = i),
             itemBuilder: (context, index) {
-              if (index < promos.length) {
-                final promo = promos[index];
+              if (index < repoBanners.length) {
+                final banner = repoBanners[index];
+                final title = banner['title']?.toString().trim() ?? '';
+                final subtitle = banner['subtitle']?.toString().trim() ?? '';
+                final imageUrl = banner['image_url']?.toString().trim() ?? '';
                 return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   child: ClipRRect(
@@ -207,12 +187,12 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                     child: Material(
                       color: colors.surfaceElevated,
                       child: InkWell(
-                        onTap: () => _executeBannerAction(promo.action),
+                        onTap: () => _handleRepoBannerTap(banner),
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
                             MangrinNetworkImage(
-                              url: promo.imageUrl,
+                              url: imageUrl,
                               fit: BoxFit.cover,
                               fallbackColor: colors.surfaceElevated,
                             ),
@@ -222,61 +202,41 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                   begin: Alignment.topCenter,
                                   end: Alignment.bottomCenter,
                                   colors: [
-                                    Colors.black.withValues(alpha: 0.12),
-                                    Colors.black.withValues(alpha: 0.85),
+                                    Colors.black.withValues(alpha: 0.08),
+                                    Colors.black.withValues(alpha: 0.82),
                                   ],
                                 ),
                               ),
                             ),
-                            if (promo.badge != null && promo.badge!.isNotEmpty)
-                              Positioned(
-                                top: 14,
-                                left: 14,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: colors.secondary,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    promo.badge!,
-                                    style: const TextStyle(
-                                      color: Colors.black,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ),
                             Positioned(
                               left: 18,
                               right: 18,
                               bottom: 18,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
-                                    promo.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                  if (promo.subtitle != null &&
-                                      promo.subtitle!.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
+                                  if (title.isNotEmpty)
                                     Text(
-                                      promo.subtitle!,
+                                      title,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        color: Colors.white70,
+                                        color: Colors.white,
+                                        fontSize: 21,
+                                        fontWeight: FontWeight.w800,
+                                        height: 1.15,
+                                      ),
+                                    ),
+                                  if (subtitle.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      subtitle,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.86),
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -292,7 +252,8 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                   ),
                 );
               }
-              final item = widget.items[index - promos.length];
+              final item = widget.items[index - repoBanners.length];
+              final prefs = scope?.prefs;
               final bgImage =
                   (item.bannerUrl != null && item.bannerUrl!.isNotEmpty)
                       ? item.bannerUrl!
@@ -320,16 +281,42 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                             fit: BoxFit.cover,
                             fallbackColor: colors.surfaceElevated,
                           ),
-                          Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Colors.black.withValues(alpha: 0.12),
-                                  Colors.black.withValues(alpha: 0.45),
-                                  Colors.black.withValues(alpha: 0.88),
-                                ],
+                          ListenableBuilder(
+                            listenable: prefs == null
+                                ? widget.library
+                                : Listenable.merge([widget.library, prefs]),
+                            builder: (context, _) {
+                              final canPlay = index == _activeIndex &&
+                                  !widget.library.isTracked(item.id) &&
+                                  (prefs?.showTrailers ?? true);
+                              return TrailerBannerOverlay(
+                                media: item,
+                                enabled: canPlay,
+                                onPlayingChanged: (playing) {
+                                  if (!mounted) return;
+                                  final changed = playing
+                                      ? _trailerPlayingIds.add(item.id)
+                                      : _trailerPlayingIds.remove(item.id);
+                                  if (changed) setState(() {});
+                                },
+                              );
+                            },
+                          ),
+                          AnimatedOpacity(
+                            opacity:
+                                _trailerPlayingIds.contains(item.id) ? 0.15 : 1.0,
+                            duration: const Duration(milliseconds: 350),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.black.withValues(alpha: 0.12),
+                                    Colors.black.withValues(alpha: 0.45),
+                                    Colors.black.withValues(alpha: 0.88),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -373,12 +360,17 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                               },
                             ),
                           ),
-                          // Bottom-left metadata stack
+                          // Bottom-left metadata stack (fades swiftly when trailer plays)
                           Positioned(
                             left: 18,
                             right: 18,
                             bottom: 16,
-                            child: Column(
+                            child: AnimatedOpacity(
+                              opacity: _trailerPlayingIds.contains(item.id)
+                                  ? 0.0
+                                  : 1.0,
+                              duration: const Duration(milliseconds: 320),
+                              child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -433,19 +425,26 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                   if (isLongDesc) ...[
                                     const SizedBox(height: 4),
                                     GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
                                       onTap: () => _showFullDescription(item),
-                                      child: Text(
-                                        'Show more',
-                                        style: TextStyle(
-                                          color: colors.secondary,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 4,
+                                        ),
+                                        child: Text(
+                                          'Show more',
+                                          style: TextStyle(
+                                            color: colors.secondary,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ],
                                 ],
                               ],
+                            ),
                             ),
                           ),
                         ],
@@ -464,7 +463,11 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
             children: List.generate(
               totalCount.clamp(0, 10),
               (index) {
-                final selected = index == _activeIndex;
+                final cappedActive = _activeIndex.clamp(
+                  0,
+                  totalCount.clamp(1, 10) - 1,
+                );
+                final selected = index == cappedActive;
                 return AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   margin: const EdgeInsets.symmetric(horizontal: 3),

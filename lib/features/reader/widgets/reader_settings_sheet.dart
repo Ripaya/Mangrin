@@ -41,20 +41,23 @@ class _ReaderSettingsSheetState extends State<ReaderSettingsSheet> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.78,
-            ),
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-            decoration: BoxDecoration(
-              color: colors.background.withValues(alpha: 0.94),
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+          child: Material(
+            color: colors.background.withValues(alpha: 0.94),
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(28),
-              border: Border.all(
+              side: BorderSide(
                 color: colors.tertiary.withValues(alpha: 0.28),
               ),
             ),
-            child: ListenableBuilder(
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+                child: ListenableBuilder(
               listenable: widget.controller,
               builder: (context, _) {
                 final ctrl = widget.controller;
@@ -140,6 +143,8 @@ class _ReaderSettingsSheetState extends State<ReaderSettingsSheet> {
                   ],
                 );
               },
+            ),
+              ),
             ),
           ),
         ),

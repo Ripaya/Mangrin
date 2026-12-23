@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
+import '../../core/utils/network_error_utils.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
@@ -32,10 +34,8 @@ class AniListAccountScreen extends StatefulWidget {
   }) {
     return Navigator.of(context).push<void>(
       MangrinPageRoute<void>(
-        builder: (_) => AniListAccountScreen(
-          anilistAuth: anilistAuth,
-          library: library,
-        ),
+        builder: (_) =>
+            AniListAccountScreen(anilistAuth: anilistAuth, library: library),
       ),
     );
   }
@@ -77,8 +77,10 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
     final ok = await widget.anilistAuth.logIn();
     if (!mounted) return;
     if (!ok && widget.anilistAuth.lastError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.anilistAuth.lastError!)),
+      showMangrinSnackBar(
+        context,
+        widget.anilistAuth.lastError!,
+        isError: true,
       );
     }
   }
@@ -101,9 +103,7 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
           controller: controller,
           autofocus: true,
           obscureText: true,
-          decoration: const InputDecoration(
-            hintText: 'Access token',
-          ),
+          decoration: const InputDecoration(hintText: 'Access token'),
           onSubmitted: (v) => Navigator.of(ctx).pop(v),
         ),
         actions: [
@@ -124,8 +124,10 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
     final ok = await widget.anilistAuth.logInWithToken(token);
     if (!mounted) return;
     if (!ok && widget.anilistAuth.lastError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.anilistAuth.lastError!)),
+      showMangrinSnackBar(
+        context,
+        widget.anilistAuth.lastError!,
+        isError: true,
       );
     }
   }
@@ -135,13 +137,13 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
     try {
       final count = await widget.anilistAuth.importListsToStack(widget.library);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Imported $count titles from AniList')),
-      );
+      showMangrinSnackBar(context, 'Imported $count titles from AniList');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Import failed: $e')),
+      showMangrinSnackBar(
+        context,
+        'Import failed: ${friendlyErrorMessage(e)}',
+        isError: true,
       );
     } finally {
       if (mounted) setState(() => _importing = false);
@@ -162,129 +164,140 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter;
 
-          final settingCards = <({
-            String category,
-            String title,
-            Widget child,
-          })>[
-            (
-              category: 'Scoring',
-              title: 'Scoring Format',
-              child: _OptionPickerRow(
-                label: 'Scoring Format',
-                value: _formatLabel(auth.scoreFormat),
-                enabled: loggedIn,
-                options: const [
-                  ('POINT_10_DECIMAL', '10-Point Decimal'),
-                  ('POINT_10', '10-Point'),
-                  ('POINT_5', '5-Star'),
-                  ('POINT_3', 'Smiley'),
-                  ('POINT_100', '100-Point'),
-                ],
-                selectedKey: auth.scoreFormat,
-                onSelected: auth.setScoreFormat,
-              ),
-            ),
-            (
-              category: 'Display',
-              title: 'Title Display Language',
-              child: _OptionPickerRow(
-                label: 'Title Display Language',
-                value: _langLabel(auth.titleLanguage),
-                enabled: loggedIn,
-                options: const [
-                  ('ROMAJI', 'Romaji'),
-                  ('ENGLISH', 'English'),
-                  ('NATIVE', 'Native'),
-                ],
-                selectedKey: auth.titleLanguage,
-                onSelected: auth.setTitleLanguage,
-              ),
-            ),
-            (
-              category: 'Tracking',
-              title: 'Auto-Update Progress',
-              child: SwitchListTile.adaptive(
-                value: auth.autoUpdateProgress,
-                onChanged: loggedIn ? auth.setAutoUpdateProgress : null,
-                activeThumbColor: colors.primary,
-                title: const Text(
-                  'Auto-Update Progress',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+          final settingCards =
+              <({String category, String title, Widget child})>[
+                (
+                  category: 'Scoring',
+                  title: 'Scoring Format',
+                  child: _OptionPickerRow(
+                    label: 'Scoring Format',
+                    value: _formatLabel(auth.scoreFormat),
+                    enabled: loggedIn,
+                    options: const [
+                      ('POINT_10_DECIMAL', '10-Point Decimal'),
+                      ('POINT_10', '10-Point'),
+                      ('POINT_5', '5-Star'),
+                      ('POINT_3', 'Smiley'),
+                      ('POINT_100', '100-Point'),
+                    ],
+                    selectedKey: auth.scoreFormat,
+                    onSelected: auth.setScoreFormat,
+                  ),
                 ),
-              ),
-            ),
-            (
-              category: 'Tracking',
-              title: 'Auto-Mark Completed',
-              child: SwitchListTile.adaptive(
-                value: auth.autoMarkCompleted,
-                onChanged: loggedIn ? auth.setAutoMarkCompleted : null,
-                activeThumbColor: colors.primary,
-                title: const Text(
-                  'Auto-Mark Completed',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                (
+                  category: 'Display',
+                  title: 'Title Display Language',
+                  child: _OptionPickerRow(
+                    label: 'Title Display Language',
+                    value: _langLabel(auth.titleLanguage),
+                    enabled: loggedIn,
+                    options: const [
+                      ('ROMAJI', 'Romaji'),
+                      ('ENGLISH', 'English'),
+                      ('NATIVE', 'Native'),
+                    ],
+                    selectedKey: auth.titleLanguage,
+                    onSelected: auth.setTitleLanguage,
+                  ),
                 ),
-              ),
-            ),
-            (
-              category: 'Tracking',
-              title: 'Default Status',
-              child: _OptionPickerRow(
-                label: 'Default Status',
-                value: auth.defaultStatus.label,
-                enabled: loggedIn,
-                options: ReadingStatus.values
-                    .map((s) => (s.name, s.label))
-                    .toList(),
-                selectedKey: auth.defaultStatus.name,
-                onSelected: (k) =>
-                    auth.setDefaultStatus(ReadingStatus.fromKey(k)),
-              ),
-            ),
-            (
-              category: 'Lists',
-              title: 'Display Adult Content',
-              child: SwitchListTile.adaptive(
-                value: auth.displayAdultContent,
-                onChanged: loggedIn ? auth.setDisplayAdultContent : null,
-                activeThumbColor: colors.primary,
-                title: const Text(
-                  'Display Adult Content',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-            (
-              category: 'Lists',
-              title: 'Import AniList Lists to Categories',
-              child: ListTile(
-                enabled: loggedIn && !_importing,
-                onTap: loggedIn && !_importing ? _handleImport : null,
-                title: const Text(
-                  'Import AniList Lists',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-                ),
-                trailing: _importing
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        Icons.cloud_download_rounded,
-                        color: loggedIn ? colors.primary : colors.tertiary,
+                (
+                  category: 'Tracking',
+                  title: 'Auto-Update Progress',
+                  child: SwitchListTile.adaptive(
+                    value: auth.autoUpdateProgress,
+                    onChanged: loggedIn ? auth.setAutoUpdateProgress : null,
+                    activeThumbColor: colors.primary,
+                    title: const Text(
+                      'Auto-Update Progress',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
                       ),
-              ),
-            ),
-          ].where((item) {
-            if (filter != null && filter != 'All' && item.category != filter) {
-              return false;
-            }
-            if (q.isEmpty) return true;
-            return item.title.toLowerCase().contains(q) ||
-                item.category.toLowerCase().contains(q);
-          }).toList();
+                    ),
+                  ),
+                ),
+                (
+                  category: 'Tracking',
+                  title: 'Auto-Mark Completed',
+                  child: SwitchListTile.adaptive(
+                    value: auth.autoMarkCompleted,
+                    onChanged: loggedIn ? auth.setAutoMarkCompleted : null,
+                    activeThumbColor: colors.primary,
+                    title: const Text(
+                      'Auto-Mark Completed',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                (
+                  category: 'Tracking',
+                  title: 'Default Status',
+                  child: _OptionPickerRow(
+                    label: 'Default Status',
+                    value: auth.defaultStatus.label,
+                    enabled: loggedIn,
+                    options: ReadingStatus.values
+                        .map((s) => (s.name, s.label))
+                        .toList(),
+                    selectedKey: auth.defaultStatus.name,
+                    onSelected: (k) =>
+                        auth.setDefaultStatus(ReadingStatus.fromKey(k)),
+                  ),
+                ),
+                (
+                  category: 'Lists',
+                  title: 'Display Adult Content',
+                  child: SwitchListTile.adaptive(
+                    value: auth.displayAdultContent,
+                    onChanged: loggedIn ? auth.setDisplayAdultContent : null,
+                    activeThumbColor: colors.primary,
+                    title: const Text(
+                      'Display Adult Content',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                (
+                  category: 'Lists',
+                  title: 'Import AniList Lists to Categories',
+                  child: ListTile(
+                    enabled: loggedIn && !_importing,
+                    onTap: loggedIn && !_importing ? _handleImport : null,
+                    title: const Text(
+                      'Import AniList Lists',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    trailing: _importing
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            Icons.cloud_download_rounded,
+                            color: loggedIn ? colors.primary : colors.tertiary,
+                          ),
+                  ),
+                ),
+              ].where((item) {
+                if (filter != null &&
+                    filter != 'All' &&
+                    item.category != filter) {
+                  return false;
+                }
+                if (q.isEmpty) return true;
+                return item.title.toLowerCase().contains(q) ||
+                    item.category.toLowerCase().contains(q);
+              }).toList();
 
           if (_searchController.activeSort == 'A–Z') {
             settingCards.sort((a, b) => a.title.compareTo(b.title));
@@ -318,8 +331,9 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
                             color: colors.primary.withValues(alpha: 0.12),
-                            borderRadius:
-                                BorderRadius.circular(MangrinSpecs.cardRadius),
+                            borderRadius: BorderRadius.circular(
+                              MangrinSpecs.cardRadius,
+                            ),
                           ),
                           child: Row(
                             children: [
@@ -350,11 +364,10 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                       duration: MangrinSpecs.fastAnim,
                       child: AbsorbPointer(
                         absorbing: !loggedIn,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: colors.surfaceElevated,
-                            borderRadius:
-                                BorderRadius.circular(MangrinSpecs.cardRadius),
+                        child: Material(
+                          color: colors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(
+                            MangrinSpecs.cardRadius,
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: Column(
@@ -364,8 +377,9 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                                 if (i < settingCards.length - 1)
                                   Divider(
                                     height: 1,
-                                    color: colors.tertiary
-                                        .withValues(alpha: 0.14),
+                                    color: colors.tertiary.withValues(
+                                      alpha: 0.14,
+                                    ),
                                   ),
                               ],
                             ],
@@ -416,8 +430,9 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                         onPressed: loggedIn ? auth.logOut : null,
                         style: FilledButton.styleFrom(
                           backgroundColor: colors.primary,
-                          disabledBackgroundColor:
-                              colors.tertiary.withValues(alpha: 0.22),
+                          disabledBackgroundColor: colors.tertiary.withValues(
+                            alpha: 0.22,
+                          ),
                           shape: const StadiumBorder(),
                         ),
                         icon: const Icon(Icons.logout_rounded),
@@ -533,8 +548,9 @@ class _AniListProfileHero extends StatelessWidget {
                                           end: Alignment.bottomCenter,
                                           colors: [
                                             Colors.transparent,
-                                            colors.surfaceElevated
-                                                .withValues(alpha: 0.88),
+                                            colors.surfaceElevated.withValues(
+                                              alpha: 0.88,
+                                            ),
                                             colors.surfaceElevated,
                                           ],
                                         ),
@@ -635,8 +651,9 @@ class _AniListProfileHero extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
-                                  color: colors.onBackground
-                                      .withValues(alpha: 0.8),
+                                  color: colors.onBackground.withValues(
+                                    alpha: 0.8,
+                                  ),
                                 ),
                               ),
                             ),

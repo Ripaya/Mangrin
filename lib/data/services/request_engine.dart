@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -41,8 +42,11 @@ class RequestEngine {
 
     final future = completer.future;
     if (dedupeKey != null) {
-      _inFlight[dedupeKey] = future;
-      future.whenComplete(() => _inFlight.remove(dedupeKey));
+      final tracked = future.whenComplete(() {
+        _inFlight.remove(dedupeKey);
+      });
+      _inFlight[dedupeKey] = tracked;
+      return tracked;
     }
     return future;
   }
@@ -52,21 +56,49 @@ class RequestEngine {
   Future<http.Response> executeHttp(
     Future<http.Response> Function() send, {
     String? dedupeKey,
+    bool retryOnRateLimit = true,
   }) {
     return schedule<http.Response>(
       dedupeKey: dedupeKey,
       task: () async {
         var attempt = 0;
         while (true) {
-          final response = await send();
+          http.Response response;
+          try {
+            response = await send();
+          } on TimeoutException {
+            if (attempt >= maxRetries) rethrow;
+            attempt++;
+            await Future<void>.delayed(
+              Duration(milliseconds: 550 * attempt * attempt),
+            );
+            continue;
+          } on SocketException {
+            if (attempt >= maxRetries) rethrow;
+            attempt++;
+            await Future<void>.delayed(
+              Duration(milliseconds: 550 * attempt * attempt),
+            );
+            continue;
+          } on http.ClientException {
+            if (attempt >= maxRetries) rethrow;
+            attempt++;
+            await Future<void>.delayed(
+              Duration(milliseconds: 550 * attempt * attempt),
+            );
+            continue;
+          }
+          final isRateLimited = response.statusCode == 429;
           final shouldRetry =
-              response.statusCode == 429 || response.statusCode >= 500;
+              (isRateLimited && retryOnRateLimit) || response.statusCode >= 500;
           if (!shouldRetry || attempt >= maxRetries) {
             return response;
           }
 
           attempt++;
-          final retryAfter = int.tryParse(response.headers['retry-after'] ?? '');
+          final retryAfter = int.tryParse(
+            response.headers['retry-after'] ?? '',
+          );
           final delay = retryAfter != null
               ? Duration(seconds: retryAfter.clamp(1, 10))
               : Duration(milliseconds: 550 * attempt * attempt);
@@ -118,10 +150,7 @@ class RequestEngine {
 }
 
 class _QueuedTask<T> {
-  _QueuedTask({
-    required this.completer,
-    required this.run,
-  });
+  _QueuedTask({required this.completer, required this.run});
 
   final Completer<T> completer;
   final Future<T> Function() run;

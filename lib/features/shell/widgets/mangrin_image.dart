@@ -2,10 +2,11 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/mangrin_theme.dart';
 
-/// Resilient, smoothly animated network image with CDN-friendly headers
-/// and graceful fallback when offline or blocked.
+/// Resilient, smoothly animated network image with CDN-friendly headers,
+/// memory-bounded decoding, and graceful fallback when offline or blocked.
 class MangrinNetworkImage extends StatelessWidget {
   const MangrinNetworkImage({
     super.key,
@@ -13,6 +14,8 @@ class MangrinNetworkImage extends StatelessWidget {
     this.fit = BoxFit.cover,
     this.width,
     this.height,
+    this.cacheWidth,
+    this.cacheHeight,
     this.fallbackColor,
     this.fallbackIcon = Icons.auto_stories_rounded,
     this.fallbackIconSize = 26,
@@ -22,12 +25,14 @@ class MangrinNetworkImage extends StatelessWidget {
   final BoxFit fit;
   final double? width;
   final double? height;
+  final int? cacheWidth;
+  final int? cacheHeight;
   final Color? fallbackColor;
   final IconData fallbackIcon;
   final double fallbackIconSize;
 
   static const Map<String, String> _headers = {
-    'User-Agent': 'Mangrin/0.0.2-alpha (Android; Flutter)',
+    'User-Agent': AppConstants.userAgent,
     'Accept': 'image/webp,image/png,image/jpeg,*/*;q=0.8',
   };
 
@@ -48,40 +53,47 @@ class MangrinNetworkImage extends StatelessWidget {
       );
     }
 
-    return Image.network(
-      trimmed,
-      width: width,
-      height: height,
-      fit: fit,
-      headers: _headers,
-      gaplessPlayback: true,
-      filterQuality: FilterQuality.medium,
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (wasSynchronouslyLoaded) return child;
-        return AnimatedOpacity(
-          opacity: frame == null ? 0.0 : 1.0,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutCubic,
-          child: child,
-        );
-      },
-      loadingBuilder: (context, child, loadingProgress) {
-        if (loadingProgress == null) return child;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(color: bg),
-            child,
-          ],
-        );
-      },
-      errorBuilder: (_, _, _) => _FallbackBox(
-        width: width,
-        height: height,
-        color: bg,
-        icon: fallbackIcon,
-        iconSize: fallbackIconSize,
-        iconColor: colors.tertiary.withValues(alpha: 0.65),
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
+    final effectiveCacheWidth = cacheWidth ??
+        (width != null && width!.isFinite && width! > 0
+            ? (width! * dpr).round().clamp(64, 960)
+            : 420);
+    final effectiveCacheHeight = cacheHeight ??
+        (height != null && height!.isFinite && height! > 0
+            ? (height! * dpr).round().clamp(64, 1440)
+            : null);
+
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: bg),
+        child: Image.network(
+          trimmed,
+          width: width,
+          height: height,
+          fit: fit,
+          headers: _headers,
+          cacheWidth: effectiveCacheWidth,
+          cacheHeight: effectiveCacheHeight,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.low,
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (wasSynchronouslyLoaded) return child;
+            return AnimatedOpacity(
+              opacity: frame == null ? 0.0 : 1.0,
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic,
+              child: child,
+            );
+          },
+          errorBuilder: (_, _, _) => _FallbackBox(
+            width: width,
+            height: height,
+            color: bg,
+            icon: fallbackIcon,
+            iconSize: fallbackIconSize,
+            iconColor: colors.tertiary.withValues(alpha: 0.65),
+          ),
+        ),
       ),
     );
   }

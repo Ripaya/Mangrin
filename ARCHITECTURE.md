@@ -40,7 +40,7 @@ lib/
     │   ├── you_tab_view.dart                 # You tab (PFP, name, deep search, Accounts, Settings, Data & Security, About)
     │   ├── settings_screen.dart              # Categorised Settings (Theme, Preferred format, Reading, Feed)
     │   ├── data_security_screen.dart         # Binary .mgb Backup/Restore & Password/Biometric lock
-    │   ├── about_screen.dart                 # About screen (icon, copyable info, changelog, Ripaya)
+    │   ├── about_screen.dart                 # About screen (icon, copyable info, changelog, Mahomi Module)
     │   └── app_lock_screen.dart              # Fallback unlock retry screen
     └── content/
         ├── content_detail_screen.dart        # Full Content View screen with top-edge frosted blur

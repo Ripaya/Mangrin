@@ -46,11 +46,17 @@ class TextUtils {
         final token = match.group(1)!;
         if (token.startsWith('#x') || token.startsWith('#X')) {
           final code = int.tryParse(token.substring(2), radix: 16);
-          return code != null ? String.fromCharCode(code) : match.group(0)!;
+          if (code == null || code < 0 || code > 0x10FFFF) {
+            return match.group(0)!;
+          }
+          return String.fromCharCode(code);
         }
         if (token.startsWith('#')) {
           final code = int.tryParse(token.substring(1));
-          return code != null ? String.fromCharCode(code) : match.group(0)!;
+          if (code == null || code < 0 || code > 0x10FFFF) {
+            return match.group(0)!;
+          }
+          return String.fromCharCode(code);
         }
         return _namedEntities[token.toLowerCase()] ?? match.group(0)!;
       },
@@ -117,8 +123,7 @@ class TextUtils {
     if (date == null) return '';
     final reference = now ?? DateTime.now();
     final diff = reference.difference(date);
-
-    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.isNegative || diff.inMinutes < 1) return 'Just now';
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     if (diff.inDays < 7) return '${diff.inDays}d ago';

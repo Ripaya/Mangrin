@@ -48,7 +48,7 @@ class DownloadsQueueSheet extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.sizeOf(context).height * 0.72,
@@ -100,18 +100,28 @@ class DownloadsQueueSheet extends StatelessWidget {
                             downloads.isPaused
                                 ? Icons.play_arrow_rounded
                                 : Icons.pause_rounded,
-                            color: colors.primary,
+                            color: items.any((t) =>
+                                    t.status == DownloadTaskStatus.queued ||
+                                    t.status == DownloadTaskStatus.downloading ||
+                                    t.status == DownloadTaskStatus.paused)
+                                ? colors.primary
+                                : colors.tertiary.withValues(alpha: 0.4),
                           ),
-                          onPressed: () {
-                            if (downloads.isPaused) {
-                              downloads.resumeAll(
-                                library: library,
-                                prefs: prefs,
-                              );
-                            } else {
-                              downloads.pauseAll();
-                            }
-                          },
+                          onPressed: items.any((t) =>
+                                  t.status == DownloadTaskStatus.queued ||
+                                  t.status == DownloadTaskStatus.downloading ||
+                                  t.status == DownloadTaskStatus.paused)
+                              ? () {
+                                  if (downloads.isPaused) {
+                                    downloads.resumeAll(
+                                      library: library,
+                                      prefs: prefs,
+                                    );
+                                  } else {
+                                    downloads.pauseAll();
+                                  }
+                                }
+                              : null,
                         ),
                       ],
                     ),

@@ -11,11 +11,9 @@ import 'metadata_source.dart';
 
 /// AniList GraphQL metadata source for Manga, Manhwa, Webtoons, and Light Novels.
 class AniListSource implements MetadataSource {
-  AniListSource({
-    http.Client? client,
-    RequestEngine? engine,
-  })  : _client = client ?? http.Client(),
-        _engine = engine ?? RequestEngine.shared;
+  AniListSource({http.Client? client, RequestEngine? engine})
+    : _client = client ?? http.Client(),
+      _engine = engine ?? RequestEngine.shared;
 
   final http.Client _client;
   final RequestEngine _engine;
@@ -25,6 +23,47 @@ class AniListSource implements MetadataSource {
 
   @override
   bool get isConfigured => true;
+
+  /// Shared cooldown window so a 429 on one request stops all other AniList
+  /// requests until the rate-limit window resets.
+  static DateTime? _rateLimitedUntil;
+
+  static bool get isRateLimited {
+    final until = _rateLimitedUntil;
+    if (until == null) return false;
+    if (DateTime.now().isAfter(until)) {
+      _rateLimitedUntil = null;
+      return false;
+    }
+    return true;
+  }
+
+  static void _recordRateLimit(http.Response response) {
+    int? waitSeconds = int.tryParse(response.headers['retry-after'] ?? '');
+    if (waitSeconds == null) {
+      final resetEpoch = int.tryParse(
+        response.headers['x-ratelimit-reset'] ?? '',
+      );
+      if (resetEpoch != null) {
+        final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        waitSeconds = resetEpoch - nowSeconds;
+      }
+    }
+    final clamped = (waitSeconds ?? 25).clamp(5, 90);
+    _rateLimitedUntil = DateTime.now().add(Duration(seconds: clamped));
+  }
+
+  void _throwIfRateLimited() {
+    if (isRateLimited) {
+      final secs = _rateLimitedUntil!
+          .difference(DateTime.now())
+          .inSeconds
+          .clamp(1, 90);
+      throw AniListRateLimitException(
+        'AniList rate limit reached. Retrying in ${secs}s.',
+      );
+    }
+  }
 
   static const String _mediaFields = '''
     id
@@ -69,7 +108,8 @@ class AniListSource implements MetadataSource {
     }
   ''';
 
-  static const String _query = '''
+  static const String _query =
+      '''
     query DiscoverManga(
       \$page: Int,
       \$perPage: Int,
@@ -97,8 +137,68 @@ class AniListSource implements MetadataSource {
     }
   ''';
 
+  static const String _liteMediaFields = '''
+    id
+    idMal
+    synonyms
+    title {
+      romaji
+      english
+      native
+    }
+    format
+    countryOfOrigin
+    status
+    chapters
+    averageScore
+    genres
+    tags {
+      name
+    }
+    description(asHtml: false)
+    siteUrl
+    bannerImage
+    coverImage {
+      extraLarge
+      large
+      medium
+      color
+    }
+  ''';
+
+  static const String _liteQuery =
+      '''
+    query DiscoverMangaLite(
+      \$page: Int,
+      \$perPage: Int,
+      \$search: String,
+      \$country: CountryCode,
+      \$formatIn: [MediaFormat],
+      \$genreIn: [String],
+      \$tagIn: [String],
+      \$sort: [MediaSort]
+    ) {
+      Page(page: \$page, perPage: \$perPage) {
+        media(
+          type: MANGA,
+          search: \$search,
+          countryOfOrigin: \$country,
+          format_in: \$formatIn,
+          genre_in: \$genreIn,
+          tag_in: \$tagIn,
+          sort: \$sort,
+          isAdult: false
+        ) {
+          $_liteMediaFields
+        }
+      }
+    }
+  ''';
+
   /// Fetches official non-adult Genres and Tags from AniList.
-  Future<({List<String> genres, List<String> tags})> fetchGenresAndTags() async {
+  Future<({List<String> genres, List<String> tags})>
+  fetchGenresAndTags() async {
+    _throwIfRateLimited();
     const gq = '''
       query {
         GenreCollection
@@ -111,6 +211,7 @@ class AniListSource implements MetadataSource {
     final encodedBody = jsonEncode({'query': gq});
     final response = await _engine.executeHttp(
       dedupeKey: 'anilist:genres_tags',
+      retryOnRateLimit: false,
       () => _client
           .post(
             Uri.parse(AppConstants.anilistGraphqlUrl),
@@ -123,11 +224,28 @@ class AniListSource implements MetadataSource {
           )
           .timeout(const Duration(seconds: 15)),
     );
+    if (response.statusCode == 429) {
+      _recordRateLimit(response);
+      throw const AniListRateLimitException('AniList rate limit reached.');
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw AniListException('AniList HTTP ${response.statusCode}');
     }
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    final data = decoded['data'] as Map<String, dynamic>? ?? const {};
+    final decoded = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decoded is! Map) {
+      throw const AniListException('Unexpected AniList response format.');
+    }
+    final errors = decoded['errors'];
+    if (errors is List && errors.isNotEmpty) {
+      final first = errors.first;
+      final message = first is Map ? first['message'] : first;
+      throw AniListException(message?.toString() ?? 'AniList GraphQL error.');
+    }
+    final data = decoded['data'] is Map
+        ? Map<String, dynamic>.from(decoded['data'] as Map)
+        : const <String, dynamic>{};
     final genres = (data['GenreCollection'] as List<dynamic>? ?? const [])
         .map((e) => e.toString().trim())
         .where((e) => e.isNotEmpty && e.toLowerCase() != 'hentai')
@@ -138,7 +256,59 @@ class AniListSource implements MetadataSource {
         .map((t) => (t['name'] as String? ?? '').trim())
         .where((e) => e.isNotEmpty)
         .toList();
+    if (genres.isEmpty && tags.isEmpty) {
+      throw const AniListException('AniList returned no genres or tags.');
+    }
     return (genres: genres, tags: tags);
+  }
+
+  /// Confirms the latest known chapter count for a single AniList manga ID.
+  /// Returns `null` when AniList has no chapter count or the lookup fails.
+  Future<int?> fetchChapterCount(int anilistId) async {
+    const q = '''
+      query ConfirmChapterCount(\$id: Int) {
+        Media(id: \$id, type: MANGA) {
+          chapters
+        }
+      }
+    ''';
+    try {
+      _throwIfRateLimited();
+      final encodedBody = jsonEncode({
+        'query': q,
+        'variables': {'id': anilistId},
+      });
+      final response = await _engine.executeHttp(
+        dedupeKey: 'anilist:chapters:$anilistId',
+        retryOnRateLimit: false,
+        () => _client
+            .post(
+              Uri.parse(AppConstants.anilistGraphqlUrl),
+              headers: const {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'User-Agent': AppConstants.userAgent,
+              },
+              body: encodedBody,
+            )
+            .timeout(const Duration(seconds: 10)),
+      );
+      if (response.statusCode == 429) {
+        _recordRateLimit(response);
+        return null;
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) return null;
+      final decoded = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decoded is! Map) return null;
+      final raw = decoded['data']?['Media']?['chapters'];
+      if (raw is int && raw > 0) return raw;
+      if (raw is num && raw > 0) return raw.toInt();
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -162,7 +332,10 @@ class AniListSource implements MetadataSource {
     int page = 1,
     int perPage = 24,
   }) {
+    // Use the lightweight query for bulk discovery feeds so we stay well
+    // under AniList's query-complexity rate limits.
     return _executeQuery(
+      lite: true,
       variables: _buildVariables(
         page: page,
         perPage: perPage,
@@ -178,9 +351,18 @@ class AniListSource implements MetadataSource {
     MediaFormat? formatFilter,
     int page = 1,
     int perPage = 24,
+    List<String>? sort,
   }) {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
+      if (sort != null && sort.isNotEmpty) {
+        return fetchSorted(
+          sort: sort,
+          formatFilter: formatFilter,
+          page: page,
+          perPage: perPage,
+        );
+      }
       return fetchTrending(
         formatFilter: formatFilter,
         page: page,
@@ -194,7 +376,7 @@ class AniListSource implements MetadataSource {
         perPage: perPage,
         search: trimmed,
         formatFilter: formatFilter,
-        sort: const ['SEARCH_MATCH', 'POPULARITY_DESC'],
+        sort: sort ?? const ['SEARCH_MATCH', 'POPULARITY_DESC'],
       ),
     );
   }
@@ -204,6 +386,7 @@ class AniListSource implements MetadataSource {
     MediaFormat? formatFilter,
     List<String> genres = const [],
     List<String> tags = const [],
+    List<String>? sort,
     int page = 1,
     int perPage = 24,
   }) {
@@ -216,9 +399,11 @@ class AniListSource implements MetadataSource {
         formatFilter: formatFilter,
         genres: genres,
         tags: tags,
-        sort: trimmed.isEmpty
-            ? const ['TRENDING_DESC', 'POPULARITY_DESC']
-            : const ['SEARCH_MATCH', 'POPULARITY_DESC'],
+        sort:
+            sort ??
+            (trimmed.isEmpty
+                ? const ['TRENDING_DESC', 'POPULARITY_DESC']
+                : const ['SEARCH_MATCH', 'POPULARITY_DESC']),
       ),
     );
   }
@@ -275,10 +460,33 @@ class AniListSource implements MetadataSource {
 
   Future<List<MediaItem>> _executeQuery({
     required Map<String, dynamic> variables,
+    bool lite = false,
   }) async {
-    final encodedBody = jsonEncode({'query': _query, 'variables': variables});
+    _throwIfRateLimited();
+    if (lite) {
+      return _runGraphQl(query: _liteQuery, variables: variables);
+    }
+    try {
+      return await _runGraphQl(query: _query, variables: variables);
+    } on AniListRateLimitException {
+      // Never retry on HTTP 429 — let the cooldown and fallback handle it.
+      rethrow;
+    } on AniListException {
+      // Retry once with the lightweight query (omits heavy staff/tags/links)
+      // when AniList rejects a complex query for non-rate-limit reasons.
+      return _runGraphQl(query: _liteQuery, variables: variables);
+    }
+  }
+
+  Future<List<MediaItem>> _runGraphQl({
+    required String query,
+    required Map<String, dynamic> variables,
+  }) async {
+    _throwIfRateLimited();
+    final encodedBody = jsonEncode({'query': query, 'variables': variables});
     final response = await _engine.executeHttp(
       dedupeKey: 'anilist:$encodedBody',
+      retryOnRateLimit: false,
       () => _client
           .post(
             Uri.parse(AppConstants.anilistGraphqlUrl),
@@ -289,27 +497,40 @@ class AniListSource implements MetadataSource {
             },
             body: encodedBody,
           )
-          .timeout(const Duration(seconds: 15)),
+          .timeout(const Duration(seconds: 20)),
     );
 
+    if (response.statusCode == 429) {
+      _recordRateLimit(response);
+      throw const AniListRateLimitException(
+        'AniList rate limit reached. Showing cached results.',
+      );
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw AniListException(
         'AniList returned HTTP ${response.statusCode}. Please try again.',
       );
     }
 
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final decodedRaw = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decodedRaw is! Map) {
+      throw const AniListException('Unexpected AniList response format.');
+    }
+    final decoded = Map<String, dynamic>.from(decodedRaw);
     final errors = decoded['errors'] as List<dynamic>?;
     if (errors != null && errors.isNotEmpty) {
-      final message = (errors.first as Map<String, dynamic>)['message'];
+      final first = errors.first;
+      final message = first is Map ? first['message'] : first;
       throw AniListException(message?.toString() ?? 'AniList GraphQL error.');
     }
 
     final pageData = decoded['data']?['Page'] as Map<String, dynamic>?;
     final rawMedia = pageData?['media'] as List<dynamic>? ?? const [];
 
-    return rawMedia.map((raw) {
-      final item = MediaItem.fromAniListJson(raw as Map<String, dynamic>);
+    return rawMedia.whereType<Map>().map((raw) {
+      final item = MediaItem.fromAniListJson(Map<String, dynamic>.from(raw));
       final cleanedSynopsis = item.synopsis == null
           ? null
           : TextUtils.cleanHtmlText(item.synopsis!);
@@ -324,4 +545,8 @@ class AniListException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class AniListRateLimitException extends AniListException {
+  const AniListRateLimitException(super.message);
 }

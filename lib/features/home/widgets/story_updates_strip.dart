@@ -48,9 +48,12 @@ class StoryUpdatesStrip extends StatelessWidget {
             colors: colors,
           )
         else
-          SizedBox(
-            height: 102,
-            child: ListView.separated(
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 102, maxHeight: 132),
+            child: SizedBox(
+              height: (102 * MediaQuery.textScalerOf(context).scale(1.0))
+                  .clamp(102.0, 132.0),
+              child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 18),
               itemCount: bundles.length,
@@ -66,6 +69,7 @@ class StoryUpdatesStrip extends StatelessWidget {
                     false;
 
                 return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: () => StoryViewerScreen.open(
                     context,
                     bundles: bundles,
@@ -158,6 +162,7 @@ class StoryUpdatesStrip extends StatelessWidget {
                   ),
                 );
               },
+              ),
             ),
           ),
       ],

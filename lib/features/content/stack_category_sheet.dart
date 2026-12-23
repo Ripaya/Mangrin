@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
+import '../../core/utils/network_error_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
+import '../../data/services/history_service.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/tracking_sync_service.dart';
@@ -165,24 +169,29 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
         anilistAuth: widget.anilistAuth,
         targetService: target,
       );
+      unawaited(
+        HistoryService.shared.recordTracked(
+          widget.media,
+          statusLabel: status.label,
+          incognito: widget.prefs?.incognitoMode ?? false,
+        ),
+      );
       if (!mounted) return;
       setState(() => _saving = false);
       if (result.hasError && result.error != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(result.error!)),
-        );
+        showMangrinSnackBar(context, result.error!, isError: true);
       }
       Navigator.of(context).pop(status);
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      final text = e.toString();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            text.startsWith('Exception: ') ? text.substring(11) : text,
-          ),
+      showMangrinSnackBar(
+        context,
+        friendlyErrorMessage(
+          e,
+          fallback: 'Could not update status. Please try again.',
         ),
+        isError: true,
       );
     }
   }
@@ -223,7 +232,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
             decoration: BoxDecoration(
@@ -301,7 +310,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'Category',
+                        'Status',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,

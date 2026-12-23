@@ -10,6 +10,7 @@ class MangrinBridgeNetwork {
     String? userAgent,
     http.Client? client,
   })  : _userAgent = userAgent ?? defaultBrowserUserAgent,
+        _customClient = client != null,
         _httpClient = client ?? _createClient(userAgent ?? defaultBrowserUserAgent);
 
   static final MangrinBridgeNetwork shared = MangrinBridgeNetwork();
@@ -20,11 +21,25 @@ class MangrinBridgeNetwork {
 
   static const Duration _connectTimeout = Duration(seconds: 20);
 
-  final String _userAgent;
-  final http.Client _httpClient;
+  String _userAgent;
+  final bool _customClient;
+  http.Client _httpClient;
 
   String get userAgent => _userAgent;
   http.Client get httpClient => _httpClient;
+
+  /// Updates the active User-Agent so subsequent HTTP requests match the exact
+  /// native WebView User-Agent returned after site/challenge verification.
+  void setUserAgent(String userAgent) {
+    final trimmed = userAgent.trim();
+    if (trimmed.isEmpty || trimmed == _userAgent) return;
+    _userAgent = trimmed;
+    if (!_customClient) {
+      final previous = _httpClient;
+      _httpClient = _createClient(_userAgent);
+      previous.close();
+    }
+  }
 
   static IOClient _createClient(String userAgent) {
     final inner = HttpClient()

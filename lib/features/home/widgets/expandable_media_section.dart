@@ -34,6 +34,16 @@ class ExpandableMediaSection extends StatefulWidget {
 class _ExpandableMediaSectionState extends State<ExpandableMediaSection> {
   bool _expanded = false;
 
+  int get _effectiveInitialCount {
+    final cols = widget.gridColumns.clamp(2, 4);
+    return switch (widget.layout) {
+      ContentViewLayout.cards => 3,
+      ContentViewLayout.list => widget.initialCount.clamp(4, 6),
+      ContentViewLayout.grid || ContentViewLayout.coverOnlyGrid => cols * 2,
+      ContentViewLayout.compactGrid => (cols + 1).clamp(3, 5) * 2,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
@@ -41,10 +51,11 @@ class _ExpandableMediaSectionState extends State<ExpandableMediaSection> {
       return const SizedBox.shrink();
     }
 
-    final canExpand = widget.items.length > widget.initialCount;
+    final initial = _effectiveInitialCount;
+    final canExpand = widget.items.length > initial;
     final visibleItems = _expanded
         ? widget.items
-        : widget.items.take(widget.initialCount).toList();
+        : widget.items.take(initial).toList();
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),

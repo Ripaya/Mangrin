@@ -63,7 +63,24 @@ class BinaryBackupCodec {
       throw const FormatException('Backup checksum mismatch.');
     }
 
-    final decompressed = zlib.decode(compressed);
+    const maxDecompressedBytes = 32 * 1024 * 1024;
+    final builder = BytesBuilder(copy: false);
+    final sink = ByteConversionSink.withCallback((bytes) {
+      if (builder.length + bytes.length > maxDecompressedBytes) {
+        throw const FormatException('Backup exceeds maximum allowed size.');
+      }
+      builder.add(bytes);
+    });
+    final decoder = zlib.decoder.startChunkedConversion(sink);
+    const chunkSize = 16 * 1024;
+    for (var offset = 0; offset < compressed.length; offset += chunkSize) {
+      final end = offset + chunkSize < compressed.length
+          ? offset + chunkSize
+          : compressed.length;
+      decoder.add(compressed.sublist(offset, end));
+    }
+    decoder.close();
+    final decompressed = builder.takeBytes();
     final decoded = jsonDecode(utf8.decode(decompressed));
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Invalid backup payload.');

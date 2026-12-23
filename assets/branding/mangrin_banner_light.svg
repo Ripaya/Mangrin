@@ -1,47 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480">
   <rect width="1200" height="480" fill="#FFFFFF"/>
-
-  <!-- Editorial manga frame lines in #98938B -->
-  <line x1="64" y1="62" x2="1136" y2="62" stroke="#98938B" stroke-width="1.5" opacity="0.35"/>
-  <line x1="64" y1="418" x2="1136" y2="418" stroke="#98938B" stroke-width="1.5" opacity="0.35"/>
-
-  <!-- Dynamic angled #BED050 editorial divider -->
-  <polygon points="435,108 451,108 405,372 389,372" fill="#BED050"/>
-
-  <!-- Left Emblem: Tilted 30° Anime Smile Mark -->
-  <g transform="translate(65, 36) scale(3.75)">
-    <g transform="rotate(-30 54 54)">
-      <path d="M 30.5 60.5 C 38.0 70.5, 47.0 74.8, 54.0 75.6 C 63.5 74.5, 73.5 66.5, 77.5 52.5 C 72.5 65.0, 62.5 71.8, 54.0 72.8 C 46.5 72.0, 37.5 67.5, 30.5 60.5 Z"
-            fill="#98938B" opacity="0.90"/>
-      <path d="M 52.4 35.8 L 56.6 38.8 L 52.8 39.8 Z" fill="#98938B"/>
-      <path d="M 27.5 41.0 C 29.0 34.5, 34.5 29.5, 41.5 27.2 C 35.8 30.8, 31.5 35.8, 29.5 42.2 Z"
-            fill="#98938B" opacity="0.72"/>
-      <path d="M 31.5 50.0 Q 54 53.2 76.5 48.0 Q 68.5 59.5 54 60.2 Q 39.5 59.5 31.5 50.0 Z"
-            fill="#FFFFFF"/>
-      <path d="M 31.5 50.0 Q 54 53.2 76.5 48.0 Q 72.0 51.8 68.0 52.0 L 65.8 56.0 L 63.6 52.2 Q 54 54.6 40.5 52.4 Q 35.0 51.8 31.5 50.0 Z"
-            fill="#98938B" opacity="0.62"/>
-      <path d="M 33.5 51.4 Q 42.0 59.4 54.0 60.2 Q 66.0 59.4 74.5 49.4"
-            fill="none" stroke="#98938B" stroke-width="0.9" opacity="0.45"/>
-      <path d="M 26.2 50.2 C 33.2 48.8, 41.0 42.0, 47.6 42.0 C 51.0 42.0, 52.6 44.0, 54.0 44.5 C 55.4 44.0, 57.0 41.8, 60.4 41.6 C 67.0 41.4, 74.8 47.2, 81.8 46.6 C 75.8 50.6, 67.0 52.6, 54.0 53.0 C 41.0 52.6, 32.0 51.2, 26.2 50.2 Z"
-            fill="#E00001"/>
-      <path d="M 33.0 52.2 C 40.2 59.4, 47.2 60.2, 54.0 60.2 C 60.8 60.2, 67.8 58.8, 75.0 50.6 C 71.2 63.4, 63.2 68.4, 54.0 68.4 C 44.8 68.4, 36.8 63.6, 33.0 52.2 Z"
-            fill="#E00001"/>
-      <path d="M 45.2 63.4 Q 54.0 65.4 62.8 63.0 Q 54.0 63.8 45.2 63.4 Z"
-            fill="#FFFFFF" opacity="0.95"/>
-      <path d="M 24.8 50.6 L 28.0 49.6 L 27.6 51.0 Z" fill="#E00001"/>
-      <path d="M 83.2 45.6 L 79.8 46.8 L 80.5 48.0 Z" fill="#E00001"/>
-      <path d="M 73.8 31.8 Q 74.4 36.2 78.8 36.8 Q 74.4 37.4 73.8 41.8 Q 73.2 37.4 68.8 36.8 Q 73.2 36.2 73.8 31.8 Z"
-            fill="#BED050"/>
-      <circle cx="79.5" cy="41.2" r="1.3" fill="#BED050"/>
+  <rect x="44" y="44" width="1112" height="392" rx="36" fill="#F5F4F2" stroke="#98938B" stroke-opacity="0.22" stroke-width="2"/>
+  <polygon points="418,110 434,110 390,370 374,370" fill="#BED050"/>
+  <g transform="translate(40, 26) scale(4.0)">
+    <g transform="rotate(-6 54 54)">
+      <path fill="#98938B" fill-rule="evenodd" opacity="0.40" transform="translate(2.8 2.6)" d="M 33.5 31.0 C 37.5 29.5 45.2 35.8 54.0 39.2 C 62.8 35.8 70.5 29.5 74.5 31.0 C 80.2 33.0 81.0 42.5 81.0 54.5 C 81.0 69.2 70.8 79.2 54.0 79.2 C 47.6 79.2 42.2 77.8 38.0 75.4 L 31.4 79.8 C 30.4 80.4 29.6 79.6 30.1 78.4 L 33.1 71.2 C 29.0 66.2 27.0 60.5 27.0 54.5 C 27.0 42.5 27.8 33.0 33.5 31.0 Z M 34.4 52.6 Q 51.2 58.6 68.0 50.2 Q 65.8 66.6 51.2 67.6 Q 37.0 66.6 34.4 52.6 Z"/>
+      <path fill="#E00001" fill-rule="evenodd" d="
+        M 33.5 30.0 C 37.5 28.5 45.2 34.8 54.0 38.2 C 62.8 34.8 70.5 28.5 74.5 30.0
+        C 80.2 32.0 81.0 41.5 81.0 53.5 C 81.0 68.2 70.8 78.2 54.0 78.2
+        C 47.6 78.2 42.2 76.8 38.0 74.4 L 31.4 78.8 C 30.4 79.4 29.6 78.6 30.1 77.4
+        L 33.1 70.2 C 29.0 65.2 27.0 59.5 27.0 53.5 C 27.0 41.5 27.8 32.0 33.5 30.0 Z
+        M 37.2 55.2 Q 54.0 61.2 70.8 52.8 Q 68.6 69.2 54.0 70.2 Q 39.8 69.2 37.2 55.2 Z
+      "/>
+      <path d="M 61.6 56.2 L 66.2 54.4 L 64.0 62.2 Z" fill="#E00001"/>
+      <path d="M 38.2 46.8 Q 43.2 42.2 48.2 46.8" fill="none" stroke="#FFFFFF" stroke-width="2.9" stroke-linecap="round"/>
+      <path d="M 67.5 39.2 Q 68.4 45.0 74.2 45.9 Q 68.4 46.8 67.5 52.6 Q 66.6 46.8 60.8 45.9 Q 66.6 45.0 67.5 39.2 Z" fill="#BED050"/>
+      <circle cx="73.8" cy="39.4" r="1.7" fill="#BED050"/>
     </g>
   </g>
-
-  <!-- Brand Typography with generous right margin -->
-  <g transform="translate(486, 208)">
-    <text x="0" y="0" font-family="sans-serif" font-weight="800" font-size="94" letter-spacing="-3" fill="#000000">MAN<tspan fill="#E00001">GRIN</tspan></text>
-    <text x="4" y="50" font-family="sans-serif" font-weight="600" font-size="20" letter-spacing="3.2" fill="#98938B">MANGA • MANHWA • WEBTOONS • COMICS</text>
-    <rect x="4" y="78" width="126" height="6" rx="3" fill="#E00001"/>
-    <rect x="140" y="78" width="44" height="6" rx="3" fill="#BED050"/>
-    <rect x="194" y="78" width="22" height="6" rx="3" fill="#98938B"/>
+  <g transform="translate(476, 224)">
+    <text x="0" y="0" font-family="Nunito, sans-serif" font-weight="800" font-size="130" letter-spacing="-4.5" fill="#E00001">mang<tspan fill="#000000">rin</tspan></text>
+    <path d="M 274 44 Q 299 56 324 44 T 374 44 T 424 44 T 474 44 T 524 44 T 574 44" fill="none" stroke="#BED050" stroke-width="8.5" stroke-linecap="round"/>
+    <text x="6" y="96" font-family="Nunito, sans-serif" font-weight="700" font-size="22" letter-spacing="3.5" fill="#635F58">MANGA • MANHWA • WEBTOONS • COMICS</text>
   </g>
 </svg>

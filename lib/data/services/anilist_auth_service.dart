@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/utils/network_error_utils.dart';
 import '../models/media_item.dart';
 import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
@@ -25,9 +26,9 @@ class AniListAuthService extends ChangeNotifier {
     RequestEngine? engine,
     WebAuthLauncher? authLauncher,
     this._prefs,
-  })  : _client = client ?? http.Client(),
-        _engine = engine ?? RequestEngine.shared,
-        _authLauncher = authLauncher ?? _defaultLauncher;
+  }) : _client = client ?? http.Client(),
+       _engine = engine ?? RequestEngine.shared,
+       _authLauncher = authLauncher ?? _defaultLauncher;
 
   static Future<String> _defaultLauncher({
     required String url,
@@ -92,21 +93,21 @@ class AniListAuthService extends ChangeNotifier {
 
   /// Maximum value of the user's configured AniList rating scale.
   double get ratingScaleMax => switch (_scoreFormat) {
-        'POINT_100' => 100,
-        'POINT_5' => 5,
-        'POINT_3' => 3,
-        _ => 10,
-      };
+    'POINT_100' => 100,
+    'POINT_5' => 5,
+    'POINT_3' => 3,
+    _ => 10,
+  };
 
   /// Slider increment on the configured rating scale. Ratings are stored
   /// canonically on a 0-10 scale across Mangrin.
   double get ratingScaleStep => switch (_scoreFormat) {
-        'POINT_100' => 1,
-        'POINT_5' => 0.5,
-        'POINT_3' => 1,
-        'POINT_10' => 1,
-        _ => 0.1,
-      };
+    'POINT_100' => 1,
+    'POINT_5' => 0.5,
+    'POINT_3' => 1,
+    'POINT_10' => 1,
+    _ => 0.1,
+  };
 
   /// Slider divisions for the configured rating scale.
   int get ratingScaleDivisions =>
@@ -118,11 +119,12 @@ class AniListAuthService extends ChangeNotifier {
     return switch (_scoreFormat) {
       'POINT_100' => (clamped * 10).clamp(0, 100),
       'POINT_5' => clamped / 2,
-      'POINT_3' => clamped < 4.75
-          ? 1
-          : clamped < 7.25
-              ? 2
-              : 3,
+      'POINT_3' =>
+        clamped < 4.75
+            ? 1
+            : clamped < 7.25
+            ? 2
+            : 3,
       _ => clamped,
     };
   }
@@ -134,10 +136,10 @@ class AniListAuthService extends ChangeNotifier {
       'POINT_100' => clamped / 10,
       'POINT_5' => clamped * 2,
       'POINT_3' => switch (clamped.round().clamp(1, 3)) {
-          1 => 3.5,
-          2 => 6.0,
-          _ => 8.5,
-        },
+        1 => 3.5,
+        2 => 6.0,
+        _ => 8.5,
+      },
       _ => clamped,
     };
   }
@@ -204,12 +206,9 @@ class AniListAuthService extends ChangeNotifier {
         );
       }
       _clientId = cid;
-      final authUri = Uri.parse(AppConstants.anilistAuthUrl).replace(
-        queryParameters: {
-          'client_id': cid,
-          'response_type': 'token',
-        },
-      );
+      final authUri = Uri.parse(
+        AppConstants.anilistAuthUrl,
+      ).replace(queryParameters: {'client_id': cid, 'response_type': 'token'});
       final resultUrl = await _authLauncher(
         url: authUri.toString(),
         callbackUrlScheme: AppConstants.anilistRedirectScheme,
@@ -217,11 +216,13 @@ class AniListAuthService extends ChangeNotifier {
       final parsed = Uri.parse(resultUrl);
       final fragmentParams = Uri.splitQueryString(parsed.fragment);
       final token =
-          fragmentParams['access_token'] ?? parsed.queryParameters['access_token'];
+          fragmentParams['access_token'] ??
+          parsed.queryParameters['access_token'];
       if (token == null || token.isEmpty) {
         throw const FormatException('AniList did not return an access token.');
       }
-      final expiresSec = int.tryParse(
+      final expiresSec =
+          int.tryParse(
             fragmentParams['expires_in'] ??
                 parsed.queryParameters['expires_in'] ??
                 '',
@@ -251,7 +252,10 @@ class AniListAuthService extends ChangeNotifier {
   }
 
   /// Allows direct token sign-in without any third-party OAuth mediator.
-  Future<bool> logInWithToken(String rawToken, {int expiresInSeconds = 31536000}) async {
+  Future<bool> logInWithToken(
+    String rawToken, {
+    int expiresInSeconds = 31536000,
+  }) async {
     final token = rawToken.trim();
     if (token.isEmpty) {
       _lastError = 'Access token cannot be empty.';
@@ -347,15 +351,15 @@ class AniListAuthService extends ChangeNotifier {
     _viewerId = (viewer['id'] as num?)?.toInt();
     _viewerName = viewer['name'] as String?;
     final avatar = viewer['avatar'];
-    final avatarMap =
-        avatar is Map ? Map<String, dynamic>.from(avatar) : const <String, dynamic>{};
+    final avatarMap = avatar is Map
+        ? Map<String, dynamic>.from(avatar)
+        : const <String, dynamic>{};
     _avatarUrl = (avatarMap['large'] ?? avatarMap['medium']) as String?;
     _bannerUrl = viewer['bannerImage'] as String?;
 
     final options = viewer['options'];
     if (options is Map) {
-      _titleLanguage =
-          (options['titleLanguage'] as String?) ?? _titleLanguage;
+      _titleLanguage = (options['titleLanguage'] as String?) ?? _titleLanguage;
       _displayAdultContent =
           (options['displayAdultContent'] as bool?) ?? _displayAdultContent;
     }
@@ -446,8 +450,8 @@ class AniListAuthService extends ChangeNotifier {
     if (error != null) throw Exception(error);
     final data = rawDecoded['data'];
     final collection = data is Map ? data['MediaListCollection'] : null;
-    final lists = (collection is Map ? collection['lists'] : null)
-            as List<dynamic>? ??
+    final lists =
+        (collection is Map ? collection['lists'] : null) as List<dynamic>? ??
         const [];
     var imported = 0;
 
@@ -489,10 +493,7 @@ class AniListAuthService extends ChangeNotifier {
           // Importing AniList state must never clobber local progress/fields.
           await library.upsertEntry(
             existing.copyWith(
-              trackerStates: {
-                ...existing.trackerStates,
-                'AniList': aniState,
-              },
+              trackerStates: {...existing.trackerStates, 'AniList': aniState},
             ),
           );
         } else {
@@ -514,10 +515,7 @@ class AniListAuthService extends ChangeNotifier {
               clearEndDate: endDate == null,
               notes: notes,
               isHidden: hidden,
-              trackerStates: {
-                ...tracked.trackerStates,
-                'AniList': aniState,
-              },
+              trackerStates: {...tracked.trackerStates, 'AniList': aniState},
             ),
           );
         }
@@ -771,8 +769,10 @@ class AniListAuthService extends ChangeNotifier {
   }
 
   String _describeError(Object e) {
-    final text = e.toString();
-    return text.startsWith('Exception: ') ? text.substring(11) : text;
+    return friendlyErrorMessage(
+      e,
+      fallback: 'AniList request failed. Check your connection and try again.',
+    );
   }
 
   DateTime? _parseFuzzyDate(dynamic raw) {
@@ -791,10 +791,10 @@ class AniListAuthService extends ChangeNotifier {
   }
 
   Map<String, int> _toFuzzyDate(DateTime dt) => {
-        'year': dt.year,
-        'month': dt.month,
-        'day': dt.day,
-      };
+    'year': dt.year,
+    'month': dt.month,
+    'day': dt.day,
+  };
 
   String _toAniListStatus(ReadingStatus status, {int rereads = 0}) {
     if (status == ReadingStatus.reading && rereads > 0) return 'REPEATING';
@@ -921,8 +921,9 @@ class AniListAuthService extends ChangeNotifier {
         : 'POINT_10_DECIMAL';
     const validTitleLanguages = {'ROMAJI', 'ENGLISH', 'NATIVE'};
     final rawLang = str(json['titleLanguage']);
-    _titleLanguage =
-        validTitleLanguages.contains(rawLang) ? rawLang! : 'ROMAJI';
+    _titleLanguage = validTitleLanguages.contains(rawLang)
+        ? rawLang!
+        : 'ROMAJI';
     _autoUpdateProgress = boolean(json['autoUpdateProgress']) ?? true;
     _autoMarkCompleted = boolean(json['autoMarkCompleted']) ?? true;
     _defaultStatus = ReadingStatus.fromKey(str(json['defaultStatus']));

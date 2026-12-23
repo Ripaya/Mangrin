@@ -9,6 +9,7 @@ import '../models/media_item.dart';
 import '../models/publishing_status.dart';
 import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
+import '../services/stack_content_cache.dart';
 
 /// Local-first reading tracker repository persisted via SharedPreferences.
 class LibraryRepository extends ChangeNotifier {
@@ -20,12 +21,19 @@ class LibraryRepository extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   bool _isLoaded = false;
 
-  List<TrackedEntry> get entries => List.unmodifiable(_entries);
+  /// All titles saved to the user's Stack (`inStack == true`).
+  List<TrackedEntry> get entries =>
+      List.unmodifiable(_entries.where((e) => e.inStack));
+
+  /// Every stored record including non-Stack control states (source overrides,
+  /// language, scanlator, downloads, read history, notes, etc.).
+  List<TrackedEntry> get allRecords => List.unmodifiable(_entries);
+
   List<String> get customCategories => List.unmodifiable(_customCategories);
   ThemeMode get themeMode => _themeMode;
   bool get isLoaded => _isLoaded;
 
-  List<TrackedEntry> get releasingEntries => _entries
+  List<TrackedEntry> get releasingEntries => entries
       .where(
         (e) =>
             e.media.publishingStatus == PublishingStatus.releasing &&
@@ -36,7 +44,7 @@ class LibraryRepository extends ChangeNotifier {
 
   List<String> get allCustomTags {
     final set = <String>{'Pile', ..._customCategories};
-    for (final entry in _entries) {
+    for (final entry in entries) {
       set.addAll(entry.customTags);
     }
     final list = set.toList()..sort();
@@ -99,7 +107,18 @@ class LibraryRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Returns the Stack entry for [mediaId], or `null` if it is not in Stack.
   TrackedEntry? entryFor(String mediaId) {
+    for (final entry in _entries) {
+      if (entry.id == mediaId && entry.inStack) return entry;
+    }
+    return null;
+  }
+
+  /// Returns the persisted record (Stack entry OR non-Stack control state) for
+  /// [mediaId], so source/language/scanlator/downloads/read tracking work for
+  /// every title without forcing it into Stack.
+  TrackedEntry? stateFor(String mediaId) {
     for (final entry in _entries) {
       if (entry.id == mediaId) return entry;
     }
@@ -109,8 +128,9 @@ class LibraryRepository extends ChangeNotifier {
   bool isTracked(String mediaId) => entryFor(mediaId) != null;
 
   int countForStatus(ReadingStatus? status) {
-    if (status == null) return _entries.length;
-    return _entries.where((e) => e.status == status).length;
+    final stack = entries;
+    if (status == null) return stack.length;
+    return stack.where((e) => e.status == status).length;
   }
 
   Future<void> addCustomCategory(String name) async {
@@ -142,7 +162,7 @@ class LibraryRepository extends ChangeNotifier {
   }
 
   int countForCustomTag(String tag) =>
-      _entries.where((e) => e.customTags.contains(tag)).length;
+      entries.where((e) => e.customTags.contains(tag)).length;
 
   Future<void> cycleThemeMode(Brightness platformBrightness) async {
     final isCurrentlyDark = _themeMode == ThemeMode.dark ||
@@ -153,27 +173,88 @@ class LibraryRepository extends ChangeNotifier {
     await _persistTheme();
   }
 
+  /// Ensures a record exists for [media] without adding it to Stack unless
+  /// [inStack] is `true`. Existing records keep their current `inStack` flag.
+  Future<TrackedEntry> ensureState(
+    MediaItem media, {
+    ReadingStatus status = ReadingStatus.planToRead,
+    num chaptersRead = 0,
+  }) async {
+    final existing = stateFor(media.id);
+    if (existing != null) return existing;
+    final record = TrackedEntry(
+      media: media,
+      status: status,
+      chaptersRead: chaptersRead.toDouble(),
+      updatedAt: DateTime.now(),
+      inStack: false,
+      chapterReadWatermark: 0,
+    );
+    _entries = [record, ..._entries];
+    notifyListeners();
+    await _persistLibrary();
+    return record;
+  }
+
   Future<TrackedEntry> trackMedia(
     MediaItem media, {
     ReadingStatus status = ReadingStatus.reading,
     num chaptersRead = 0,
     List<String> customTags = const [],
   }) async {
-    final existing = entryFor(media.id);
-    if (existing != null) return existing;
+    final existing = stateFor(media.id);
+    if (existing != null) {
+      if (existing.inStack) return existing;
+      final promoted = existing.copyWith(
+        media: media,
+        inStack: true,
+        status: status,
+        chaptersRead: chaptersRead > existing.chaptersRead
+            ? chaptersRead.toDouble()
+            : existing.chaptersRead,
+        customTags: customTags.isNotEmpty ? customTags : existing.customTags,
+        addedAt: existing.addedAt ?? DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      await upsertEntry(promoted);
+      return promoted;
+    }
 
     final entry = TrackedEntry(
       media: media,
       status: status,
       chaptersRead: chaptersRead.toDouble(),
+      chapterReadWatermark: chaptersRead.toDouble(),
       updatedAt: DateTime.now(),
       addedAt: DateTime.now(),
+      inStack: true,
       customTags: customTags,
     );
     _entries = [entry, ..._entries];
     notifyListeners();
     await _persistLibrary();
     return entry;
+  }
+
+  /// Persists control state (source, language, scanlator, downloads, read keys,
+  /// notes, etc.) while preserving the record's existing `inStack` status.
+  Future<void> upsertControlState(TrackedEntry entry) async {
+    final existing = stateFor(entry.id);
+    final updated = entry.copyWith(
+      inStack: existing?.inStack ?? entry.inStack,
+      updatedAt: DateTime.now(),
+    );
+    final index = _entries.indexWhere((e) => e.id == updated.id);
+    if (index >= 0) {
+      final copy = [..._entries];
+      copy[index] = updated;
+      _entries = copy;
+    } else {
+      _entries = [updated, ..._entries];
+    }
+    _entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    notifyListeners();
+    await _persistLibrary();
   }
 
   Future<void> upsertEntry(TrackedEntry entry) async {
@@ -231,6 +312,46 @@ class LibraryRepository extends ChangeNotifier {
     _entries = _entries.where((e) => e.id != mediaId).toList();
     notifyListeners();
     await _persistLibrary();
+    await StackContentCache.shared.remove(mediaId);
+  }
+
+  /// Removes [mediaId] from the Stack while optionally preserving its local
+  /// source/language/scanlator/read/download state (`inStack: false`).
+  Future<void> removeFromStack(
+    String mediaId, {
+    bool keepControlState = true,
+  }) async {
+    final existing = stateFor(mediaId);
+    if (existing == null) return;
+    if (!keepControlState) {
+      await removeEntry(mediaId);
+      return;
+    }
+    final hasState = existing.readChapterKeys.isNotEmpty ||
+        existing.unreadChapterKeys.isNotEmpty ||
+        existing.downloadedChapterKeys.isNotEmpty ||
+        existing.bookmarkedChapterKeys.isNotEmpty ||
+        existing.preferredLanguage != null ||
+        existing.preferredScanlator != null ||
+        existing.stickToScanlator ||
+        existing.matchedSourceId != null ||
+        existing.perSeriesReaderSettings != null ||
+        existing.trackerStates.isNotEmpty ||
+        existing.rating != null ||
+        existing.notes.trim().isNotEmpty ||
+        existing.rereads > 0;
+    if (!hasState) {
+      await removeEntry(mediaId);
+      return;
+    }
+    final copy = [..._entries];
+    final idx = copy.indexWhere((e) => e.id == mediaId);
+    if (idx >= 0) {
+      copy[idx] = existing.copyWith(inStack: false, updatedAt: DateTime.now());
+      _entries = copy;
+      notifyListeners();
+      await _persistLibrary();
+    }
   }
 
   Future<void> renameCustomCategory(String oldName, String newName) async {
@@ -308,6 +429,9 @@ class LibraryRepository extends ChangeNotifier {
     _entries = _entries.where((e) => !mediaIds.contains(e.id)).toList();
     notifyListeners();
     await _persistLibrary();
+    for (final id in mediaIds) {
+      await StackContentCache.shared.remove(id);
+    }
   }
 
   Future<void> replaceAllData({

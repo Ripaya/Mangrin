@@ -1,11 +1,11 @@
-/// Application-wide constants for Mangrin `0.1.3-alpha`.
+/// Application-wide constants for Mangrin `0.3.0-beta`.
 class AppConstants {
   const AppConstants._();
 
   static const String appName = 'Mangrin';
   static const String appId = 'manga.grin';
-  static const String appVersion = '0.1.3-alpha';
-  static const String userAgent = 'Mangrin/0.1.3-alpha (Android; Flutter)';
+  static const String appVersion = '0.3.0-beta';
+  static const String userAgent = 'Mangrin/0.3.0-beta (Android; Flutter)';
 
   static const String anilistGraphqlUrl = 'https://graphql.anilist.co';
   static const String anilistAuthUrl =
@@ -17,12 +17,15 @@ class AppConstants {
   static const String malNewsRssUrl = 'https://myanimelist.net/rss/news.xml';
   static const String malFeaturedRssUrl =
       'https://myanimelist.net/rss/featured.xml';
+  static const String malTopMangaUrl = 'https://myanimelist.net/topmanga.php';
+  static const String malSearchPrefixUrl =
+      'https://myanimelist.net/search/prefix.json';
 
   // Google Drive single-file Mahomi bundle (public Viewer share link).
   static const String mahomiBundleDriveFileId =
       '1zRJ99nWT2T4hpbkJnJwyw9gSMPzJkWB8';
   static const String mahomiBundleResourceKey = '';
-  static const Duration mahomiBundleCheckInterval = Duration(minutes: 15);
+  static const Duration mahomiBundleCheckInterval = Duration(minutes: 2);
 
   static const String libraryStorageKey = 'mangrin_library_v1';
   static const String libraryRecoveryKey = 'mangrin_library_recovery_v1';
@@ -32,9 +35,13 @@ class AppConstants {
   static const String settingsStorageKey = 'mangrin_settings_v1';
   static const String homeCacheStorageKey = 'mangrin_home_cache_v1';
   static const String newsCacheStorageKey = 'mangrin_news_cache_v1';
+  static const String newsCacheUpdatedAtKey =
+      'mangrin_news_cache_updated_at_v1';
   static const String anilistAuthStorageKey = 'mangrin_anilist_auth_v1';
   static const String seenStoriesStorageKey = 'mangrin_seen_stories_v1';
   static const String genresCacheStorageKey = 'mangrin_genres_tags_v1';
   static const String extensionSettingsKey = 'mangrin_ext_settings_v1';
   static const String updateEventsStorageKey = 'mangrin_update_events_v1';
+  static const String historyStorageKey = 'mangrin_history_v1';
+  static const String trailerCacheStorageKey = 'mangrin_trailer_cache_v1';
 }

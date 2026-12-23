@@ -118,8 +118,11 @@ class _RankingsScreenState extends State<RankingsScreen> {
     return list;
   }
 
+  double? _holdStartY;
+
   void _startEdgeHold(bool isRight, double dy, double screenHeight) {
     _holdTimer?.cancel();
+    _holdStartY = dy;
     _holdTimer = Timer(const Duration(milliseconds: 1200), () {
       if (!mounted) return;
       HapticFeedback.mediumImpact();
@@ -132,12 +135,22 @@ class _RankingsScreenState extends State<RankingsScreen> {
   }
 
   void _updateSliderPosition(double dy, double screenHeight) {
-    if (!_sliderActive || !_scrollController.hasClients) return;
+    if (!_sliderActive) {
+      if (_holdStartY != null && (dy - _holdStartY!).abs() > 10) {
+        _holdTimer?.cancel();
+        _holdStartY = null;
+      }
+      return;
+    }
+    if (!_scrollController.hasClients) return;
+    final entriesCount = _indexedItems.length;
+    if (entriesCount == 0) return;
     final topPad = MediaQuery.paddingOf(context).top + 90;
     const bottomPad = 60.0;
     final usable = (screenHeight - topPad - bottomPad).clamp(120.0, 900.0);
     final fraction = ((dy - topPad) / usable).clamp(0.0, 1.0);
-    final targetRank = (1 + fraction * 49).round().clamp(1, widget.top50.length);
+    final span = (entriesCount - 1).clamp(1, entriesCount);
+    final targetRank = (1 + fraction * span).round().clamp(1, entriesCount);
 
     setState(() => _sliderRank = targetRank);
 
@@ -147,6 +160,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
 
   void _endEdgeHold() {
     _holdTimer?.cancel();
+    _holdStartY = null;
     if (_sliderActive) {
       setState(() => _sliderActive = false);
     }
@@ -191,6 +205,25 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     contrastSuffix: 'ings',
                     underlineFromPrefix: 'Ran',
                     wordmarkKey: const ValueKey('rankings_wordmark'),
+                    trailingActions: [
+                      Material(
+                        color: colors.background,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          onTap: () => Navigator.of(context).maybePop(),
+                          customBorder: const CircleBorder(),
+                          child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Icon(
+                              Icons.arrow_back_rounded,
+                              size: 22,
+                              color: colors.onBackground,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   if (top3.isNotEmpty)
                     SliverToBoxAdapter(
@@ -288,7 +321,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(999),
                           child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,

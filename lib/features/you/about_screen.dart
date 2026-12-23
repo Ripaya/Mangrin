@@ -27,21 +27,22 @@ class _AboutScreenState extends State<AboutScreen> {
 
   static const String _appId = AppConstants.appId;
   static const String _description =
-      'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery and MyAnimeList RSS news.';
+      'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery, MyAnimeList RSS news, Mahomi chapter sources, and a gesture-driven reader.';
   static const List<String> _changelogItems = [
-    'Smooth route transitions & morphing Content View header',
-    'Rate-limited AniList/MAL request engine & dominant-color posters',
-    'AniList metadata diff updates (no noisy app-action alerts)',
-    'Stack category capsule, You deep search, and binary .mgb backup',
+    'Mahomi source module with automatic bundle updates & WebView verification',
+    'History timeline with visited, read, and tracked events',
+    'Three-mode app backgrounds, readers settings, trailers, and downloads',
+    'Refreshed Manga-M Grin brand icon, banners, and monochrome icon',
   ];
-  static const String _devName = 'Ripaya';
-  static const String _githubUser = 'Ripaya';
+  static const String _mahomiModuleTitle = 'Mahomi Module';
+  static const String _mahomiModuleDescription =
+      'Integrated chapter source module with automatic source selection, WebView session verification, and optional manual source overrides.';
 
   @override
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'App', 'Changelog', 'Developer'],
+      filterOptions: const ['All', 'App', 'Changelog', 'Mahomi'],
       sortOptions: const ['Default', 'A–Z'],
     );
   }
@@ -118,16 +119,9 @@ class _AboutScreenState extends State<AboutScreen> {
               copyable: false,
             ),
             (
-              section: 'Developer',
-              title: 'Developer',
-              value: '$_devName • GitHub: $_githubUser (repository coming soon)',
-              copyable: false,
-            ),
-            (
-              section: 'Developer',
-              title: 'Support & Feedback',
-              value:
-                  'GitHub: github.com/$_githubUser • Feedback & error reports coming soon',
+              section: 'Mahomi',
+              title: _mahomiModuleTitle,
+              value: _mahomiModuleDescription,
               copyable: false,
             ),
           ].where((item) {
@@ -208,6 +202,16 @@ class _AboutScreenState extends State<AboutScreen> {
                         ),
                         child: Column(
                           children: [
+                            Text(
+                              'About',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.6,
+                                color: colors.secondaryInk,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
                             Container(
                               width: 88,
                               height: 88,
@@ -258,6 +262,11 @@ class _AboutScreenState extends State<AboutScreen> {
                                     bg: colors.tertiary.withValues(alpha: 0.16),
                                     fg: colors.onBackground,
                                   ),
+                                ),
+                                _InfoPill(
+                                  label: _mahomiModuleTitle,
+                                  bg: colors.secondary.withValues(alpha: 0.26),
+                                  fg: colors.onBackground,
                                 ),
                               ],
                             ),
@@ -345,7 +354,7 @@ class _AboutScreenState extends State<AboutScreen> {
                         ),
                       ),
                       const SizedBox(height: 18),
-                      // Developer & Support Card
+                      // Mahomi Module Card
                       Container(
                         padding: const EdgeInsets.all(20),
                         decoration: BoxDecoration(
@@ -361,48 +370,32 @@ class _AboutScreenState extends State<AboutScreen> {
                                   radius: 20,
                                   backgroundColor:
                                       colors.secondary.withValues(alpha: 0.28),
-                                  child: Text(
-                                    'R',
-                                    style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w800,
-                                      color: colors.onBackground,
-                                    ),
+                                  child: Icon(
+                                    Icons.auto_awesome_mosaic_outlined,
+                                    size: 20,
+                                    color: colors.onBackground,
                                   ),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        _devName,
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w800,
-                                          color: colors.onBackground,
-                                        ),
-                                      ),
-                                      Text(
-                                        'GitHub: $_githubUser',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: colors.tertiary,
-                                        ),
-                                      ),
-                                    ],
+                                  child: Text(
+                                    'Mahomi Sources',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.onBackground,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              'GitHub repository, feedback & error reports coming soon.',
+                              _mahomiModuleDescription,
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
+                                height: 1.45,
                                 color: colors.tertiary,
                               ),
                             ),

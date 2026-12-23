@@ -11,6 +11,7 @@ import '../../data/services/app_lock_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
+import '../history/history_screen.dart';
 import 'about_screen.dart';
 import 'accounts_screen.dart';
 import 'data_security_screen.dart';
@@ -61,65 +62,71 @@ class _YouTabViewState extends State<YouTabView> {
 
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (context) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(28),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colors.background.withValues(alpha: 0.92),
+            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: Material(
+              color: colors.background.withValues(alpha: 0.92),
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(28),
-                border: Border.all(
+                side: BorderSide(
                   color: colors.tertiary.withValues(alpha: 0.28),
                 ),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    leading: Icon(Icons.photo_library_rounded,
-                        color: colors.primary),
-                    title: Text(
-                      'Change Photo',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: colors.onBackground,
-                      ),
-                    ),
-                    onTap: () async {
-                      Navigator.of(context).pop();
-                      final picked = await ImagePicker().pickImage(
-                        source: ImageSource.gallery,
-                        maxWidth: 512,
-                        maxHeight: 512,
-                        imageQuality: 85,
-                      );
-                      if (picked == null) return;
-                      final bytes = await picked.readAsBytes();
-                      await widget.prefs.setProfilePicture(bytes);
-                    },
-                  ),
-                  if (hasPfp)
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     ListTile(
-                      leading: Icon(Icons.delete_outline_rounded,
+                      leading: Icon(Icons.photo_library_rounded,
                           color: colors.primary),
                       title: Text(
-                        'Remove Photo',
+                        'Change Photo',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
-                          color: colors.primary,
+                          color: colors.onBackground,
                         ),
                       ),
                       onTap: () async {
                         Navigator.of(context).pop();
-                        await widget.prefs.setProfilePicture(null);
+                        try {
+                          final picked = await ImagePicker().pickImage(
+                            source: ImageSource.gallery,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                            imageQuality: 85,
+                          );
+                          if (picked == null) return;
+                          final bytes = await picked.readAsBytes();
+                          await widget.prefs.setProfilePicture(bytes);
+                        } catch (_) {}
                       },
                     ),
-                ],
+                    if (hasPfp)
+                      ListTile(
+                        leading: Icon(Icons.delete_outline_rounded,
+                            color: colors.primary),
+                        title: Text(
+                          'Remove Photo',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: colors.primary,
+                          ),
+                        ),
+                        onTap: () async {
+                          Navigator.of(context).pop();
+                          await widget.prefs.setProfilePicture(null);
+                        },
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -139,7 +146,7 @@ class _YouTabViewState extends State<YouTabView> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(28),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
             child: Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -252,6 +259,17 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
       ),
       _YouSearchItem(
+        title: 'History',
+        section: 'History',
+        icon: Icons.history_rounded,
+        onTap: () => HistoryScreen.open(
+          context,
+          library: widget.library,
+          prefs: widget.prefs,
+          anilistAuth: _anilistAuth,
+        ),
+      ),
+      _YouSearchItem(
         title: 'Settings',
         section: 'Settings',
         icon: Icons.tune_rounded,
@@ -342,7 +360,7 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openAbout,
       ),
       _YouSearchItem(
-        title: 'Ripaya (Developer & GitHub)',
+        title: 'Mahomi Module',
         section: 'About',
         icon: Icons.info_outline_rounded,
         onTap: openAbout,
@@ -472,6 +490,19 @@ class _YouTabViewState extends State<YouTabView> {
                             onTap: () => MahomiScreen.open(
                               context,
                               prefs: widget.prefs,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _YouMenuButton(
+                            colors: colors,
+                            icon: Icons.history_rounded,
+                            title: 'History',
+                            enabled: true,
+                            onTap: () => HistoryScreen.open(
+                              context,
+                              library: widget.library,
+                              prefs: widget.prefs,
+                              anilistAuth: _anilistAuth,
                             ),
                           ),
                           const SizedBox(height: 12),

@@ -3,19 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-/// Result returned from the native in-app Cloudflare / bot challenge WebView.
-class WebViewChallengeResult {
-  const WebViewChallengeResult({
-    required this.solved,
-    this.cookies = '',
-    this.userAgent,
-  });
-
-  final bool solved;
-  final String cookies;
-  final String? userAgent;
-}
-
 /// Thin wrapper over the `manga.grin/native` Android platform channel.
 /// Gracefully degrades to safe no-ops in unit tests and non-Android hosts.
 class NativePlatformService {
@@ -26,8 +13,11 @@ class NativePlatformService {
   static const MethodChannel _channel = MethodChannel('manga.grin/native');
   static const EventChannel _volumeChannel =
       EventChannel('manga.grin/volume_keys');
+  static const EventChannel _downloadActionsChannel =
+      EventChannel('manga.grin/download_actions');
 
   Stream<String>? _volumeKeyStream;
+  Stream<String>? _downloadActionStream;
 
   bool get _isAndroid {
     try {
@@ -69,6 +59,18 @@ class NativePlatformService {
         .where((e) => e is String && (e == 'up' || e == 'down'))
         .cast<String>();
     return _volumeKeyStream!;
+  }
+
+  /// Broadcast stream emitting `'pause'`, `'resume'`, or `'cancel'` when the
+  /// user taps an action button on the background download notification.
+  Stream<String> get downloadNotificationActions {
+    if (!_isAndroid) return const Stream<String>.empty();
+    _downloadActionStream ??= _downloadActionsChannel
+        .receiveBroadcastStream()
+        .where((e) =>
+            e is String && (e == 'pause' || e == 'resume' || e == 'cancel'))
+        .cast<String>();
+    return _downloadActionStream!;
   }
 
   Future<bool> isWifiConnected() async {
@@ -149,49 +151,78 @@ class NativePlatformService {
     }
   }
 
-  Future<WebViewChallengeResult> openChallengeWebView({
-    required String url,
-    String? userAgent,
-    String title = 'Verify Connection',
+  Future<bool> showNotification({
+    required String channelId,
+    required int id,
+    required String title,
+    required String body,
+    String? groupKey,
   }) async {
-    if (!_isAndroid) {
-      return const WebViewChallengeResult(solved: false);
-    }
+    if (!_isAndroid) return false;
     try {
-      final res = await _channel.invokeMapMethod<String, dynamic>(
-        'openChallengeWebView',
-        {
-          'url': url,
-          'title': title,
-          if (userAgent != null && userAgent.isNotEmpty) 'userAgent': userAgent,
-        },
-      );
-      if (res == null) return const WebViewChallengeResult(solved: false);
-      return WebViewChallengeResult(
-        solved: res['solved'] == true,
-        cookies: res['cookies'] as String? ?? '',
-        userAgent: res['userAgent'] as String?,
-      );
+      final ok = await _channel.invokeMethod<bool>('showNotification', {
+        'channelId': channelId,
+        'id': id,
+        'title': title,
+        'body': body,
+        'groupKey': ?groupKey,
+      });
+      return ok ?? false;
     } catch (_) {
-      return const WebViewChallengeResult(solved: false);
+      return false;
     }
   }
 
-  Future<String> getCookiesForUrl(String url) async {
-    if (!_isAndroid) return '';
+  Future<bool> updateDownloadNotification({
+    required String title,
+    required String body,
+    int progress = 0,
+    int max = 0,
+    bool indeterminate = false,
+    bool paused = false,
+  }) async {
+    if (!_isAndroid) return false;
     try {
-      return await _channel
-              .invokeMethod<String>('getCookiesForUrl', {'url': url}) ??
-          '';
+      final ok = await _channel.invokeMethod<bool>('updateDownloadNotification', {
+        'title': title,
+        'body': body,
+        'progress': progress,
+        'max': max,
+        'indeterminate': indeterminate,
+        'paused': paused,
+      });
+      return ok ?? false;
     } catch (_) {
-      return '';
+      return false;
     }
   }
 
-  Future<void> clearWebViewCookies() async {
+  Future<void> cancelDownloadNotification() async {
     if (!_isAndroid) return;
     try {
-      await _channel.invokeMethod<void>('clearWebViewCookies');
+      await _channel.invokeMethod<void>('cancelDownloadNotification');
     } catch (_) {}
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!_isAndroid) return true;
+    try {
+      final ok =
+          await _channel.invokeMethod<bool>('isIgnoringBatteryOptimizations');
+      return ok ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> requestIgnoreBatteryOptimizations() async {
+    if (!_isAndroid) return false;
+    try {
+      final ok =
+          await _channel.invokeMethod<bool>('requestIgnoreBatteryOptimizations');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 }

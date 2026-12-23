@@ -327,20 +327,23 @@ class _StackTabViewState extends State<StackTabView> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(28),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                  child: Container(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * 0.78,
-                    ),
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                    decoration: BoxDecoration(
-                      color: colors.background.withValues(alpha: 0.94),
+                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                  child: Material(
+                    color: colors.background.withValues(alpha: 0.94),
+                    shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(28),
-                      border: Border.all(
+                      side: BorderSide(
                         color: colors.tertiary.withValues(alpha: 0.28),
                       ),
                     ),
-                    child: SingleChildScrollView(
+                    clipBehavior: Clip.antiAlias,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                        child: SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -641,6 +644,8 @@ class _StackTabViewState extends State<StackTabView> {
                             ],
                           ),
                         ],
+                      ),
+                    ),
                       ),
                     ),
                   ),
@@ -979,7 +984,7 @@ class _StackTabViewState extends State<StackTabView> {
             Positioned(
               left: 16,
               right: 16,
-              bottom: 92,
+              bottom: MediaQuery.paddingOf(context).bottom + 84,
               child: IgnorePointer(
                 ignoring: !_selectionMode,
                 child: AnimatedSlide(
