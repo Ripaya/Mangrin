@@ -629,6 +629,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final episodes = _chapters
         .where((e) => _selectedIds.contains(chapterKey(e)))
         .toList();
+    if (!mounted) return;
     setState(() {
       _selectedIds.clear();
       _lastSelectedKey = null;
