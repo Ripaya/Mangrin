@@ -18,8 +18,19 @@ class PermissionControlService extends ChangeNotifier {
   final Map<MangrinPermissionType, bool> _granted = {
     for (final t in MangrinPermissionType.values) t: false,
   };
+  bool _disposed = false;
 
   bool isGranted(MangrinPermissionType type) => _granted[type] ?? false;
+
+  void _notifyIfActive() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   Permission _platformPermission(MangrinPermissionType type) {
     return switch (type) {
@@ -41,7 +52,7 @@ class PermissionControlService extends ChangeNotifier {
         _granted[type] = granted;
       } catch (_) {}
     }
-    notifyListeners();
+    _notifyIfActive();
   }
 
   /// Requests [type] ONLY when the user explicitly taps it in Data & Security.
@@ -57,7 +68,7 @@ class PermissionControlService extends ChangeNotifier {
       }
       final ok = status.isGranted;
       _granted[type] = ok;
-      notifyListeners();
+      _notifyIfActive();
       return ok;
     } catch (_) {
       return false;

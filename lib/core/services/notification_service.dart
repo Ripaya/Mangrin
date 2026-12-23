@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../data/models/chapter_release.dart';
 import '../../data/models/media_update_event.dart';
 import '../../data/models/news_item.dart';
+import '../utils/chapter_utils.dart';
 import 'native_platform_service.dart';
 
 /// Dispatches deduplicated Android device notifications for tracked content
@@ -15,12 +17,15 @@ class NotificationService {
 
   static const String _notifiedUpdatesKey = 'mangrin_notified_updates_v1';
   static const String _notifiedNewsKey = 'mangrin_notified_news_v1';
+  static const String _notifiedChaptersKey = 'mangrin_notified_chapters_v1';
 
   static const String updatesChannel = 'mangrin_updates';
   static const String newsChannel = 'mangrin_news';
+  static const String chaptersChannel = 'mangrin_chapters';
 
   final Set<String> _notifiedUpdateKeys = {};
   final Set<String> _notifiedNewsKeys = {};
+  final Set<String> _notifiedChapterKeys = {};
   bool _loaded = false;
 
   Future<void> _ensureLoaded() async {
@@ -31,6 +36,8 @@ class NotificationService {
       _notifiedUpdateKeys
           .addAll(sp.getStringList(_notifiedUpdatesKey) ?? const []);
       _notifiedNewsKeys.addAll(sp.getStringList(_notifiedNewsKey) ?? const []);
+      _notifiedChapterKeys
+          .addAll(sp.getStringList(_notifiedChaptersKey) ?? const []);
     } catch (_) {}
   }
 
@@ -122,5 +129,70 @@ class NotificationService {
       body: top.title,
       groupKey: 'mangrin_news_group',
     );
+  }
+
+  /// Sends device notifications for newly detected Mahomi chapter releases.
+  /// Each title/chapter version is deduplicated across app restarts.
+  Future<void> notifyChapterReleases(List<ChapterReleaseAlert> alerts) async {
+    if (alerts.isEmpty) return;
+    await _ensureLoaded();
+
+    final fresh = <ChapterReleaseAlert>[];
+    for (final alert in alerts) {
+      final version = alert.latestChapterNumber != null
+          ? 'ch:${formatChapterNumber(alert.latestChapterNumber)}'
+          : 'n:${alert.totalChapterCount ?? alert.newChapterCount}';
+      final key = '${alert.entryId}::$version';
+      if (_notifiedChapterKeys.add(key)) {
+        fresh.add(alert);
+      }
+    }
+    if (fresh.isEmpty) return;
+    unawaited(_persistKeys(_notifiedChaptersKey, _notifiedChapterKeys));
+
+    if (fresh.length == 1) {
+      final alert = fresh.first;
+      await NativePlatformService.instance.showNotification(
+        channelId: chaptersChannel,
+        id: _stableId('chapter:${alert.entryId}'),
+        title: alert.title,
+        body: _chapterReleaseBody(alert),
+        groupKey: 'mangrin_chapters_group',
+      );
+      return;
+    }
+
+    final summary = fresh
+        .take(3)
+        .map((a) => '${a.title} · ${_chapterReleaseSummary(a)}')
+        .join(', ');
+    await NativePlatformService.instance.showNotification(
+      channelId: chaptersChannel,
+      id: 43001,
+      title: '${fresh.length} series with new chapters',
+      body: summary,
+      groupKey: 'mangrin_chapters_group',
+    );
+  }
+
+  String _chapterReleaseBody(ChapterReleaseAlert alert) {
+    final latest = alert.latestChapterNumber;
+    if (alert.newChapterCount <= 1 && latest != null) {
+      return 'New chapter ${formatChapterNumber(latest)} is available';
+    }
+    if (latest != null) {
+      return '${alert.newChapterCount} new chapters · latest ${formatChapterNumber(latest)}';
+    }
+    return alert.newChapterCount <= 1
+        ? 'New chapter available'
+        : '${alert.newChapterCount} new chapters available';
+  }
+
+  String _chapterReleaseSummary(ChapterReleaseAlert alert) {
+    final latest = alert.latestChapterNumber;
+    if (latest != null) {
+      return 'Ch. ${formatChapterNumber(latest)}';
+    }
+    return '${alert.newChapterCount} new';
   }
 }

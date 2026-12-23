@@ -37,7 +37,9 @@
 - [x] Larger Content View banner/cover with natural `ShaderMask` dissolve, larger Home Top 10 & Rankings #1–#3, `2`/`3`/`4` Grid column presets, circular PFP `FittedBox` fit, and keyboard-locked nav bar
 - [x] **Extensions** screen (`MihonExtensionService.shared` via `DartotsuExtensionBridge`): Repo Store, Extension List (WebView check, sub-extensions, disable/default/delete), per-format benchmark, uptime check, and DoH/privacy toggles
 - [x] **ChaptersScreen** (pull-up circle-arrow trigger from Content View with Retry on failure, filters/sort, 3-dot chapter actions, long-press mass toolbar) & gesture-driven **ReaderScreen**
-- [x] Distributed permission prompts: Notifications on first Story open, Install Packages in Extensions, Storage/Others in Data & Security
+- [x] Distributed permission prompts: Notifications on first Story open and inline in Settings, Install Packages in Extensions, Storage/Others in Data & Security
+- [x] Mahomi chapter-release notifications: Settings Notification controls (enable, status chips, cadence, Wi-Fi-only, permission action, manual Check now), persisted baselines/dedupe, foreground/lifecycle checks, and `mangrin_chapters` Android channel
+- [x] Resilient networking: classified friendly errors and bounded retry/backoff for reader pages, downloads, metadata, and Mahomi requests
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

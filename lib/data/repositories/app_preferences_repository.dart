@@ -8,6 +8,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../features/reader/models/reader_settings.dart';
 import '../models/media_format.dart';
+import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
 import '../services/anilist_auth_service.dart';
 import '../services/binary_backup_codec.dart';
@@ -84,6 +85,28 @@ enum AutoDeleteReadMode {
         (v) => v.name == key,
         orElse: () => AutoDeleteReadMode.off,
       );
+}
+
+/// Cadence for automatic Mahomi chapter-release checks while Mangrin is active.
+enum ChapterCheckFrequency {
+  every30Minutes('Every 30 minutes', Duration(minutes: 30)),
+  hourly('Every hour', Duration(hours: 1)),
+  every3Hours('Every 3 hours', Duration(hours: 3)),
+  every6Hours('Every 6 hours', Duration(hours: 6)),
+  every12Hours('Every 12 hours', Duration(hours: 12)),
+  daily('Every 24 hours', Duration(hours: 24));
+
+  const ChapterCheckFrequency(this.label, this.interval);
+
+  final String label;
+  final Duration interval;
+
+  static ChapterCheckFrequency fromKey(String? key) {
+    return ChapterCheckFrequency.values.firstWhere(
+      (v) => v.name == key,
+      orElse: () => ChapterCheckFrequency.every6Hours,
+    );
+  }
 }
 
 /// Visual treatment of the app-wide background layer.
@@ -200,6 +223,24 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool _showTrailers = true;
   bool _batteryOptPrompted = false;
 
+  // Chapter-release notification preferences and last check summary.
+  bool _chapterNotificationsEnabled = true;
+  Set<String> _chapterNotificationStatuses = {
+    ReadingStatus.reading.name,
+  };
+  ChapterCheckFrequency _chapterCheckFrequency =
+      ChapterCheckFrequency.every6Hours;
+  bool _chapterCheckWifiOnly = false;
+  DateTime? _lastChapterCheckAt;
+  String? _lastChapterCheckError;
+  int _lastChapterCheckNewChapters = 0;
+
+  static const Set<String> allowedChapterNotificationStatuses = {
+    'reading',
+    'planToRead',
+    'onHold',
+  };
+
   // Focused upgrade settings (Mahomi, Chapters, Reader, Downloads, Stack)
   MahomiSourceMode _mahomiSourceMode = MahomiSourceMode.auto;
   Map<String, String> _mahomiManualSources = {};
@@ -263,6 +304,21 @@ class AppPreferencesRepository extends ChangeNotifier {
       tryParseHexColor(_backgroundHexColor) ?? MangrinColors.brandTertiary;
   bool get showTrailers => _showTrailers;
   bool get batteryOptPrompted => _batteryOptPrompted;
+
+  bool get chapterNotificationsEnabled => _chapterNotificationsEnabled;
+  Set<ReadingStatus> get chapterNotificationStatuses => {
+        for (final status in const [
+          ReadingStatus.reading,
+          ReadingStatus.planToRead,
+          ReadingStatus.onHold,
+        ])
+          if (_chapterNotificationStatuses.contains(status.name)) status,
+      };
+  ChapterCheckFrequency get chapterCheckFrequency => _chapterCheckFrequency;
+  bool get chapterCheckWifiOnly => _chapterCheckWifiOnly;
+  DateTime? get lastChapterCheckAt => _lastChapterCheckAt;
+  String? get lastChapterCheckError => _lastChapterCheckError;
+  int get lastChapterCheckNewChapters => _lastChapterCheckNewChapters;
 
   MahomiSourceMode get mahomiSourceMode => _mahomiSourceMode;
   Map<String, String> get mahomiManualSources =>
@@ -330,6 +386,83 @@ class AppPreferencesRepository extends ChangeNotifier {
   Future<void> markBatteryOptPrompted() async {
     if (_batteryOptPrompted) return;
     _batteryOptPrompted = true;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setChapterNotificationsEnabled(bool value) async {
+    if (_chapterNotificationsEnabled == value) return;
+    _chapterNotificationsEnabled = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> toggleChapterNotificationStatus(ReadingStatus status) async {
+    if (!allowedChapterNotificationStatuses.contains(status.name)) return;
+    final next = Set<String>.from(_chapterNotificationStatuses);
+    if (!next.add(status.name)) {
+      next.remove(status.name);
+    }
+    _chapterNotificationStatuses = next;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setChapterNotificationStatuses(
+    Iterable<ReadingStatus> statuses,
+  ) async {
+    final next = <String>{
+      for (final status in statuses)
+        if (allowedChapterNotificationStatuses.contains(status.name))
+          status.name,
+    };
+    if (_chapterNotificationStatuses.length == next.length &&
+        _chapterNotificationStatuses.containsAll(next)) {
+      return;
+    }
+    _chapterNotificationStatuses = next;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setChapterCheckFrequency(ChapterCheckFrequency frequency) async {
+    if (_chapterCheckFrequency == frequency) return;
+    _chapterCheckFrequency = frequency;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setChapterCheckWifiOnly(bool value) async {
+    if (_chapterCheckWifiOnly == value) return;
+    _chapterCheckWifiOnly = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  /// Records the outcome of a chapter-release check. Pass `checkedAt: null`
+  /// when every request failed so the interval timer retries sooner.
+  Future<void> recordChapterCheck({
+    required DateTime? checkedAt,
+    required int newChapterCount,
+    String? error,
+  }) async {
+    var changed = false;
+    if (checkedAt != null && _lastChapterCheckAt != checkedAt) {
+      _lastChapterCheckAt = checkedAt;
+      changed = true;
+    }
+    final cleanedError = error?.trim();
+    final nextError =
+        (cleanedError == null || cleanedError.isEmpty) ? null : cleanedError;
+    if (checkedAt != null && _lastChapterCheckNewChapters != newChapterCount) {
+      _lastChapterCheckNewChapters = newChapterCount < 0 ? 0 : newChapterCount;
+      changed = true;
+    }
+    if (_lastChapterCheckError != nextError) {
+      _lastChapterCheckError = nextError;
+      changed = true;
+    }
+    if (!changed) return;
     notifyListeners();
     await _persistSettings();
   }
@@ -858,6 +991,13 @@ class AppPreferencesRepository extends ChangeNotifier {
     _customBackgroundImagePath = null;
     _showTrailers = true;
     _batteryOptPrompted = false;
+    _chapterNotificationsEnabled = true;
+    _chapterNotificationStatuses = {ReadingStatus.reading.name};
+    _chapterCheckFrequency = ChapterCheckFrequency.every6Hours;
+    _chapterCheckWifiOnly = false;
+    _lastChapterCheckAt = null;
+    _lastChapterCheckError = null;
+    _lastChapterCheckNewChapters = 0;
     _mahomiSourceMode = MahomiSourceMode.auto;
     _mahomiManualSources = {};
     _defaultChapterLanguage = 'system';
@@ -970,6 +1110,13 @@ class AppPreferencesRepository extends ChangeNotifier {
       'customBackgroundImagePath': _customBackgroundImagePath,
       'showTrailers': _showTrailers,
       'batteryOptPrompted': _batteryOptPrompted,
+      'chapterNotificationsEnabled': _chapterNotificationsEnabled,
+      'chapterNotificationStatuses': _chapterNotificationStatuses.toList(),
+      'chapterCheckFrequency': _chapterCheckFrequency.name,
+      'chapterCheckWifiOnly': _chapterCheckWifiOnly,
+      'lastChapterCheckAt': _lastChapterCheckAt?.toIso8601String(),
+      'lastChapterCheckError': _lastChapterCheckError,
+      'lastChapterCheckNewChapters': _lastChapterCheckNewChapters,
     };
   }
 
@@ -1076,6 +1223,30 @@ class AppPreferencesRepository extends ChangeNotifier {
         (rawBgPath != null && rawBgPath.isNotEmpty) ? rawBgPath : null;
     _showTrailers = boolean(json['showTrailers']) ?? true;
     _batteryOptPrompted = boolean(json['batteryOptPrompted']) ?? false;
+    _chapterNotificationsEnabled =
+        boolean(json['chapterNotificationsEnabled']) ?? true;
+    final rawChapterStatuses = json['chapterNotificationStatuses'];
+    if (rawChapterStatuses is List) {
+      _chapterNotificationStatuses = {};
+      for (final item in rawChapterStatuses) {
+        final key = item.toString();
+        if (allowedChapterNotificationStatuses.contains(key)) {
+          _chapterNotificationStatuses.add(key);
+        }
+      }
+    } else {
+      _chapterNotificationStatuses = {ReadingStatus.reading.name};
+    }
+    _chapterCheckFrequency =
+        ChapterCheckFrequency.fromKey(str(json['chapterCheckFrequency']));
+    _chapterCheckWifiOnly = boolean(json['chapterCheckWifiOnly']) ?? false;
+    _lastChapterCheckAt =
+        DateTime.tryParse(str(json['lastChapterCheckAt']) ?? '');
+    final rawCheckError = str(json['lastChapterCheckError'])?.trim();
+    _lastChapterCheckError =
+        (rawCheckError == null || rawCheckError.isEmpty) ? null : rawCheckError;
+    final rawNewChapters = integer(json['lastChapterCheckNewChapters']) ?? 0;
+    _lastChapterCheckNewChapters = rawNewChapters < 0 ? 0 : rawNewChapters;
     _downloadWifiOnly = boolean(json['downloadWifiOnly']) ?? false;
     _saveAsCbz = boolean(json['saveAsCbz']) ?? true;
     _downloadAheadCount = (integer(json['downloadAheadCount']) ?? 0).clamp(0, 5);

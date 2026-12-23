@@ -1,27 +1,48 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/chapter_utils.dart';
 import '../../data/models/media_format.dart';
+import '../../data/models/reading_status.dart';
 import '../../data/repositories/app_preferences_repository.dart';
+import '../../data/repositories/library_repository.dart';
+import '../../data/services/chapter_release_service.dart';
+import '../../data/services/permission_control_service.dart';
 import '../reader/models/reader_settings.dart';
+import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
 /// Settings screen with morphed "Settings" header, expandable header search,
 /// and categorised controls without extra descriptive text.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.prefs});
+  const SettingsScreen({
+    super.key,
+    required this.prefs,
+    this.library,
+    this.releaseService,
+  });
 
   final AppPreferencesRepository prefs;
+  final LibraryRepository? library;
+  final ChapterReleaseService? releaseService;
 
   static Future<void> open(
     BuildContext context, {
     required AppPreferencesRepository prefs,
+    LibraryRepository? library,
+    ChapterReleaseService? releaseService,
   }) {
     return Navigator.of(context).push<void>(
       MangrinPageRoute<void>(
-        builder: (_) => SettingsScreen(prefs: prefs),
+        builder: (_) => SettingsScreen(
+          prefs: prefs,
+          library: library,
+          releaseService: releaseService,
+        ),
       ),
     );
   }
@@ -32,34 +53,126 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final HeaderSearchController _searchController;
+  final PermissionControlService _permissions = PermissionControlService();
+
+  ChapterReleaseService get _releaseService =>
+      widget.releaseService ?? ChapterReleaseService.shared;
 
   @override
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Appearance', 'Reading', 'Feed'],
+      filterOptions: const [
+        'All',
+        'Appearance',
+        'Reading',
+        'Feed',
+        'Notifications',
+      ],
       sortOptions: const ['Default', 'A–Z'],
     );
+    unawaited(_permissions.refreshStatuses());
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _permissions.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleChapterNotifications(
+    bool enabled,
+    LibraryRepository? library,
+  ) async {
+    await widget.prefs.setChapterNotificationsEnabled(enabled);
+    if (!enabled) return;
+    if (!_permissions.isGranted(MangrinPermissionType.notifications)) {
+      await _permissions.request(MangrinPermissionType.notifications);
+    }
+    if (library != null) {
+      unawaited(
+        _releaseService.maybeRunDueCheck(
+          library: library,
+          prefs: widget.prefs,
+        ),
+      );
+    }
+  }
+
+  Future<void> _runManualChapterCheck(LibraryRepository? library) async {
+    if (library == null) return;
+    await _releaseService.checkNow(
+      library: library,
+      prefs: widget.prefs,
+    );
+  }
+
+  ({String text, Color color})? _chapterCheckStatus(MangrinColors colors) {
+    if (_releaseService.isChecking) {
+      final total = _releaseService.totalCount;
+      final checked = _releaseService.checkedCount.clamp(0, total == 0 ? 0 : total);
+      return (
+        text: total > 0 ? 'Checking $checked of $total…' : 'Checking…',
+        color: colors.tertiary,
+      );
+    }
+    final lastResult = _releaseService.lastResult;
+    if (lastResult != null && lastResult.skipped) {
+      final message = lastResult.skipMessage;
+      if (message == null || message.isEmpty) return null;
+      return (text: message, color: colors.tertiary);
+    }
+    final error = widget.prefs.lastChapterCheckError;
+    final lastAt = widget.prefs.lastChapterCheckAt;
+    final relative = lastAt == null
+        ? null
+        : formatChapterUploadDate(lastAt.toIso8601String());
+    if (error != null && error.isNotEmpty) {
+      return (
+        text: relative == null
+            ? error
+            : 'Last check: $error · $relative',
+        color: colors.primary,
+      );
+    }
+    if (lastAt == null) {
+      return (text: 'Not checked yet', color: colors.tertiary);
+    }
+    final newCount = widget.prefs.lastChapterCheckNewChapters;
+    final summary = newCount > 0
+        ? '$newCount new chapter${newCount == 1 ? '' : 's'}'
+        : 'Up to date';
+    return (
+      text: relative == null ? summary : '$summary · $relative',
+      color: colors.tertiary,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final library =
+        widget.library ?? MangrinShellScope.maybeOf(context)?.library;
 
     return Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
-        listenable: Listenable.merge([widget.prefs, _searchController]),
+        listenable: Listenable.merge([
+          widget.prefs,
+          _searchController,
+          _releaseService,
+          _permissions,
+        ]),
         builder: (context, _) {
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter;
           final sortAlpha = _searchController.activeSort == 'A–Z';
+          final checkStatus = _chapterCheckStatus(colors);
+          final canManualCheck = library != null &&
+              !_releaseService.isChecking &&
+              widget.prefs.chapterNotificationsEnabled &&
+              widget.prefs.mahomiEnabled;
 
           final items = <({String category, String title, Widget card})>[
             (
@@ -745,6 +858,223 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       value: widget.prefs.enableMalNews,
                       activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setEnableMalNews,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Notifications',
+              title: 'Chapter notifications',
+              card: _SettingCard(
+                colors: colors,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Chapter notifications',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: colors.onBackground,
+                            ),
+                          ),
+                        ),
+                        Switch(
+                          value: widget.prefs.chapterNotificationsEnabled,
+                          activeThumbColor: colors.primary,
+                          onChanged: (value) =>
+                              _toggleChapterNotifications(value, library),
+                        ),
+                      ],
+                    ),
+                    if (widget.prefs.chapterNotificationsEnabled &&
+                        !_permissions.isGranted(
+                          MangrinPermissionType.notifications,
+                        )) ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => _permissions.request(
+                            MangrinPermissionType.notifications,
+                          ),
+                          icon: const Icon(
+                            Icons.notifications_active_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Allow notifications'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Notifications',
+              title: 'Notify for',
+              card: _SettingCard(
+                colors: colors,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Notify for',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: colors.onBackground,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: const [
+                        ReadingStatus.reading,
+                        ReadingStatus.planToRead,
+                        ReadingStatus.onHold,
+                      ].map((status) {
+                        final selected = widget
+                            .prefs
+                            .chapterNotificationStatuses
+                            .contains(status);
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => widget.prefs
+                              .toggleChapterNotificationStatus(status),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 13,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? colors.primary
+                                  : colors.background,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              status.label,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: selected
+                                    ? Colors.white
+                                    : colors.onBackground,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Notifications',
+              title: 'Check frequency',
+              card: _SettingCard(
+                colors: colors,
+                child: _SettingDropdownRow<ChapterCheckFrequency>(
+                  colors: colors,
+                  label: 'Check frequency',
+                  value: widget.prefs.chapterCheckFrequency,
+                  options: ChapterCheckFrequency.values,
+                  labelOf: (frequency) => frequency.label,
+                  onChanged: (value) {
+                    if (value != null) {
+                      widget.prefs.setChapterCheckFrequency(value);
+                    }
+                  },
+                ),
+              ),
+            ),
+            (
+              category: 'Notifications',
+              title: 'Check on Wi-Fi only',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Check on Wi-Fi only',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: widget.prefs.chapterCheckWifiOnly,
+                      activeThumbColor: colors.primary,
+                      onChanged: widget.prefs.setChapterCheckWifiOnly,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            (
+              category: 'Notifications',
+              title: 'Release check',
+              card: _SettingCard(
+                colors: colors,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Release check',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: colors.onBackground,
+                            ),
+                          ),
+                          if (checkStatus != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              checkStatus.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: checkStatus.color,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    TextButton.icon(
+                      onPressed: canManualCheck
+                          ? () => _runManualChapterCheck(library)
+                          : null,
+                      icon: _releaseService.isChecking
+                          ? SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: colors.primary,
+                              ),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(
+                        _releaseService.isChecking ? 'Checking' : 'Check now',
+                      ),
                     ),
                   ],
                 ),

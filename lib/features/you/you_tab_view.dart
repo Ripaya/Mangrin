@@ -223,7 +223,11 @@ class _YouTabViewState extends State<YouTabView> {
           library: widget.library,
           anilistAuth: _anilistAuth,
         );
-    void openSettings() => SettingsScreen.open(context, prefs: widget.prefs);
+    void openSettings() => SettingsScreen.open(
+          context,
+          prefs: widget.prefs,
+          library: widget.library,
+        );
     void openDataSecurity() => DataSecurityScreen.open(
           context,
           prefs: widget.prefs,
@@ -514,6 +518,7 @@ class _YouTabViewState extends State<YouTabView> {
                             onTap: () => SettingsScreen.open(
                               context,
                               prefs: widget.prefs,
+                              library: widget.library,
                             ),
                           ),
                           const SizedBox(height: 12),

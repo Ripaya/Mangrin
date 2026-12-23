@@ -44,4 +44,6 @@ class AppConstants {
   static const String updateEventsStorageKey = 'mangrin_update_events_v1';
   static const String historyStorageKey = 'mangrin_history_v1';
   static const String trailerCacheStorageKey = 'mangrin_trailer_cache_v1';
+  static const String chapterReleaseStateStorageKey =
+      'mangrin_chapter_release_state_v1';
 }

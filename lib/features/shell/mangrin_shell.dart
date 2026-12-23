@@ -110,6 +110,7 @@ class _MangrinShellState extends State<MangrinShell> {
     return MangrinShellScope(
       onOpenHomeFilter: _openHomeWithFilter,
       prefs: widget.prefs,
+      library: widget.library,
       anilistAuth: _anilistAuth,
       child: ListenableBuilder(
         listenable: Listenable.merge([widget.prefs, _anilistAuth]),

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/app_preferences_repository.dart';
+import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 
 /// Shared bridge placed above `MaterialApp` so any pushed route (such as
@@ -27,12 +28,14 @@ class MangrinShellScope extends InheritedWidget {
     super.key,
     required this.onOpenHomeFilter,
     this.prefs,
+    this.library,
     this.anilistAuth,
     required super.child,
   });
 
   final void Function({String? genre, String? tag}) onOpenHomeFilter;
   final AppPreferencesRepository? prefs;
+  final LibraryRepository? library;
   final AniListAuthService? anilistAuth;
 
   static MangrinShellScope? maybeOf(BuildContext context) {

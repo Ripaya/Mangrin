@@ -13,6 +13,7 @@ import 'data/repositories/metadata_repository.dart';
 import 'data/repositories/news_repository.dart';
 import 'data/services/anilist_auth_service.dart';
 import 'data/services/app_lock_service.dart';
+import 'data/services/chapter_release_service.dart';
 import 'data/services/history_service.dart';
 import 'data/services/mahomi_service.dart';
 import 'features/shell/mangrin_shell.dart';
@@ -38,12 +39,29 @@ Future<void> main() async {
         anilistAuth.load(),
         HistoryService.shared.load(),
       ]);
-      // Load cached bundle immediately, then check Drive for newer modules in parallel.
+      // Load cached bundle immediately, then check Drive for newer modules in
+      // parallel with a due chapter-release check.
       unawaited(
-        MahomiService.shared
-            .ensureBundleLoaded()
-            .then((_) => MahomiService.shared.checkForBundleUpdateIfDue()),
+        () async {
+          await MahomiService.shared.ensureBundleLoaded();
+          unawaited(
+            ChapterReleaseService.shared.maybeRunDueCheck(
+              library: library,
+              prefs: prefs,
+            ),
+          );
+          await MahomiService.shared.checkForBundleUpdateIfDue();
+        }(),
       );
+      // Foreground periodic checks while the app stays open.
+      Timer.periodic(const Duration(minutes: 5), (_) {
+        unawaited(
+          ChapterReleaseService.shared.maybeRunDueCheck(
+            library: library,
+            prefs: prefs,
+          ),
+        );
+      });
       runApp(
         MangrinApp(
           library: library,
@@ -153,6 +171,12 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
       setState(() => _unlocked = false);
     } else if (state == AppLifecycleState.resumed) {
       unawaited(MahomiService.shared.checkForBundleUpdateIfDue());
+      unawaited(
+        ChapterReleaseService.shared.maybeRunDueCheck(
+          library: widget.library,
+          prefs: widget.prefs,
+        ),
+      );
     }
   }
 
@@ -161,6 +185,7 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
     return MangrinShellScope(
       onOpenHomeFilter: _filterBridge.openHomeFilter,
       prefs: widget.prefs,
+      library: widget.library,
       anilistAuth: _anilistAuth,
       child: ListenableBuilder(
         listenable: widget.prefs,

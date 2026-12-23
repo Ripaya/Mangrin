@@ -38,7 +38,7 @@ lib/
     │       └── stack_entry_sheet.dart        # Frosted curved entry editor
     ├── you/
     │   ├── you_tab_view.dart                 # You tab (PFP, name, deep search, Accounts, Settings, Data & Security, About)
-    │   ├── settings_screen.dart              # Categorised Settings (Theme, Preferred format, Reading, Feed)
+    │   ├── settings_screen.dart              # Categorised Settings (Appearance, Reading, Feed, Notifications)
     │   ├── data_security_screen.dart         # Binary .mgb Backup/Restore & Password/Biometric lock
     │   ├── about_screen.dart                 # About screen (icon, copyable info, changelog, Mahomi Module)
     │   └── app_lock_screen.dart              # Fallback unlock retry screen
@@ -59,4 +59,5 @@ lib/
 - **Tracking Sync (`TrackingSyncService`):** Reconciles `TrackedEntry` (`status`, `chaptersRead`, `rating`, `rereads`, `startDate`, `endDate`, `notes`, `isHidden`) between `LibraryRepository` and `AniListAuthService` (`SaveMediaListEntry`) using either `Global Tracking` (`Auto-Update (Highest)` / `Priority Update`) or `Specific Tracking` (isolated per-service panels + exception auto-shift).
 - **Extensions (`MihonExtensionService.shared`):** Wraps `DartotsuExtensionBridge` (`ItemType.manga`) with GetX `ExtensionState` stream bindings for live Repo Store, extension installation/management, WebView bot-check launching, uptime checks, and per-format benchmarking.
 - **Chapters & Reader (`ChaptersScreen`, `ReaderScreen`, `ReaderController`):** Reached via pull-up circle-arrow trigger on `ContentDetailScreen` (with Retry on error), supporting chapter filtering/sorting, long-press mass selection, vertical webtoon & LTR/RTL paged modes, double-tap zoom, and edge tap-zones.
-- **Distributed Permissions (`PermissionControlService`):** Notifications prompt on first Story open, Install Packages in Extensions, and Storage/Other permissions in Data & Security.
+- **Chapter Release Notifications (`ChapterReleaseService`, `NotificationService`):** Checks selected Stack statuses (Reading / Plan to Read / On Hold) sequentially through Mahomi with per-source/language/scanlator/match baselines, silent first-run seeding, dedupe keys, capped rotating checks, foreground/lifecycle/manual scheduling, Wi-Fi-only option, and Settings controls under Notifications; Android posts on the `mangrin_chapters` channel.
+- **Distributed Permissions (`PermissionControlService`):** Notifications prompt on first Story open and inline in Settings, Install Packages in Extensions, and Storage/Other permissions in Data & Security.

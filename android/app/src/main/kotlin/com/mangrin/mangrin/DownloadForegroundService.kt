@@ -65,6 +65,17 @@ class DownloadForegroundService : Service() {
                     },
                 )
             }
+            if (nm.getNotificationChannel("mangrin_chapters") == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        "mangrin_chapters",
+                        "New Chapters",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply {
+                        description = "Notifications when tracked series release new chapters"
+                    },
+                )
+            }
         }
 
         fun buildDownloadNotification(
