@@ -8,6 +8,7 @@ import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/models/reading_status.dart';
 import 'package:mangrin/data/models/source_models.dart';
+import 'package:mangrin/data/models/tracked_entry.dart';
 import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/services/chapter_release_service.dart';
@@ -579,6 +580,201 @@ void main() {
     expect(alerts.last.totalChapterCount, 5);
   });
 
+  test('skips without advancing baselines while notifications are denied',
+      () async {
+    final repos = await _repos();
+    await repos.library.trackMedia(
+      _media('anilist:180', 'Permission Title'),
+      status: ReadingStatus.reading,
+    );
+    var allowed = false;
+    var chapters = <double>[1];
+    final alerts = <ChapterReleaseAlert>[];
+    final service = ChapterReleaseService(
+      loader: (m,
+              {overrideLanguage,
+              preferredScanlator,
+              stickToScanlator = false,
+              forcedSourceId,
+              forcedMatchedId,
+              forcedMatchedUrl,
+              forcedMatchedSlug,
+              forcedMatchedTitle,
+              prefs}) async =>
+          _result(chapters),
+      notifier: (items) async => alerts.addAll(items),
+      wifiChecker: () async => true,
+      notificationsAllowed: () async => allowed,
+    );
+
+    final denied =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(denied.skipped, isTrue);
+    expect(denied.skipReason, 'notificationsDisabled');
+    expect(repos.prefs.lastChapterCheckAt, isNull);
+    expect(alerts, isEmpty);
+
+    allowed = true;
+    final seeded =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(seeded.seeded, 1);
+    expect(alerts, isEmpty);
+
+    chapters = [1, 2];
+    final released =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(released.newChapters, 1);
+    expect(alerts.single.latestChapterNumber, 2);
+  });
+
+  test('first check alerts past a chapter already known from the reader',
+      () async {
+    final repos = await _repos();
+    final media = _media('anilist:190', 'Known Latest Title');
+    final entry = await repos.library.trackMedia(
+      media,
+      status: ReadingStatus.reading,
+    );
+    await repos.library.upsertControlState(
+      entry.copyWith(latestChapterNumber: 5),
+    );
+    final alerts = <ChapterReleaseAlert>[];
+    final service = ChapterReleaseService(
+      loader: (m,
+              {overrideLanguage,
+              preferredScanlator,
+              stickToScanlator = false,
+              forcedSourceId,
+              forcedMatchedId,
+              forcedMatchedUrl,
+              forcedMatchedSlug,
+              forcedMatchedTitle,
+              prefs}) async =>
+          _result([4, 5, 6]),
+      notifier: (items) async => alerts.addAll(items),
+      wifiChecker: () async => true,
+    );
+
+    final result =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(result.seeded, 0);
+    expect(result.newChapters, 1);
+    expect(alerts.single.latestChapterNumber, 6);
+  });
+
+  test('tracker status counts toward eligibility', () async {
+    final repos = await _repos();
+    final entry = await repos.library.trackMedia(
+      _media('anilist:200', 'Tracker Status Title'),
+      status: ReadingStatus.planToRead,
+    );
+    await repos.library.upsertControlState(
+      entry.copyWith(
+        trackerStates: {
+          'AniList': TrackerServiceState(
+            service: 'AniList',
+            status: ReadingStatus.reading,
+            chaptersRead: 3,
+          ),
+        },
+      ),
+    );
+    var calls = 0;
+    final service = ChapterReleaseService(
+      loader: (m,
+          {overrideLanguage,
+          preferredScanlator,
+          stickToScanlator = false,
+          forcedSourceId,
+          forcedMatchedId,
+          forcedMatchedUrl,
+          forcedMatchedSlug,
+          forcedMatchedTitle,
+          prefs}) async {
+        calls++;
+        return _result([1]);
+      },
+      notifier: (_) async {},
+      wifiChecker: () async => true,
+    );
+
+    final result =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(result.checked, 1);
+    expect(calls, 1);
+  });
+
+  test('stops a pass after repeated failures and keeps remaining titles first',
+      () async {
+    final repos = await _repos();
+    for (var i = 0; i < 10; i++) {
+      await repos.library.trackMedia(
+        _media('anilist:fail-$i', 'Failing Title $i'),
+        status: ReadingStatus.reading,
+      );
+    }
+    var calls = 0;
+    final service = ChapterReleaseService(
+      loader: (m,
+          {overrideLanguage,
+          preferredScanlator,
+          stickToScanlator = false,
+          forcedSourceId,
+          forcedMatchedId,
+          forcedMatchedUrl,
+          forcedMatchedSlug,
+          forcedMatchedTitle,
+          prefs}) async {
+        calls++;
+        throw StateError('source unavailable');
+      },
+      notifier: (_) async {},
+      wifiChecker: () async => true,
+    );
+
+    final result =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(result.checked, 5);
+    expect(result.total, 10);
+    expect(result.failed, 5);
+    expect(calls, 5);
+    expect(result.error, contains('source unavailable'));
+    expect(repos.prefs.lastChapterCheckAt, isNull);
+  });
+
+  test('default checks every eligible Stack title', () async {
+    final repos = await _repos();
+    for (var i = 0; i < 30; i++) {
+      await repos.library.trackMedia(
+        _media('anilist:$i', 'All Title $i'),
+        status: ReadingStatus.reading,
+      );
+    }
+    var calls = 0;
+    final service = ChapterReleaseService(
+      loader: (m,
+          {overrideLanguage,
+          preferredScanlator,
+          stickToScanlator = false,
+          forcedSourceId,
+          forcedMatchedId,
+          forcedMatchedUrl,
+          forcedMatchedSlug,
+          forcedMatchedTitle,
+          prefs}) async {
+        calls++;
+        return _result([1]);
+      },
+      notifier: (_) async {},
+      wifiChecker: () async => true,
+    );
+    expect(service.maxEntriesPerCheck, isNull);
+    final result =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(result.checked, 30);
+    expect(calls, 30);
+  });
+
   test('first chapter after an empty baseline is announced', () async {
     final repos = await _repos();
     await repos.library.trackMedia(
@@ -648,6 +844,7 @@ void main() {
     final firstFuture =
         service.checkNow(library: repos.library, prefs: repos.prefs);
     expect(service.isChecking, isTrue);
+    await pumpEventQueue();
     final second =
         await service.checkNow(library: repos.library, prefs: repos.prefs);
     expect(second.skipped, isTrue);

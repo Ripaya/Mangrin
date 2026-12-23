@@ -39,18 +39,17 @@ Future<void> main() async {
         anilistAuth.load(),
         HistoryService.shared.load(),
       ]);
-      // Load cached bundle immediately, then check Drive for newer modules in
-      // parallel with a due chapter-release check.
+      // Make sure the Mahomi bundle (and its sources) is available before a
+      // chapter check, otherwise every title fails against an empty source list.
       unawaited(
         () async {
-          await MahomiService.shared.ensureBundleLoaded();
-          unawaited(
-            ChapterReleaseService.shared.maybeRunDueCheck(
-              library: library,
-              prefs: prefs,
-            ),
+          try {
+            await MahomiService.shared.checkForBundleUpdateIfDue();
+          } catch (_) {}
+          await ChapterReleaseService.shared.maybeRunDueCheck(
+            library: library,
+            prefs: prefs,
           );
-          await MahomiService.shared.checkForBundleUpdateIfDue();
         }(),
       );
       // Foreground periodic checks while the app stays open.
@@ -170,12 +169,16 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused && widget.prefs.isLockEnabled) {
       setState(() => _unlocked = false);
     } else if (state == AppLifecycleState.resumed) {
-      unawaited(MahomiService.shared.checkForBundleUpdateIfDue());
       unawaited(
-        ChapterReleaseService.shared.maybeRunDueCheck(
-          library: widget.library,
-          prefs: widget.prefs,
-        ),
+        () async {
+          try {
+            await MahomiService.shared.checkForBundleUpdateIfDue();
+          } catch (_) {}
+          await ChapterReleaseService.shared.maybeRunDueCheck(
+            library: widget.library,
+            prefs: widget.prefs,
+          );
+        }(),
       );
     }
   }

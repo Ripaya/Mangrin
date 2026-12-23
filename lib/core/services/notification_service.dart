@@ -75,19 +75,19 @@ class NotificationService {
     if (events.isEmpty) return;
     await _ensureLoaded();
 
-    final fresh = <MediaUpdateEvent>[];
+    final fresh = <({String key, MediaUpdateEvent event})>[];
     for (final e in events) {
       final key = '${e.mediaId}::${e.message}';
-      if (_notifiedUpdateKeys.add(key)) {
-        fresh.add(e);
+      if (!_notifiedUpdateKeys.contains(key)) {
+        fresh.add((key: key, event: e));
       }
     }
     if (fresh.isEmpty) return;
-    unawaited(_persistKeys(_notifiedUpdatesKey, _notifiedUpdateKeys));
 
+    final bool delivered;
     if (fresh.length == 1) {
-      final e = fresh.first;
-      await NativePlatformService.instance.showNotification(
+      final e = fresh.first.event;
+      delivered = await NativePlatformService.instance.showNotification(
         channelId: updatesChannel,
         id: _stableId('${e.mediaId}:${e.message}'),
         title: titlesById[e.mediaId] ?? 'Content Update',
@@ -97,9 +97,9 @@ class NotificationService {
     } else {
       final summary = fresh
           .take(3)
-          .map((e) => titlesById[e.mediaId] ?? e.message)
+          .map((f) => titlesById[f.event.mediaId] ?? f.event.message)
           .join(', ');
-      await NativePlatformService.instance.showNotification(
+      delivered = await NativePlatformService.instance.showNotification(
         channelId: updatesChannel,
         id: 42001,
         title: '${fresh.length} new content updates',
@@ -107,6 +107,11 @@ class NotificationService {
         groupKey: 'mangrin_updates_group',
       );
     }
+    // Only remember keys once Android actually posted the notification, so a
+    // denied permission or disabled channel can retry after the user fixes it.
+    if (!delivered) return;
+    _notifiedUpdateKeys.addAll(fresh.map((f) => f.key));
+    unawaited(_persistKeys(_notifiedUpdatesKey, _notifiedUpdateKeys));
   }
 
   /// Sends a device notification for new editorial/MAL news items (skipping
@@ -118,25 +123,31 @@ class NotificationService {
     if (items.isEmpty) return;
     await _ensureLoaded();
 
-    final fresh = <NewsItem>[];
+    final fresh = <({String key, NewsItem item})>[];
     for (final item in items) {
       final key = item.url.isNotEmpty ? item.url : item.title;
-      if (_notifiedNewsKeys.add(key)) {
-        fresh.add(item);
+      if (!_notifiedNewsKeys.contains(key)) {
+        fresh.add((key: key, item: item));
       }
     }
     if (fresh.isEmpty) return;
-    unawaited(_persistKeys(_notifiedNewsKey, _notifiedNewsKeys));
-    if (isInitialSeed) return;
+    if (isInitialSeed) {
+      _notifiedNewsKeys.addAll(fresh.map((f) => f.key));
+      unawaited(_persistKeys(_notifiedNewsKey, _notifiedNewsKeys));
+      return;
+    }
 
-    final top = fresh.first;
-    await NativePlatformService.instance.showNotification(
+    final top = fresh.first.item;
+    final delivered = await NativePlatformService.instance.showNotification(
       channelId: newsChannel,
       id: _stableId('news:${top.url.isNotEmpty ? top.url : top.title}'),
       title: fresh.length == 1 ? 'News' : '${fresh.length} new stories',
       body: top.title,
       groupKey: 'mangrin_news_group',
     );
+    if (!delivered) return;
+    _notifiedNewsKeys.addAll(fresh.map((f) => f.key));
+    unawaited(_persistKeys(_notifiedNewsKey, _notifiedNewsKeys));
   }
 
   /// Sends device notifications for newly detected Mahomi chapter releases.
@@ -145,42 +156,46 @@ class NotificationService {
     if (alerts.isEmpty) return;
     await _ensureLoaded();
 
-    final fresh = <ChapterReleaseAlert>[];
+    final fresh = <({String key, ChapterReleaseAlert alert})>[];
     for (final alert in alerts) {
       final version = alert.latestChapterNumber != null
           ? 'ch:${formatChapterNumber(alert.latestChapterNumber)}'
           : 'n:${alert.totalChapterCount ?? alert.newChapterCount}';
       final key = '${alert.entryId}::$version';
-      if (_notifiedChapterKeys.add(key)) {
-        fresh.add(alert);
+      if (!_notifiedChapterKeys.contains(key)) {
+        fresh.add((key: key, alert: alert));
       }
     }
     if (fresh.isEmpty) return;
-    unawaited(_persistKeys(_notifiedChaptersKey, _notifiedChapterKeys));
 
+    final bool delivered;
     if (fresh.length == 1) {
-      final alert = fresh.first;
-      await NativePlatformService.instance.showNotification(
+      final alert = fresh.first.alert;
+      delivered = await NativePlatformService.instance.showNotification(
         channelId: chaptersChannel,
         id: _stableId('chapter:${alert.entryId}'),
         title: alert.title,
         body: _chapterReleaseBody(alert),
         groupKey: 'mangrin_chapters_group',
       );
-      return;
+    } else {
+      final summary = fresh
+          .take(3)
+          .map((f) => '${f.alert.title} · ${_chapterReleaseSummary(f.alert)}')
+          .join(', ');
+      delivered = await NativePlatformService.instance.showNotification(
+        channelId: chaptersChannel,
+        id: 43001,
+        title: '${fresh.length} series with new chapters',
+        body: summary,
+        groupKey: 'mangrin_chapters_group',
+      );
     }
-
-    final summary = fresh
-        .take(3)
-        .map((a) => '${a.title} · ${_chapterReleaseSummary(a)}')
-        .join(', ');
-    await NativePlatformService.instance.showNotification(
-      channelId: chaptersChannel,
-      id: 43001,
-      title: '${fresh.length} series with new chapters',
-      body: summary,
-      groupKey: 'mangrin_chapters_group',
-    );
+    // Never consume a release when Android could not post it (permission
+    // denied, channel disabled); otherwise it could never be notified again.
+    if (!delivered) return;
+    _notifiedChapterKeys.addAll(fresh.map((f) => f.key));
+    unawaited(_persistKeys(_notifiedChaptersKey, _notifiedChapterKeys));
   }
 
   String _chapterReleaseBody(ChapterReleaseAlert alert) {

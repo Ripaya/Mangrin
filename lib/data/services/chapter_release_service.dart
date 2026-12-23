@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -10,6 +12,7 @@ import '../../core/services/notification_service.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../models/chapter_release.dart';
 import '../models/media_item.dart';
+import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
 import '../repositories/app_preferences_repository.dart';
 import '../repositories/library_repository.dart';
@@ -33,6 +36,21 @@ typedef ChapterReleaseLoader = Future<MahomiLoadResult> Function(
 typedef ChapterReleaseNotifier = Future<void> Function(
   List<ChapterReleaseAlert> alerts,
 );
+
+/// Whether Android will currently accept notifications. Non-Android hosts
+/// (unit tests, desktop) are treated as allowed so checks still run there.
+Future<bool> _defaultNotificationsAllowed() async {
+  try {
+    if (!Platform.isAndroid) return true;
+  } catch (_) {
+    return true;
+  }
+  try {
+    return await Permission.notification.isGranted;
+  } catch (_) {
+    return true;
+  }
+}
 
 /// Result of one automatic or manual chapter-release check pass.
 class ChapterReleaseCheckResult {
@@ -113,25 +131,29 @@ class _EntryBaseline {
 /// Checks tracked Stack titles through Mahomi for newly released chapters and
 /// dispatches notifications.
 ///
-/// The first successful check for a title records a silent baseline so enabling
-/// the feature never floods the notification shade with old chapters. Baselines
-/// are stored per title and reset silently when the selected source, language,
-/// scanlator, or manual match changes. Checks run sequentially and are capped
-/// per pass; the least-recently-checked titles are prioritised so large
-/// libraries rotate through over successive passes.
+/// The first successful check for a title records a silent baseline (or a
+/// chapter number already known from the reader) so enabling the feature never
+/// floods the notification shade with old chapters. Baselines are stored per
+/// title and reset silently when the selected source, language, scanlator, or
+/// manual match changes. Every eligible Stack title is checked each pass,
+/// least-recently-checked first.
 class ChapterReleaseService extends ChangeNotifier {
   ChapterReleaseService({
     ChapterReleaseLoader? loader,
     ChapterReleaseNotifier? notifier,
     Future<bool> Function()? wifiChecker,
+    Future<bool> Function()? notificationsAllowed,
     DateTime Function()? now,
-    this.maxEntriesPerCheck = 25,
+    this.maxEntriesPerCheck,
+    this.maxConsecutiveFailures = 5,
     this.failureRetryDelay = const Duration(minutes: 15),
   })  : _loader = loader ?? MahomiService.shared.loadChaptersForMedia,
         _notifier =
             notifier ?? NotificationService.shared.notifyChapterReleases,
         _wifiChecker =
             wifiChecker ?? NativePlatformService.instance.isWifiConnected,
+        _notificationsAllowed =
+            notificationsAllowed ?? _defaultNotificationsAllowed,
         _now = now ?? DateTime.now;
 
   static final ChapterReleaseService shared = ChapterReleaseService();
@@ -139,8 +161,16 @@ class ChapterReleaseService extends ChangeNotifier {
   final ChapterReleaseLoader _loader;
   final ChapterReleaseNotifier _notifier;
   final Future<bool> Function() _wifiChecker;
+  final Future<bool> Function() _notificationsAllowed;
   final DateTime Function() _now;
-  final int maxEntriesPerCheck;
+
+  /// Optional safety cap for tests or custom callers. `null` checks every
+  /// eligible Stack title.
+  final int? maxEntriesPerCheck;
+
+  /// Stops a pass after this many titles fail in a row so a dead source does
+  /// not spend minutes timing out on every Stack entry.
+  final int maxConsecutiveFailures;
   final Duration failureRetryDelay;
 
   bool _checking = false;
@@ -238,6 +268,25 @@ class ChapterReleaseService extends ChangeNotifier {
     notifyListeners();
 
     try {
+      var notificationsAllowed = true;
+      try {
+        notificationsAllowed = await _notificationsAllowed();
+      } catch (_) {
+        notificationsAllowed = true;
+      }
+      if (!notificationsAllowed) {
+        // Do not advance baselines or the schedule while alerts cannot be
+        // delivered; the next check after permission is granted catches up.
+        final result = _skipped(
+          'notificationsDisabled',
+          'Allow notifications to get chapter alerts.',
+        );
+        if (manual) {
+          _lastResult = result;
+        }
+        return result;
+      }
+
       if (prefs.chapterCheckWifiOnly) {
         var wifi = true;
         try {
@@ -261,7 +310,7 @@ class ChapterReleaseService extends ChangeNotifier {
       final statuses = prefs.chapterNotificationStatuses;
       final eligible = <TrackedEntry>[];
       for (final entry in library.entries) {
-        if (!statuses.contains(entry.status)) continue;
+        if (!_matchesStatus(entry, statuses)) continue;
         eligible.add(entry);
       }
       eligible.sort((a, b) {
@@ -278,8 +327,10 @@ class ChapterReleaseService extends ChangeNotifier {
         if (byTime != 0) return byTime;
         return a.media.title.compareTo(b.media.title);
       });
-      final cap = maxEntriesPerCheck < 1 ? 1 : maxEntriesPerCheck;
-      final queue = eligible.take(cap).toList();
+      final cap = maxEntriesPerCheck;
+      final queue = cap == null
+          ? eligible
+          : eligible.take(cap < 1 ? 1 : cap).toList();
 
       if (queue.isEmpty) {
         final now = _now();
@@ -307,6 +358,9 @@ class ChapterReleaseService extends ChangeNotifier {
       final alerts = <ChapterReleaseAlert>[];
       var seeded = 0;
       var failed = 0;
+      var processed = 0;
+      var consecutiveFailures = 0;
+      var stoppedEarly = false;
       String? firstError;
 
       _total = queue.length;
@@ -333,12 +387,20 @@ class ChapterReleaseService extends ChangeNotifier {
           baselines[entry.id] = outcome.baseline;
           if (outcome.seeded) seeded++;
           if (outcome.alert != null) alerts.add(outcome.alert!);
+          consecutiveFailures = 0;
         } catch (e) {
           failed++;
+          consecutiveFailures++;
           firstError ??= mahomiErrorMessage(e);
         }
-        _checked = i + 1;
+        processed = i + 1;
+        _checked = processed;
         notifyListeners();
+        final limit = maxConsecutiveFailures < 1 ? 1 : maxConsecutiveFailures;
+        if (consecutiveFailures >= limit && processed < queue.length) {
+          stoppedEarly = true;
+          break;
+        }
       }
 
       _pruneBaselines(baselines, library);
@@ -349,7 +411,7 @@ class ChapterReleaseService extends ChangeNotifier {
         (sum, alert) => sum + alert.newChapterCount,
       );
       final completedAt = _now();
-      final allFailed = failed == queue.length;
+      final allFailed = processed > 0 && failed == processed;
       String? errorToPersist;
       if (allFailed) {
         errorToPersist = firstError ?? 'Could not check for new chapters.';
@@ -357,6 +419,11 @@ class ChapterReleaseService extends ChangeNotifier {
         errorToPersist = failed == 1
             ? "1 title couldn't be checked."
             : "$failed titles couldn't be checked.";
+      }
+      if (stoppedEarly && !allFailed) {
+        final base = errorToPersist == null ? '' : '$errorToPersist ';
+        errorToPersist =
+            '${base}Stopped after $failed failed check${failed == 1 ? '' : 's'}.';
       }
 
       if (alerts.isNotEmpty) {
@@ -380,7 +447,7 @@ class ChapterReleaseService extends ChangeNotifier {
       }
 
       final result = ChapterReleaseCheckResult(
-        checked: queue.length,
+        checked: processed,
         total: queue.length,
         newChapters: totalNewChapters,
         updatedTitles: alerts.length,
@@ -398,6 +465,17 @@ class ChapterReleaseService extends ChangeNotifier {
       _currentTitle = null;
       notifyListeners();
     }
+  }
+
+  /// Stack status filters also honour AniList/tracker state, since specific
+  /// tracking can leave the local status on Plan to Read while the title is
+  /// actively being read on AniList.
+  bool _matchesStatus(TrackedEntry entry, Set<ReadingStatus> statuses) {
+    if (statuses.contains(entry.status)) return true;
+    for (final state in entry.trackerStates.values) {
+      if (statuses.contains(state.status)) return true;
+    }
+    return false;
   }
 
   ({_EntryBaseline baseline, ChapterReleaseAlert? alert, bool seeded})
@@ -433,10 +511,41 @@ class ChapterReleaseService extends ChangeNotifier {
     final previous = baselines[entry.id];
 
     if (previous == null || previous.fingerprint != fingerprint) {
+      final known = entry.latestChapterNumber;
+      // A title opened before already has a known latest chapter. Use it so the
+      // very first check can still alert, instead of silently seeding at a
+      // newer source value. On a source/match change, seed silently at the
+      // higher of the two to avoid false alerts.
+      if (previous == null &&
+          latest != null &&
+          known != null &&
+          latest > known + 1e-9) {
+        final newNumbers = numbers.where((n) => n > known + 1e-9).length;
+        return (
+          baseline: _EntryBaseline(
+            fingerprint: fingerprint,
+            latestNumber: latest,
+            chapterCount: chapterCount,
+            checkedAt: checkedAt,
+          ),
+          alert: ChapterReleaseAlert(
+            entryId: entry.id,
+            title: entry.media.title,
+            newChapterCount: newNumbers > 0 ? newNumbers : 1,
+            latestChapterNumber: latest,
+            totalChapterCount: chapterCount,
+            sourceName: result.source.name,
+            language: result.language,
+          ),
+          seeded: false,
+        );
+      }
+      final seedLatest =
+          latest != null && known != null && known > latest ? known : latest;
       return (
         baseline: _EntryBaseline(
           fingerprint: fingerprint,
-          latestNumber: latest,
+          latestNumber: seedLatest,
           chapterCount: chapterCount,
           checkedAt: checkedAt,
         ),

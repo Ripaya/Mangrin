@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mangrin/core/constants/app_constants.dart';
 import 'package:mangrin/data/models/media_format.dart';
 import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/media_update_event.dart';
@@ -494,7 +495,7 @@ void main() {
 
     expect(find.text('About'), findsOneWidget);
     expect(find.text('Mangrin'), findsOneWidget);
-    expect(find.text('0.3.0-beta'), findsOneWidget);
+    expect(find.text(AppConstants.appVersion), findsOneWidget);
     expect(find.text('manga.grin'), findsOneWidget);
     expect(find.text('Mahomi Module'), findsOneWidget);
     expect(find.textContaining('Ripaya'), findsNothing);

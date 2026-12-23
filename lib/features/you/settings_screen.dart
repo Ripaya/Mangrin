@@ -51,7 +51,8 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   late final HeaderSearchController _searchController;
   final PermissionControlService _permissions = PermissionControlService();
 
@@ -71,14 +72,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ],
       sortOptions: const ['Default', 'A–Z'],
     );
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_permissions.refreshStatuses());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     _permissions.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The user may grant notifications in system settings and come back.
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_permissions.refreshStatuses());
+    }
   }
 
   Future<void> _toggleChapterNotifications(

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mangrin/core/constants/app_constants.dart';
 import 'package:mangrin/core/crash/crash_guard.dart';
 import 'package:mangrin/core/theme/mangrin_theme.dart';
 import 'package:mangrin/features/you/crash_fallback_screen.dart';
@@ -19,7 +20,7 @@ void main() {
     expect(guard.activeCrash!.error, isA<StateError>());
 
     final text = guard.activeCrash!.toFormattedText();
-    expect(text, contains('0.3.0-beta'));
+    expect(text, contains(AppConstants.appVersion));
     expect(text, contains('Boom'));
     expect(text, contains('During test'));
 
