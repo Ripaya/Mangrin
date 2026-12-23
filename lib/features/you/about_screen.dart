@@ -29,6 +29,7 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String _description =
       'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery, MyAnimeList RSS news, Mahomi chapter sources, and a gesture-driven reader.';
   static const List<String> _changelogItems = [
+    'Chapter-release notifications via Mahomi with Settings controls',
     'Mahomi source module with automatic bundle updates & WebView verification',
     'History timeline with visited, read, and tracked events',
     'Three-mode app backgrounds, readers settings, trailers, and downloads',

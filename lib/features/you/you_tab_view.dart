@@ -316,6 +316,18 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openSettings,
       ),
       _YouSearchItem(
+        title: 'Chapter notifications',
+        section: 'Settings',
+        icon: Icons.notifications_active_outlined,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
+        title: 'Check frequency',
+        section: 'Settings',
+        icon: Icons.notifications_active_outlined,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
         title: 'Data & Security',
         section: 'Data & Security',
         icon: Icons.shield_outlined,

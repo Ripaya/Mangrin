@@ -119,9 +119,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     final lastResult = _releaseService.lastResult;
     if (lastResult != null && lastResult.skipped) {
+      final staleWifiSkip = lastResult.skipReason == 'wifiRequired' &&
+          !widget.prefs.chapterCheckWifiOnly;
+      final staleMahomiSkip = lastResult.skipReason == 'mahomiDisabled' &&
+          widget.prefs.mahomiEnabled;
       final message = lastResult.skipMessage;
-      if (message == null || message.isEmpty) return null;
-      return (text: message, color: colors.tertiary);
+      if (!staleWifiSkip &&
+          !staleMahomiSkip &&
+          message != null &&
+          message.isNotEmpty) {
+        return (text: message, color: colors.tertiary);
+      }
     }
     final error = widget.prefs.lastChapterCheckError;
     final lastAt = widget.prefs.lastChapterCheckAt;

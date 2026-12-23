@@ -27,10 +27,14 @@ class NotificationService {
   final Set<String> _notifiedNewsKeys = {};
   final Set<String> _notifiedChapterKeys = {};
   bool _loaded = false;
+  Future<void>? _loadFuture;
 
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
-    _loaded = true;
+    return _loadFuture ??= _loadPersistedKeys();
+  }
+
+  Future<void> _loadPersistedKeys() async {
     try {
       final sp = await SharedPreferences.getInstance();
       _notifiedUpdateKeys
@@ -38,7 +42,11 @@ class NotificationService {
       _notifiedNewsKeys.addAll(sp.getStringList(_notifiedNewsKey) ?? const []);
       _notifiedChapterKeys
           .addAll(sp.getStringList(_notifiedChaptersKey) ?? const []);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _loaded = true;
+      _loadFuture = null;
+    }
   }
 
   Future<void> _persistKeys(String prefKey, Set<String> values) async {

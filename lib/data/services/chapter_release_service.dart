@@ -451,8 +451,30 @@ class ChapterReleaseService extends ChangeNotifier {
 
     if (latest != null) {
       if (previous.latestNumber == null) {
-        // Previously unparseable chapter labels; seed silently on first numeric.
-        nextLatest = latest;
+        if (chapterCount > previous.chapterCount) {
+          // Previously unparseable/empty chapters; new entries arrived and are
+          // now numeric (e.g. first chapter of a Plan to Read title).
+          alert = ChapterReleaseAlert(
+            entryId: entry.id,
+            title: entry.media.title,
+            newChapterCount: chapterCount - previous.chapterCount,
+            latestChapterNumber: latest,
+            totalChapterCount: chapterCount,
+            sourceName: result.source.name,
+            language: result.language,
+          );
+          nextLatest = latest;
+          nextCount = chapterCount;
+        } else if (chapterCount == previous.chapterCount) {
+          // Labels became parseable without adding chapters; adopt numeric
+          // baseline silently.
+          nextLatest = latest;
+          nextCount = chapterCount;
+        } else {
+          // Temporary truncation below the non-numeric high-water mark.
+          nextLatest = null;
+          nextCount = previous.chapterCount;
+        }
       } else if (latest > previous.latestNumber! + 1e-9) {
         final newNumbers =
             numbers.where((n) => n > previous.latestNumber! + 1e-9).length;

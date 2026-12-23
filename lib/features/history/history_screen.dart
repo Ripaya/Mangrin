@@ -155,8 +155,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
     if (ok == true && mounted) {
       await _history.clearAll();
+      if (!mounted) return;
       setState(() => _selectedIds.clear());
-      if (mounted) showMangrinSnackBar(context, 'History cleared');
+      showMangrinSnackBar(context, 'History cleared');
     }
   }
 

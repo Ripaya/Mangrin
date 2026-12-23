@@ -579,6 +579,46 @@ void main() {
     expect(alerts.last.totalChapterCount, 5);
   });
 
+  test('first chapter after an empty baseline is announced', () async {
+    final repos = await _repos();
+    await repos.library.trackMedia(
+      _media('anilist:170', 'Upcoming Title'),
+      status: ReadingStatus.planToRead,
+    );
+    await repos.prefs.setChapterNotificationStatuses({
+      ReadingStatus.planToRead,
+    });
+    var chapters = <double>[];
+    final alerts = <ChapterReleaseAlert>[];
+    final service = ChapterReleaseService(
+      loader: (m,
+              {overrideLanguage,
+              preferredScanlator,
+              stickToScanlator = false,
+              forcedSourceId,
+              forcedMatchedId,
+              forcedMatchedUrl,
+              forcedMatchedSlug,
+              forcedMatchedTitle,
+              prefs}) async =>
+          _result(chapters),
+      notifier: (items) async => alerts.addAll(items),
+      wifiChecker: () async => true,
+    );
+
+    final seeded =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(seeded.seeded, 1);
+    expect(alerts, isEmpty);
+
+    chapters = [1];
+    final released =
+        await service.checkNow(library: repos.library, prefs: repos.prefs);
+    expect(released.newChapters, 1);
+    expect(alerts.single.latestChapterNumber, 1);
+    expect(alerts.single.newChapterCount, 1);
+  });
+
   test('overlapping checks are rejected while a run is in progress', () async {
     final repos = await _repos();
     await repos.library.trackMedia(
