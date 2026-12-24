@@ -946,6 +946,22 @@ class MahomiService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Marks a source as having rotated signing keys and kicks off a forced
+  /// bundle refresh so the next attempt uses the new keys without a manual
+  /// refresh in the UI.
+  void _handleKeysRotated(String sourceId, String message) {
+    _markKeysRotated(sourceId, message);
+    unawaited(
+      () async {
+        try {
+          await refreshBundle(force: true);
+        } catch (_) {
+          // Best effort: the periodic bundle check retries on its own.
+        }
+      }(),
+    );
+  }
+
   void _markSuccess(String sourceId) {
     _keysRotatedUntil.remove(sourceId);
     final current = _statuses[sourceId];
@@ -1047,7 +1063,7 @@ class MahomiService extends ChangeNotifier {
       throw mapped;
     }
     if (mapped is MahomiSourceException && mapped.isKeyRotation) {
-      _markKeysRotated(sourceId, mapped.message);
+      _handleKeysRotated(sourceId, mapped.message);
       throw mapped;
     }
     if (identical(mapped, error)) {
@@ -1181,7 +1197,7 @@ class MahomiService extends ChangeNotifier {
           throw mapped;
         }
         if (mapped is MahomiSourceException && mapped.isKeyRotation) {
-          _markKeysRotated(sourceId, mapped.message);
+          _handleKeysRotated(sourceId, mapped.message);
           throw mapped;
         }
         lastError = mapped;
@@ -1221,7 +1237,7 @@ class MahomiService extends ChangeNotifier {
                 challengeError ??= mapped;
               } else if (mapped is MahomiSourceException &&
                   mapped.isKeyRotation) {
-                _markKeysRotated(sourceId, mapped.message);
+                _handleKeysRotated(sourceId, mapped.message);
                 keyRotationError ??= mapped;
               } else {
                 lastError ??= mapped;

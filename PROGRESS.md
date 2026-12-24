@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.1-alpha` (`0.3.1-alpha+15`) • App ID: `manga.grin`
+## Current Version: `0.3.1-alpha` (`0.3.1-alpha+16`) • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
