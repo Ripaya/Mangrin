@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.1-alpha` (`0.3.1-alpha+16`) • App ID: `manga.grin`
+## Current Version: `0.3.2-alpha` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -40,6 +40,12 @@
 - [x] Distributed permission prompts: Notifications on first Story open and inline in Settings, Install Packages in Extensions, Storage/Others in Data & Security
 - [x] Mahomi chapter-release notifications: Settings Notification controls (enable, status chips, cadence, Wi-Fi-only, permission action, manual Check now), persisted baselines/dedupe, foreground/lifecycle checks, and `mangrin_chapters` Android channel
 - [x] Resilient networking: classified friendly errors and bounded retry/backoff for reader pages, downloads, metadata, and Mahomi requests
+- [x] Cross-source chapter progress sync (watermarks, status, downloads, bindings)
+- [x] `Read till here` chapter action (3-dot menu + selection toolbar)
+- [x] Content/chapter/page caching with stale-while-revalidate instant opens
+- [x] Multi-chapter reader byte cache (LRU bounded by chapters/bytes) with next-chapter prefetch
+- [x] Mahomi bundle refresh single-flight; automatic one-shot retry after signing key rotation
+- [x] WebView credential capture: Set-Cookie parsing (Domain/Expires/Max-Age), per-host cookie sync, persisted WebView user-agent override
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)
