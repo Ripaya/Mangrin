@@ -72,6 +72,60 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool _chaptersError = false;
   CachedStackChapters? _cachedChapters;
 
+  bool _cachedMatchesBinding(
+    CachedStackChapters cached,
+    TrackedEntry? state,
+  ) {
+    final stateSource = MahomiService.sourceIdFromExtension(
+      state?.sourceExtensionId,
+    );
+    final cachedSource = MahomiService.sourceIdFromExtension(cached.sourceId);
+    if (stateSource != null && stateSource != cachedSource) return false;
+    final stateMatch = state?.matchedSourceId;
+    if (stateMatch != null &&
+        stateMatch.isNotEmpty &&
+        cached.matchedId != stateMatch) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _openCachedChapters(
+    CachedStackChapters cached, {
+    bool refreshOnOpen = false,
+  }) async {
+    final scope = MangrinShellScope.maybeOf(context);
+    final prefs = scope?.prefs;
+    final media = widget.library.stateFor(widget.media.id)?.media ?? widget.media;
+    await ChaptersScreen.open(
+      context,
+      media: media,
+      library: widget.library,
+      chapters: cached.chapters,
+      source: Source(
+        id: cached.sourceId ?? MahomiService.shared.createMahomiSource().id,
+        name: cached.sourceName ?? 'Mahomi',
+        baseUrl: cached.sourceBaseUrl ?? '',
+        lang: cached.language,
+        itemType: ItemType.manga,
+      ),
+      prefs: prefs,
+      anilistAuth: scope?.anilistAuth,
+      activeLanguage: cached.language,
+      availableLanguages: cached.availableLanguages,
+      scanlators: cached.scanlators,
+      scanlatorChapterCounts: cached.scanlatorChapterCounts,
+      primaryScanlator: cached.primaryScanlator,
+      primaryScanlatorMaxChapter: cached.primaryScanlatorMaxChapter,
+      continuationScanlators: cached.continuationScanlators,
+      matchedId: cached.matchedId,
+      matchedTitle: cached.matchedTitle,
+      confirmedChapterCount: cached.confirmedChapterCount,
+      chapterCountFromSource: cached.chapterCountFromSource,
+      refreshOnOpen: refreshOnOpen,
+    );
+  }
+
   Future<void> _triggerLoadChapters({
     bool openReaderDirectly = false,
     String? overrideSourceId,
@@ -93,6 +147,37 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         showMangrinSnackBar(context, 'Mahomi is turned off');
       }
       return;
+    }
+    final hasExplicitRequest =
+        overrideSourceId != null ||
+        overrideLanguage != null ||
+        overrideScanlator != null ||
+        overrideStickToScanlator != null ||
+        forcedMatchedId != null ||
+        forcedMatchedUrl != null ||
+        forcedMatchedSlug != null ||
+        forcedMatchedTitle != null ||
+        clearManualMatch;
+    if (!openReaderDirectly && !hasExplicitRequest) {
+      final state = widget.library.stateFor(widget.media.id);
+      final cached =
+          StackContentCache.shared.peek(widget.media.id) ?? _cachedChapters;
+      if (cached != null &&
+          cached.chapters.isNotEmpty &&
+          _cachedMatchesBinding(cached, state)) {
+        _cachedChapters = cached;
+        _navigatingToChapters = true;
+        try {
+          await _openCachedChapters(cached, refreshOnOpen: true);
+        } finally {
+          if (mounted) _navigatingToChapters = false;
+        }
+        final updated = StackContentCache.shared.peek(widget.media.id);
+        if (updated != null && mounted) {
+          setState(() => _cachedChapters = updated);
+        }
+        return;
+      }
     }
     setState(() {
       _fetchingChapters = true;
@@ -171,6 +256,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         continuationScanlators: result.continuationScanlators,
         scanlatorChapterCounts: result.scanlatorChapterCounts,
         confirmedChapterCount: result.confirmedChapterCount,
+        chapterCountFromSource: result.chapterCountFromSource,
       );
       _cachedChapters = cached;
       unawaited(StackContentCache.shared.put(widget.media.id, cached));
@@ -437,33 +523,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           _chaptersError = false;
         });
         try {
-          await ChaptersScreen.open(
-            context,
-            media: widget.media,
-            library: widget.library,
-            chapters: cached.chapters,
-            source: Source(
-              id: cached.sourceId ?? MahomiService.shared.createMahomiSource().id,
-              name: cached.sourceName ?? 'Mahomi',
-              baseUrl: cached.sourceBaseUrl ?? '',
-              lang: cached.language,
-              itemType: ItemType.manga,
-            ),
-            prefs: prefs,
-            anilistAuth: scope?.anilistAuth,
-            activeLanguage: cached.language,
-            availableLanguages: cached.availableLanguages,
-            scanlators: cached.scanlators,
-            scanlatorChapterCounts: cached.scanlatorChapterCounts,
-            primaryScanlator: cached.primaryScanlator,
-            primaryScanlatorMaxChapter: cached.primaryScanlatorMaxChapter,
-            continuationScanlators: cached.continuationScanlators,
-            matchedId: cached.matchedId,
-            matchedTitle: cached.matchedTitle,
-            confirmedChapterCount: cached.confirmedChapterCount,
-          );
+          await _openCachedChapters(cached);
         } finally {
-          _navigatingToChapters = false;
+          if (mounted) _navigatingToChapters = false;
         }
         return;
       }
@@ -752,6 +814,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           forcedMatchedSlug: clearManualMatch ? null : manualMatch?.slug,
           forcedMatchedTitle: clearManualMatch ? null : manualMatch?.title,
           prefs: prefs,
+          forceRefresh: true,
         );
         final cached = CachedStackChapters(
           chapters: result.chapters,
@@ -771,6 +834,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           continuationScanlators: result.continuationScanlators,
           scanlatorChapterCounts: result.scanlatorChapterCounts,
           confirmedChapterCount: result.confirmedChapterCount,
+          chapterCountFromSource: result.chapterCountFromSource,
         );
         if (mounted) setState(() => _cachedChapters = cached);
         await StackContentCache.shared.put(widget.media.id, cached);
@@ -808,6 +872,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           forcedMatchedSlug: current?.matchedSlug,
           forcedMatchedTitle: current?.matchedTitle,
           prefs: prefs,
+          forceRefresh: true,
         );
         final cached = CachedStackChapters(
           chapters: res.chapters,
@@ -827,6 +892,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           continuationScanlators: res.continuationScanlators,
           scanlatorChapterCounts: res.scanlatorChapterCounts,
           confirmedChapterCount: res.confirmedChapterCount,
+          chapterCountFromSource: res.chapterCountFromSource,
         );
         if (mounted) setState(() => _cachedChapters = cached);
         await StackContentCache.shared.put(widget.media.id, cached);

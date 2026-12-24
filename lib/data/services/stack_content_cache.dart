@@ -25,6 +25,7 @@ class CachedStackChapters {
     this.continuationScanlators = const [],
     this.scanlatorChapterCounts = const {},
     this.confirmedChapterCount,
+    this.chapterCountFromSource = false,
   });
 
   final List<DEpisode> chapters;
@@ -44,6 +45,10 @@ class CachedStackChapters {
   final List<String> continuationScanlators;
   final Map<String, int> scanlatorChapterCounts;
   final int? confirmedChapterCount;
+  final bool chapterCountFromSource;
+
+  bool isOlderThan(Duration maxAge, {DateTime? now}) =>
+      (now ?? DateTime.now()).difference(cachedAt) > maxAge;
 
   Map<String, dynamic> toJson() => {
         'language': language,
@@ -66,6 +71,7 @@ class CachedStackChapters {
           'scanlatorChapterCounts': scanlatorChapterCounts,
         if (confirmedChapterCount != null)
           'confirmedChapterCount': confirmedChapterCount,
+        if (chapterCountFromSource) 'chapterCountFromSource': true,
         'chapters': chapters
             .map(
               (c) => {
@@ -138,6 +144,7 @@ class CachedStackChapters {
               .toList(),
       scanlatorChapterCounts: counts,
       confirmedChapterCount: (json['confirmedChapterCount'] as num?)?.toInt(),
+      chapterCountFromSource: json['chapterCountFromSource'] == true,
     );
   }
 }
@@ -153,6 +160,7 @@ class StackContentCache {
 
   final Directory? _rootOverride;
   final Map<String, CachedStackChapters> _memory = {};
+  final Map<String, Future<CachedStackChapters?>> _inFlight = {};
 
   String _fileKey(String mediaId) {
     var hash = 0x811c9dc5;
@@ -163,21 +171,35 @@ class StackContentCache {
     return hash.toRadixString(16).padLeft(8, '0');
   }
 
-  Future<Directory> _dir() async {
-    if (_rootOverride != null) {
-      if (!await _rootOverride.exists()) {
-        await _rootOverride.create(recursive: true);
-      }
-      return _rootOverride;
-    }
+  Future<Directory> _cacheDir() async {
+    if (_rootOverride != null) return _rootOverride;
     final base = await getApplicationDocumentsDirectory();
-    final dir = Directory('${base.path}/stack_cache');
+    return Directory('${base.path}/stack_cache');
+  }
+
+  Future<Directory> _dir() async {
+    final dir = await _cacheDir();
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
 
+  Future<Directory?> _existingDir() async {
+    try {
+      final dir = await _cacheDir();
+      return await dir.exists() ? dir : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<File> _fileFor(String mediaId) async {
     final dir = await _dir();
+    return File('${dir.path}/${_fileKey(mediaId)}.json');
+  }
+
+  Future<File?> _existingFileFor(String mediaId) async {
+    final dir = await _existingDir();
+    if (dir == null) return null;
     return File('${dir.path}/${_fileKey(mediaId)}.json');
   }
 
@@ -186,9 +208,23 @@ class StackContentCache {
   Future<CachedStackChapters?> get(String mediaId) async {
     final mem = _memory[mediaId];
     if (mem != null) return mem;
+    final pending = _inFlight[mediaId];
+    if (pending != null) return pending;
+    final future = _loadFromDisk(mediaId);
+    _inFlight[mediaId] = future;
     try {
-      final file = await _fileFor(mediaId);
-      if (!await file.exists()) return null;
+      return await future;
+    } finally {
+      if (identical(_inFlight[mediaId], future)) {
+        _inFlight.remove(mediaId);
+      }
+    }
+  }
+
+  Future<CachedStackChapters?> _loadFromDisk(String mediaId) async {
+    try {
+      final file = await _existingFileFor(mediaId);
+      if (file == null || !await file.exists()) return null;
       final raw = await file.readAsString();
       if (raw.isEmpty) return null;
       final parsed = CachedStackChapters.fromJson(
@@ -207,7 +243,9 @@ class StackContentCache {
     _memory[mediaId] = entry;
     try {
       final file = await _fileFor(mediaId);
-      final tmp = File('${file.path}.tmp');
+      final tmp = File(
+        '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
       await tmp.writeAsString(jsonEncode(entry.toJson()), flush: true);
       await tmp.rename(file.path);
     } catch (_) {}
@@ -215,17 +253,19 @@ class StackContentCache {
 
   Future<void> remove(String mediaId) async {
     _memory.remove(mediaId);
+    _inFlight.remove(mediaId);
     try {
-      final file = await _fileFor(mediaId);
-      if (await file.exists()) await file.delete();
+      final file = await _existingFileFor(mediaId);
+      if (file != null && await file.exists()) await file.delete();
     } catch (_) {}
   }
 
   Future<void> clearAll() async {
     _memory.clear();
+    _inFlight.clear();
     try {
-      final dir = await _dir();
-      if (await dir.exists()) await dir.delete(recursive: true);
+      final dir = await _existingDir();
+      if (dir != null) await dir.delete(recursive: true);
     } catch (_) {}
   }
 }

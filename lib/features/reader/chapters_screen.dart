@@ -50,6 +50,7 @@ class ChaptersScreen extends StatefulWidget {
     this.matchedTitle,
     this.confirmedChapterCount,
     this.chapterCountFromSource = false,
+    this.refreshOnOpen = false,
   });
 
   final MediaItem media;
@@ -69,6 +70,7 @@ class ChaptersScreen extends StatefulWidget {
   final String? matchedTitle;
   final int? confirmedChapterCount;
   final bool chapterCountFromSource;
+  final bool refreshOnOpen;
 
   static Future<void> open(
     BuildContext context, {
@@ -89,6 +91,7 @@ class ChaptersScreen extends StatefulWidget {
     String? matchedTitle,
     int? confirmedChapterCount,
     bool chapterCountFromSource = false,
+    bool refreshOnOpen = false,
   }) {
     return Navigator.of(context).push<void>(
       MangrinPageRoute<void>(
@@ -110,6 +113,7 @@ class ChaptersScreen extends StatefulWidget {
           matchedTitle: matchedTitle,
           confirmedChapterCount: confirmedChapterCount,
           chapterCountFromSource: chapterCountFromSource,
+          refreshOnOpen: refreshOnOpen,
         ),
       ),
     );
@@ -184,6 +188,11 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     if (state != null) {
       unawaited(_downloads.reconcileEntryDownloads(state, widget.library));
     }
+    if (widget.refreshOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_refreshChapters(forceRefresh: true));
+      });
+    }
   }
 
   void _showMessage(String message) {
@@ -207,6 +216,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     String? forcedMatchedSlug,
     String? forcedMatchedTitle,
     bool clearManualMatch = false,
+    bool forceRefresh = false,
   }) async {
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = widget.prefs ?? scope?.prefs;
@@ -253,6 +263,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
         forcedMatchedSlug: requestMatchedSlug,
         forcedMatchedTitle: requestMatchedTitle,
         prefs: prefs,
+        forceRefresh: forceRefresh,
       );
       if (!mounted) return;
       setState(() {
@@ -291,6 +302,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
             continuationScanlators: result.continuationScanlators,
             scanlatorChapterCounts: result.scanlatorChapterCounts,
             confirmedChapterCount: result.confirmedChapterCount,
+            chapterCountFromSource: result.chapterCountFromSource,
           ),
         ),
       );
@@ -340,6 +352,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
             forcedMatchedSlug: forcedMatchedSlug,
             forcedMatchedTitle: forcedMatchedTitle,
             clearManualMatch: clearManualMatch,
+            forceRefresh: forceRefresh,
           );
         } else if (mounted) {
           _showMessage('Verification was not completed');
@@ -359,6 +372,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           forcedMatchedSlug: forcedMatchedSlug,
           forcedMatchedTitle: forcedMatchedTitle,
           clearManualMatch: clearManualMatch,
+          forceRefresh: forceRefresh,
         ),
       );
     } catch (e) {
@@ -764,6 +778,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           forcedMatchedSlug: manualMatch?.slug,
           forcedMatchedTitle: manualMatch?.title,
           clearManualMatch: clearManualMatch,
+          forceRefresh: true,
         );
       },
       ensureChaptersLoaded: () async => _chapters,
@@ -1025,7 +1040,10 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           );
         }
         if (mounted) Navigator.of(context).pop();
-        await _refreshChapters(overrideStickToScanlator: false);
+        await _refreshChapters(
+          overrideStickToScanlator: false,
+          forceRefresh: true,
+        );
         if (mounted && _chapters.isNotEmpty) {
           final ordered = [..._chapters].reversed.toList();
           final nextIdx = ordered.indexWhere(
@@ -1366,7 +1384,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                           onNotification: _handleChapterScroll,
                           child: RefreshIndicator(
                             color: colors.primary,
-                            onRefresh: _refreshChapters,
+                            onRefresh: () =>
+                                _refreshChapters(forceRefresh: true),
                             child: ListView.separated(
                               physics: const AlwaysScrollableScrollPhysics(
                                 parent: BouncingScrollPhysics(),

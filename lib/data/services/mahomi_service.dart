@@ -19,6 +19,7 @@ import '../repositories/app_preferences_repository.dart';
 import '../sources/anilist_source.dart';
 import 'cookie_store.dart';
 import 'mahomi_bundle_store.dart';
+import 'mahomi_response_cache.dart';
 import 'mangrin_bridge_network.dart';
 
 /// Raised when Mahomi hits Cloudflare, CAPTCHA, or another anti-bot gate and
@@ -248,7 +249,9 @@ class MahomiService extends ChangeNotifier {
     String? resourceKey,
     List<String> fallbackMirrors = const [],
     String? appVersion,
-  }) : _cookieStore = cookieStore ?? CookieStore.shared {
+    MahomiResponseCache? responseCache,
+  })  : _cookieStore = cookieStore ?? CookieStore.shared,
+        _responseCache = responseCache ?? MahomiResponseCache.shared {
     _bundleLoader =
         bundleLoader ??
         MahomiBundleLoader(
@@ -303,7 +306,15 @@ class MahomiService extends ChangeNotifier {
     'ar': 'Arabic',
   };
 
+  static const String _chaptersCacheNamespace = 'chapters';
+  static const String _searchCacheNamespace = 'search';
+  static const String _pagesCacheNamespace = 'pages';
+  static const Duration chaptersCacheTtl = Duration(minutes: 3);
+  static const Duration searchCacheTtl = Duration(minutes: 15);
+  static const Duration pagesCacheTtl = Duration(minutes: 8);
+
   final CookieStore _cookieStore;
+  final MahomiResponseCache _responseCache;
   late final MahomiBundleLoader _bundleLoader;
   String? _userAgentOverride;
   String _activeClientCacheKey = '';
@@ -312,6 +323,10 @@ class MahomiService extends ChangeNotifier {
 
   final Map<String, MahomiSourceStatus> _statuses = {};
   final Map<String, DateTime> _keysRotatedUntil = {};
+  final Map<String, Future<MahomiLoadResult>> _inFlightChapters = {};
+  final Map<String, Future<List<MahomiSearchCandidate>>> _inFlightSearch = {};
+  final Map<String, Future<List<String>>> _inFlightPages = {};
+  String? _lastBundleCacheSignature;
 
   Future<MahomiBundle?>? _loadBundleFuture;
 
@@ -670,7 +685,31 @@ class MahomiService extends ChangeNotifier {
         .join(' ');
   }
 
+  String _bundleCacheSignature(MahomiBundle? bundle) {
+    if (bundle == null) return 'none';
+    var keysPart = '';
+    try {
+      keysPart = jsonEncode(bundle.keys);
+    } catch (_) {
+      keysPart = '';
+    }
+    final origins = (_statuses.entries.toList()
+          ..sort((a, b) => a.key.compareTo(b.key)))
+        .map((e) => '${e.key}=${e.value.origin}')
+        .join(',');
+    return '${bundle.bundleVersion}|${bundle.updatedAt}|$origins|$keysPart';
+  }
+
   void _applyBundle(MahomiBundle bundle) {
+    final signature = _bundleCacheSignature(bundle);
+    if (_lastBundleCacheSignature != null &&
+        _lastBundleCacheSignature != signature) {
+      // A new bundle can rotate keys and source origins, making cached
+      // chapter/page URLs stale.
+      _responseCache.clearMemory();
+      unawaited(_responseCache.clear());
+    }
+    _lastBundleCacheSignature = signature;
     // A refreshed bundle can carry rotated keys, so clear short-lived
     // key-expiry cooldowns and let sources be retried immediately.
     _keysRotatedUntil.clear();
@@ -1162,6 +1201,54 @@ class MahomiService extends ChangeNotifier {
     int? expectedChapterCount,
   }) async {
     _ensureSourceActive(sourceId, capability: 'search');
+    final cacheKey = [
+      _bundleCacheSignature(activeBundle),
+      sourceId,
+      customQuery?.trim() ?? '',
+      expectedChapterCount?.toString() ?? '',
+      media.id,
+      media.title,
+      media.subtitle ?? '',
+      media.synonyms.join('|'),
+    ].join('\u0001');
+    final cached = _decodeSearchCandidates(
+      await _responseCache.get(_searchCacheNamespace, cacheKey),
+    );
+    if (cached != null) return cached;
+    final pending = _inFlightSearch[cacheKey];
+    if (pending != null) return pending;
+    final future = _searchSourceCandidatesUncached(
+      media,
+      sourceId: sourceId,
+      customQuery: customQuery,
+      expectedChapterCount: expectedChapterCount,
+    );
+    _inFlightSearch[cacheKey] = future;
+    try {
+      final results = await future;
+      if (results.isNotEmpty) {
+        await _responseCache.put(
+          _searchCacheNamespace,
+          cacheKey,
+          _encodeSearchCandidates(results),
+          ttl: searchCacheTtl,
+        );
+      }
+      return results;
+    } finally {
+      if (identical(_inFlightSearch[cacheKey], future)) {
+        _inFlightSearch.remove(cacheKey);
+      }
+    }
+  }
+
+  Future<List<MahomiSearchCandidate>> _searchSourceCandidatesUncached(
+    MediaItem media, {
+    required String sourceId,
+    String? customQuery,
+    int? expectedChapterCount,
+  }) async {
+    _ensureSourceActive(sourceId, capability: 'search');
     final client = _adapterFor(sourceId);
     await _cookieStore.load();
     final queries = customQuery != null && customQuery.trim().isNotEmpty
@@ -1321,6 +1408,90 @@ class MahomiService extends ChangeNotifier {
   /// distinct chapters** and reports any other scanlators that have posted
   /// further ahead via `continuationScanlators` / `primaryScanlatorMaxChapter`.
   Future<MahomiLoadResult> loadChaptersForMedia(
+    MediaItem media, {
+    String? overrideLanguage,
+    String? preferredScanlator,
+    bool stickToScanlator = false,
+    String? forcedSourceId,
+    String? forcedMatchedId,
+    String? forcedMatchedUrl,
+    String? forcedMatchedSlug,
+    String? forcedMatchedTitle,
+    AppPreferencesRepository? prefs,
+    bool forceRefresh = false,
+  }) async {
+    await ensureBundleLoaded();
+    final candidates = _candidateSourceIds(
+      'chapters',
+      forcedSourceId: forcedSourceId,
+      prefs: prefs,
+    );
+    if (candidates.isEmpty) {
+      throw StateError(
+        'No Mahomi sources loaded yet. Refresh the Mahomi bundle.',
+      );
+    }
+    final language = await resolveLanguage(
+      overrideLanguage: overrideLanguage,
+      prefs: prefs,
+    );
+    final cacheKey = [
+      _bundleCacheSignature(activeBundle),
+      candidates.join(','),
+      media.id,
+      media.title,
+      media.subtitle ?? '',
+      media.synonyms.join('|'),
+      media.totalChapters?.toString() ?? '',
+      language,
+      preferredScanlator ?? '',
+      stickToScanlator ? '1' : '0',
+      forcedSourceId ?? '',
+      forcedMatchedId ?? '',
+      forcedMatchedUrl ?? '',
+      forcedMatchedSlug ?? '',
+      forcedMatchedTitle ?? '',
+    ].join('\u0001');
+    if (!forceRefresh) {
+      final cached = _decodeLoadResult(
+        await _responseCache.get(_chaptersCacheNamespace, cacheKey),
+      );
+      if (cached != null && cached.chapters.isNotEmpty) return cached;
+      final pending = _inFlightChapters[cacheKey];
+      if (pending != null) return pending;
+    }
+    final future = _loadChaptersForMediaUncached(
+      media,
+      overrideLanguage: language,
+      preferredScanlator: preferredScanlator,
+      stickToScanlator: stickToScanlator,
+      forcedSourceId: forcedSourceId,
+      forcedMatchedId: forcedMatchedId,
+      forcedMatchedUrl: forcedMatchedUrl,
+      forcedMatchedSlug: forcedMatchedSlug,
+      forcedMatchedTitle: forcedMatchedTitle,
+      prefs: prefs,
+    );
+    _inFlightChapters[cacheKey] = future;
+    try {
+      final result = await future;
+      if (result.chapters.isNotEmpty) {
+        await _responseCache.put(
+          _chaptersCacheNamespace,
+          cacheKey,
+          _encodeLoadResult(result),
+          ttl: chaptersCacheTtl,
+        );
+      }
+      return result;
+    } finally {
+      if (identical(_inFlightChapters[cacheKey], future)) {
+        _inFlightChapters.remove(cacheKey);
+      }
+    }
+  }
+
+  Future<MahomiLoadResult> _loadChaptersForMediaUncached(
     MediaItem media, {
     String? overrideLanguage,
     String? preferredScanlator,
@@ -1825,6 +1996,7 @@ class MahomiService extends ChangeNotifier {
     DEpisode episode, {
     AppPreferencesRepository? prefs,
     String? sourceId,
+    bool forceRefresh = false,
   }) async {
     await ensureBundleLoaded();
     final resolvedSourceId =
@@ -1838,46 +2010,243 @@ class MahomiService extends ChangeNotifier {
     if (chapterId.isEmpty) {
       throw StateError('Invalid Mahomi chapter ID');
     }
-    try {
-      final res = await client
-          .getPages(chapterId)
-          .timeout(const Duration(seconds: 22));
-      _markSuccess(resolvedSourceId);
-      final rawPages = res.items;
-      final referer = _refererFor(resolvedSourceId);
-      final sourceHosts = _sourceHostsFor(resolvedSourceId);
-      final sourceCookie = _cookieStore.cookieHeaderForUrl(sourceOrigin);
-      final baseHeaders = <String, String>{
-        if (referer.isNotEmpty) 'Referer': referer,
-        'User-Agent': _effectiveUserAgent,
-        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-      };
-      return rawPages
-          .map((p) => (p['url'] ?? '').toString().trim())
-          .where((u) => u.startsWith('https://') || u.startsWith('http://'))
-          .map((u) {
-            final pageHost = _normalizedHost(u);
-            final sameSource =
-                pageHost != null &&
-                sourceHosts.any(
-                  (h) => pageHost == h || pageHost.endsWith('.$h'),
-                );
-            final headers = <String, String>{
-              ...baseHeaders,
-              if (sameSource && sourceCookie != null && sourceCookie.isNotEmpty)
-                'Cookie': sourceCookie,
-            };
-            return PageUrl(u, headers: headers);
-          })
-          .toList();
-    } catch (e) {
-      _throwMappedSourceFailure(
-        e,
-        resolvedSourceId,
-        episode.url ?? sourceOrigin,
+    final cacheKey = [
+      _bundleCacheSignature(activeBundle),
+      resolvedSourceId,
+      chapterId,
+    ].join('\u0001');
+    List<String>? rawUrls;
+    if (!forceRefresh) {
+      rawUrls = _decodePageUrls(
+        await _responseCache.get(_pagesCacheNamespace, cacheKey),
       );
     }
+    if (rawUrls == null) {
+      Future<List<String>> fetchPages() async {
+        try {
+          final res = await client
+              .getPages(chapterId)
+              .timeout(const Duration(seconds: 22));
+          _markSuccess(resolvedSourceId);
+          return res.items
+              .map((p) => (p['url'] ?? '').toString().trim())
+              .where(
+                (u) => u.startsWith('https://') || u.startsWith('http://'),
+              )
+              .toList(growable: false);
+        } catch (e) {
+          _throwMappedSourceFailure(
+            e,
+            resolvedSourceId,
+            episode.url ?? sourceOrigin,
+          );
+        }
+      }
+
+      final pending = _inFlightPages[cacheKey];
+      if (pending != null && !forceRefresh) {
+        rawUrls = await pending;
+      } else {
+        final future = fetchPages();
+        _inFlightPages[cacheKey] = future;
+        try {
+          final fetched = await future;
+          if (fetched.isNotEmpty) {
+            await _responseCache.put(
+              _pagesCacheNamespace,
+              cacheKey,
+              fetched,
+              ttl: pagesCacheTtl,
+            );
+          }
+          rawUrls = fetched;
+        } finally {
+          if (identical(_inFlightPages[cacheKey], future)) {
+            _inFlightPages.remove(cacheKey);
+          }
+        }
+      }
+    }
+    final referer = _refererFor(resolvedSourceId);
+    final sourceHosts = _sourceHostsFor(resolvedSourceId);
+    final sourceCookie = _cookieStore.cookieHeaderForUrl(sourceOrigin);
+    final baseHeaders = <String, String>{
+      if (referer.isNotEmpty) 'Referer': referer,
+      'User-Agent': _effectiveUserAgent,
+      'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    };
+    return rawUrls.map((u) {
+      final pageHost = _normalizedHost(u);
+      final sameSource =
+          pageHost != null &&
+          sourceHosts.any((h) => pageHost == h || pageHost.endsWith('.$h'));
+      final headers = <String, String>{
+        ...baseHeaders,
+        if (sameSource && sourceCookie != null && sourceCookie.isNotEmpty)
+          'Cookie': sourceCookie,
+      };
+      return PageUrl(u, headers: headers);
+    }).toList();
   }
+}
+
+Map<String, dynamic> _encodeLoadResult(MahomiLoadResult r) => {
+  'source': {
+    'id': r.source.id,
+    'name': r.source.name,
+    'baseUrl': r.source.baseUrl,
+    'lang': r.source.lang,
+  },
+  'language': r.language,
+  'availableLanguages': r.availableLanguages,
+  'scanlators': r.scanlators,
+  'matchedId': r.matchedId,
+  'matchedTitle': r.matchedTitle,
+  'matchedUrl': r.matchedUrl,
+  'matchedSlug': r.matchedSlug,
+  'usedFallbackProvider': r.usedFallbackProvider,
+  'primaryScanlator': r.primaryScanlator,
+  'primaryScanlatorMaxChapter': r.primaryScanlatorMaxChapter,
+  'continuationScanlators': r.continuationScanlators,
+  'scanlatorChapterCounts': r.scanlatorChapterCounts,
+  'confirmedChapterCount': r.confirmedChapterCount,
+  'sourceChapterCount': r.sourceChapterCount,
+  'chapterCountFromSource': r.chapterCountFromSource,
+  'chapters': r.chapters
+      .map(
+        (c) => {
+          'episodeNumber': c.episodeNumber,
+          'name': c.name,
+          'url': c.url,
+          'scanlator': c.scanlator,
+          'language': c.language,
+          'dateUpload': c.dateUpload,
+          'altScanlators': c.altScanlators,
+        },
+      )
+      .toList(growable: false),
+};
+
+MahomiLoadResult? _decodeLoadResult(Object? raw) {
+  if (raw is! Map) return null;
+  final sourceRaw = raw['source'];
+  final chaptersRaw = raw['chapters'];
+  final matchedId = raw['matchedId']?.toString() ?? '';
+  if (sourceRaw is! Map || chaptersRaw is! List || matchedId.isEmpty) {
+    return null;
+  }
+  final chapters = <DEpisode>[];
+  for (final item in chaptersRaw) {
+    if (item is! Map) continue;
+    chapters.add(
+      DEpisode(
+        episodeNumber: item['episodeNumber']?.toString() ?? '',
+        name: item['name']?.toString(),
+        url: item['url']?.toString(),
+        scanlator: item['scanlator']?.toString(),
+        language: item['language']?.toString(),
+        dateUpload: item['dateUpload']?.toString(),
+        altScanlators: (item['altScanlators'] as List? ?? const [])
+            .map((e) => e.toString())
+            .toList(growable: false),
+      ),
+    );
+  }
+  if (chapters.isEmpty) return null;
+  final counts = <String, int>{};
+  final rawCounts = raw['scanlatorChapterCounts'];
+  if (rawCounts is Map) {
+    rawCounts.forEach((k, v) {
+      if (v is num) counts[k.toString()] = v.toInt();
+    });
+  }
+  final rawMax = raw['primaryScanlatorMaxChapter'];
+  return MahomiLoadResult(
+    source: Source(
+      id: sourceRaw['id']?.toString(),
+      name: sourceRaw['name']?.toString(),
+      baseUrl: sourceRaw['baseUrl']?.toString(),
+      lang: sourceRaw['lang']?.toString(),
+      itemType: ItemType.manga,
+    ),
+    chapters: chapters,
+    language: raw['language']?.toString() ?? 'en',
+    availableLanguages: (raw['availableLanguages'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList(growable: false),
+    scanlators: (raw['scanlators'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList(growable: false),
+    matchedId: matchedId,
+    matchedTitle: raw['matchedTitle']?.toString(),
+    matchedUrl: raw['matchedUrl']?.toString(),
+    matchedSlug: raw['matchedSlug']?.toString(),
+    usedFallbackProvider: raw['usedFallbackProvider'] == true,
+    primaryScanlator: raw['primaryScanlator']?.toString(),
+    primaryScanlatorMaxChapter: rawMax is num ? rawMax.toDouble() : null,
+    continuationScanlators:
+        (raw['continuationScanlators'] as List? ?? const [])
+            .map((e) => e.toString())
+            .toList(growable: false),
+    scanlatorChapterCounts: counts,
+    confirmedChapterCount: (raw['confirmedChapterCount'] as num?)?.toInt(),
+    sourceChapterCount: (raw['sourceChapterCount'] as num?)?.toInt(),
+    chapterCountFromSource: raw['chapterCountFromSource'] == true,
+  );
+}
+
+List<Map<String, dynamic>> _encodeSearchCandidates(
+  List<MahomiSearchCandidate> candidates,
+) => candidates
+    .map(
+      (c) => {
+        'id': c.id,
+        'title': c.title,
+        'score': c.score,
+        'sourceId': c.sourceId,
+        'slug': c.slug,
+        'url': c.url,
+        'posterUrl': c.posterUrl,
+        'year': c.year,
+        'latestChapter': c.latestChapter,
+      },
+    )
+    .toList(growable: false);
+
+List<MahomiSearchCandidate>? _decodeSearchCandidates(Object? raw) {
+  if (raw is! List) return null;
+  final result = <MahomiSearchCandidate>[];
+  for (final item in raw) {
+    if (item is! Map) continue;
+    final id = item['id']?.toString() ?? '';
+    final title = item['title']?.toString() ?? '';
+    if (id.isEmpty) continue;
+    final scoreRaw = item['score'];
+    final latest = item['latestChapter'];
+    result.add(
+      MahomiSearchCandidate(
+        id: id,
+        title: title,
+        score: scoreRaw is num ? scoreRaw.toInt() : 0,
+        sourceId: item['sourceId']?.toString(),
+        slug: item['slug']?.toString(),
+        url: item['url']?.toString(),
+        posterUrl: item['posterUrl']?.toString(),
+        year: (item['year'] as num?)?.toInt(),
+        latestChapter: latest is num ? latest : null,
+      ),
+    );
+  }
+  return result;
+}
+
+List<String>? _decodePageUrls(Object? raw) {
+  if (raw is! List) return null;
+  final result = raw
+      .map((e) => e.toString().trim())
+      .where((e) => e.startsWith('https://') || e.startsWith('http://'))
+      .toList(growable: false);
+  return result.isEmpty ? null : result;
 }
 
 /// Unified internal adapter interface so MahomiService talks natively to

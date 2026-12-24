@@ -27,15 +27,70 @@ void main() {
       expect(calls, 1);
       expect(cache.cachedPageCount, 1);
 
-      // Moving to next chapter clears previous chapter bytes.
+      // Moving to the next chapter retains the previous chapter until the
+      // multi-chapter LRU limit or byte cap requires eviction.
       cache.activateChapter('ch2');
-      expect(cache.cachedPageCount, 0);
-      expect(cache.peek(page.url), isNull);
+      expect(cache.cachedPageCount, 1);
+      expect(cache.peek(page.url), isNotNull);
+      expect(cache.retainedChapterCount, 2);
 
+      final page2 = PageUrl('https://example.com/2.jpg');
+      await cache.getOrFetch(page2);
+      expect(calls, 2);
+
+      // Returning to ch1 uses retained bytes without refetching.
+      cache.activateChapter('ch1');
       await cache.getOrFetch(page);
       expect(calls, 2);
     },
   );
+
+  test('evicts least-recently-used chapters when exceeding maxChapters', () async {
+    var calls = 0;
+    final client = MockClient((req) async {
+      calls++;
+      return http.Response.bytes(Uint8List.fromList([1]), 200);
+    });
+    final cache = ReaderChapterCache(client: client, maxChapters: 2);
+    final p1 = PageUrl('https://example.com/ch1.jpg');
+    final p2 = PageUrl('https://example.com/ch2.jpg');
+    final p3 = PageUrl('https://example.com/ch3.jpg');
+
+    cache.activateChapter('ch1');
+    await cache.getOrFetch(p1);
+    cache.activateChapter('ch2');
+    await cache.getOrFetch(p2);
+    expect(cache.peekInChapter('ch1', p1.url), isNotNull);
+    expect(cache.peekInChapter('ch2', p2.url), isNotNull);
+
+    cache.activateChapter('ch3');
+    await cache.getOrFetch(p3);
+    expect(cache.retainedChapterCount, 2);
+    expect(cache.peekInChapter('ch1', p1.url), isNull);
+    expect(cache.peekInChapter('ch2', p2.url), isNotNull);
+    expect(cache.peekInChapter('ch3', p3.url), isNotNull);
+    expect(calls, 3);
+  });
+
+  test('prefetchChapter fills a non-active chapter without refetching', () async {
+    var calls = 0;
+    final client = MockClient((req) async {
+      calls++;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      return http.Response.bytes(Uint8List.fromList([7, 7]), 200);
+    });
+    final cache = ReaderChapterCache(client: client);
+    cache.activateChapter('ch1');
+    final p2 = PageUrl('https://example.com/next.jpg');
+    cache.prefetchChapter('ch2', [p2], maxPages: 1);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(cache.retainedChapterCount, 2);
+    expect(cache.peekInChapter('ch2', p2.url), equals(Uint8List.fromList([7, 7])));
+
+    cache.activateChapter('ch2');
+    await cache.getOrFetch(p2);
+    expect(calls, 1);
+  });
 
   test('deduplicates concurrent in-flight fetches for the same URL', () async {
     var calls = 0;
