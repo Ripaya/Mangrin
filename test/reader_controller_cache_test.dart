@@ -1,0 +1,100 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:mangrin/core/utils/chapter_utils.dart';
+import 'package:mangrin/data/models/source_models.dart';
+import 'package:mangrin/features/reader/reader_controller.dart';
+import 'package:mangrin/features/reader/services/reader_chapter_cache.dart';
+
+void main() {
+  test(
+    'prefetches next chapter URLs/bytes, reuses cache, and keeps prior pages '
+    'visible while loading',
+    () async {
+      final imageCalls = <String>[];
+      final client = MockClient((req) async {
+        imageCalls.add(req.url.toString());
+        return http.Response.bytes(Uint8List.fromList([1, 2, 3]), 200);
+      });
+      final cache = ReaderChapterCache(client: client);
+      final loaderCalls = <String>[];
+      final ch2Completer = Completer<List<PageUrl>>();
+      final ch1 = DEpisode(
+        episodeNumber: '1',
+        name: 'Chapter 1',
+        url: 'https://example.com/title/1/chapter/1',
+      );
+      final ch2 = DEpisode(
+        episodeNumber: '2',
+        name: 'Chapter 2',
+        url: 'https://example.com/title/1/chapter/2',
+      );
+
+      Future<List<PageUrl>> loader(DEpisode ep) async {
+        loaderCalls.add(ep.episodeNumber);
+        if (ep.episodeNumber == '1') {
+          return [
+            const PageUrl('https://cdn.example.com/1/1.jpg'),
+            const PageUrl('https://cdn.example.com/1/2.jpg'),
+          ];
+        }
+        return ch2Completer.future;
+      }
+
+      final ctrl = ReaderController(
+        source: const Source(id: 'test', name: 'Test', baseUrl: 'https://example.com'),
+        chapters: [ch1, ch2],
+        initialChapterIndex: 0,
+        pageLoader: loader,
+        cache: cache,
+      );
+
+      await ctrl.loadCurrentChapter();
+      expect(ctrl.currentChapterIndex, 0);
+      expect(ctrl.pages, hasLength(2));
+      expect(loaderCalls, contains('1'));
+
+      // Allow the unawaited next-chapter prefetch to start.
+      await Future<void>.delayed(Duration.zero);
+      expect(loaderCalls.where((e) => e == '2').length, 1);
+
+      final nextFuture = ctrl.nextChapter();
+      await Future<void>.delayed(Duration.zero);
+      // While chapter 2 resolves, chapter 1 remains on screen and loading.
+      expect(ctrl.loading, isTrue);
+      expect(ctrl.currentChapterIndex, 0);
+      expect(ctrl.pages, hasLength(2));
+      expect(ctrl.pages.first.url, 'https://cdn.example.com/1/1.jpg');
+
+      ch2Completer.complete([const PageUrl('https://cdn.example.com/2/1.jpg')]);
+      await nextFuture;
+      expect(ctrl.loading, isFalse);
+      expect(ctrl.currentChapterIndex, 1);
+      expect(ctrl.pages.single.url, 'https://cdn.example.com/2/1.jpg');
+      // The in-flight prefetch was reused rather than starting a new request.
+      expect(loaderCalls.where((e) => e == '2').length, 1);
+
+      // Allow byte prefetch for the next chapter to complete.
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(
+        cache.peekInChapter(chapterKey(ch2), 'https://cdn.example.com/2/1.jpg'),
+        isNotNull,
+      );
+
+      // Returning to chapter 1 uses the cached page URLs and retained bytes.
+      final loaderCount = loaderCalls.length;
+      await ctrl.previousChapter();
+      expect(ctrl.currentChapterIndex, 0);
+      expect(loaderCalls.length, loaderCount);
+      expect(loaderCalls.where((e) => e == '1').length, 1);
+      expect(
+        await ctrl.loadPageBytes(0),
+        equals(Uint8List.fromList([1, 2, 3])),
+      );
+      expect(imageCalls.length, lessThanOrEqualTo(3));
+    },
+  );
+}

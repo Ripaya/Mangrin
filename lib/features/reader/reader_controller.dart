@@ -91,6 +91,9 @@ class ReaderController extends ChangeNotifier {
   String? _challengeSourceId;
   List<PageUrl> _pages = const [];
   List<Uint8List>? _localPages;
+  final Map<String, List<PageUrl>> _chapterPagesCache = {};
+  final Map<String, Future<List<PageUrl>>> _pageRequests = {};
+  final Set<String> _prefetchingChapters = {};
   bool _disposed = false;
   int _loadToken = 0;
   int _pageTurnCounter = 0;
@@ -178,6 +181,68 @@ class ReaderController extends ChangeNotifier {
 
   Future<void> loadCurrentChapter() => loadChapter(_currentChapterIndex);
 
+  Future<List<PageUrl>> _loadPagesForChapter(DEpisode chapter) {
+    final key = chapterKey(chapter);
+    final cached = _chapterPagesCache[key];
+    if (cached != null) return Future<List<PageUrl>>.value(cached);
+    final pending = _pageRequests[key];
+    if (pending != null) return pending;
+    late final Future<List<PageUrl>> future;
+    future = () async {
+      try {
+        final raw = pageLoader != null
+            ? await pageLoader!(chapter)
+            : await MahomiService.shared.getChapterPages(chapter);
+        if (_disposed) return const <PageUrl>[];
+        final fetched = raw
+            .where((p) => p.url.trim().isNotEmpty)
+            .toList(growable: false);
+        if (fetched.isNotEmpty) {
+          if (_chapterPagesCache.length >= 60) {
+            _chapterPagesCache.remove(_chapterPagesCache.keys.first);
+          }
+          _chapterPagesCache[key] = fetched;
+        }
+        return fetched;
+      } finally {
+        if (identical(_pageRequests[key], future)) {
+          _pageRequests.remove(key);
+        }
+      }
+    }();
+    _pageRequests[key] = future;
+    return future;
+  }
+
+  void _prefetchNextChapter() {
+    if (_disposed) return;
+    final nextIndex = _findNextChapterIndex();
+    if (nextIndex == null) return;
+    final chapter = chapters[nextIndex];
+    final key = chapterKey(chapter);
+    if (_prefetchingChapters.contains(key)) return;
+    _prefetchingChapters.add(key);
+    unawaited(() async {
+      try {
+        if (mediaId != null) {
+          final downloaded = await _downloads.isChapterDownloadedOnDisk(
+            mediaId!,
+            key,
+          );
+          if (_disposed || downloaded) return;
+        }
+        final pages = await _loadPagesForChapter(chapter);
+        if (_disposed || pages.isEmpty || _settings.preloadPages <= 0) return;
+        final maxPages = (_settings.preloadPages + 1).clamp(1, 12);
+        _cache.prefetchChapter(key, pages, maxPages: maxPages);
+      } catch (_) {
+        // Prefetching is best-effort and never surfaces errors.
+      } finally {
+        _prefetchingChapters.remove(key);
+      }
+    }());
+  }
+
   Future<void> loadChapter(int index) async {
     if (_disposed || chapters.isEmpty || index < 0 || index >= chapters.length) {
       return;
@@ -186,15 +251,12 @@ class ReaderController extends ChangeNotifier {
     final chapter = chapters[index];
     final key = chapterKey(chapter);
 
-    _currentChapterIndex = index;
-    _currentPageIndex = 0;
-    _pages = const [];
-    _localPages = null;
+    // Keep previously displayed pages/chapter visible while the next chapter
+    // resolves; switch only once pages are ready (or surface an error).
     _loading = true;
     _error = null;
     _challengeBlocked = false;
     _challengeSourceId = null;
-    _cache.activateChapter(key);
     _notify();
 
     // 1. Offline local files (CBZ / folder) always load first.
@@ -202,50 +264,67 @@ class ReaderController extends ChangeNotifier {
       final local = await _downloads.loadLocalChapterPages(mediaId!, key);
       if (_disposed || token != _loadToken) return;
       if (local != null && local.isNotEmpty) {
+        _currentChapterIndex = index;
+        _currentPageIndex = 0;
         _localPages = local;
         _pages = List.generate(
           local.length,
           (i) => PageUrl('local://$key/$i'),
           growable: false,
         );
+        _cache.activateChapter(key);
         for (var i = 0; i < local.length; i++) {
           _cache.putBytes(_pages[i].url, local[i]);
         }
         _loading = false;
         onChapterChanged?.call(chapter);
         _notify();
+        _prefetchNextChapter();
         return;
       }
     }
 
     // 2. Remote pages via pageLoader or MahomiService.
     try {
-      final rawPages = pageLoader != null
-          ? await pageLoader!(chapter)
-          : await MahomiService.shared.getChapterPages(chapter);
-      final fetched = rawPages.where((p) => p.url.trim().isNotEmpty).toList();
+      final rawPages = await _loadPagesForChapter(chapter);
       if (_disposed || token != _loadToken) return;
+      final fetched = rawPages.where((p) => p.url.trim().isNotEmpty).toList();
       if (fetched.isEmpty) {
+        _currentChapterIndex = index;
         _pages = const [];
+        _localPages = null;
+        _cache.activateChapter(key);
         _error = 'No pages found for this chapter.';
       } else {
-        _pages = fetched;
+        _currentChapterIndex = index;
         _currentPageIndex = 0;
+        _localPages = null;
+        _pages = fetched;
+        _cache.activateChapter(key);
         _cache.preloadAhead(_pages, 0, count: _settings.preloadPages);
+        _loading = false;
         onChapterChanged?.call(chapter);
+        _notify();
+        _prefetchNextChapter();
       }
     } on MahomiChallengeException catch (e) {
       if (_disposed || token != _loadToken) return;
+      _currentChapterIndex = index;
       _pages = const [];
+      _localPages = null;
+      _cache.activateChapter(key);
       _challengeBlocked = true;
       _challengeSourceId = e.sourceId;
       _error = e.message;
     } catch (e) {
       if (_disposed || token != _loadToken) return;
+      _currentChapterIndex = index;
       _pages = const [];
+      _localPages = null;
+      _cache.activateChapter(key);
       _error = _describeError(e);
     } finally {
-      if (!_disposed && token == _loadToken) {
+      if (!_disposed && token == _loadToken && _loading) {
         _loading = false;
         _notify();
       }
@@ -371,6 +450,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   void updateSettings(ReaderSettings next) {
+    final prevPreload = _settings.preloadPages;
     _settings = next;
     if (hasSeriesOverride && mediaId != null && library != null) {
       final entry = library!.stateFor(mediaId!);
@@ -385,6 +465,9 @@ class ReaderController extends ChangeNotifier {
       unawaited(_persist(() => prefs!.updateReaderSettings(next)));
     }
     _notify();
+    if (_pages.isNotEmpty && next.preloadPages > prevPreload) {
+      _prefetchNextChapter();
+    }
   }
 
   void toggleOverlay() {

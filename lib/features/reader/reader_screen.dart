@@ -742,7 +742,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         final isRtl = ctrl.readerMode.isRtl;
 
         Widget buildCanvas() {
-          if (ctrl.loading) {
+          if (ctrl.loading && ctrl.pages.isEmpty) {
             return Center(
               child: CircularProgressIndicator(color: colors.primary),
             );
@@ -975,13 +975,32 @@ class _ReaderScreenState extends State<ReaderScreen>
                   onPointerDown: (_) => _userTouching = true,
                   onPointerUp: (_) => _userTouching = false,
                   onPointerCancel: (_) => _userTouching = false,
-                  child: GestureDetector(
-                    onTapUp: (details) => _handleCanvasTapUp(details, ctrl),
-                    onDoubleTap: () => _handleDoubleTap(ctrl),
-                    child: buildCanvas(),
+                  child: IgnorePointer(
+                    ignoring: ctrl.loading,
+                    child: GestureDetector(
+                      onTapUp: (details) => _handleCanvasTapUp(details, ctrl),
+                      onDoubleTap: () => _handleDoubleTap(ctrl),
+                      child: buildCanvas(),
+                    ),
                   ),
                 ),
               ),
+
+              // Keep prior chapter visible with a subtle progress overlay while
+              // the next chapter resolves.
+              if (ctrl.loading && ctrl.pages.isNotEmpty)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: colors.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
 
               // Overscroll pull indicators (Previous at top / Next at bottom)
               if (_pullTopProgress > 0.05)
