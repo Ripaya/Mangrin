@@ -314,6 +314,9 @@ class TrackedEntry {
     String? matchedUrl,
     String? matchedSlug,
     bool clearMatchedSource = false,
+    bool clearMatchedTitle = false,
+    bool clearMatchedUrl = false,
+    bool clearMatchedSlug = false,
     Map<String, dynamic>? perSeriesReaderSettings,
     bool clearPerSeriesReaderSettings = false,
   }) {
@@ -360,11 +363,15 @@ class TrackedEntry {
       matchedSourceId: clearMatchedSource
           ? null
           : (matchedSourceId ?? this.matchedSourceId),
-      matchedTitle:
-          clearMatchedSource ? null : (matchedTitle ?? this.matchedTitle),
-      matchedUrl: clearMatchedSource ? null : (matchedUrl ?? this.matchedUrl),
-      matchedSlug:
-          clearMatchedSource ? null : (matchedSlug ?? this.matchedSlug),
+      matchedTitle: clearMatchedSource || clearMatchedTitle
+          ? null
+          : (matchedTitle ?? this.matchedTitle),
+      matchedUrl: clearMatchedSource || clearMatchedUrl
+          ? null
+          : (matchedUrl ?? this.matchedUrl),
+      matchedSlug: clearMatchedSource || clearMatchedSlug
+          ? null
+          : (matchedSlug ?? this.matchedSlug),
       perSeriesReaderSettings: clearPerSeriesReaderSettings
           ? null
           : (perSeriesReaderSettings ?? this.perSeriesReaderSettings),

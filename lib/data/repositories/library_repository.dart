@@ -236,6 +236,54 @@ class LibraryRepository extends ChangeNotifier {
     return entry;
   }
 
+  /// Persists the source/match/scanlator binding returned by a successful
+  /// chapter load. Creates a non-Stack control record when needed so bindings
+  /// survive restarts for titles the user has not added to their Stack.
+  Future<void> saveChapterBinding({
+    required MediaItem media,
+    required String sourceExtensionId,
+    String? preferredLanguage,
+    String? preferredScanlator,
+    bool stickToScanlator = false,
+    String? matchedSourceId,
+    String? matchedTitle,
+    String? matchedUrl,
+    String? matchedSlug,
+    int? confirmedChapterCount,
+    double? latestChapterNumber,
+  }) async {
+    final existing = stateFor(media.id) ?? await ensureState(media);
+    final nextMedia = confirmedChapterCount != null &&
+            confirmedChapterCount > 0 &&
+            confirmedChapterCount != existing.media.totalChapters
+        ? existing.media.copyWith(totalChapters: confirmedChapterCount)
+        : existing.media;
+    final hasMatchId =
+        matchedSourceId != null && matchedSourceId.trim().isNotEmpty;
+    final hasTitle = matchedTitle != null && matchedTitle.trim().isNotEmpty;
+    final hasUrl = matchedUrl != null && matchedUrl.trim().isNotEmpty;
+    final hasSlug = matchedSlug != null && matchedSlug.trim().isNotEmpty;
+    final updated = existing.copyWith(
+      media: nextMedia,
+      sourceExtensionId: sourceExtensionId,
+      preferredLanguage: preferredLanguage,
+      clearPreferredLanguage: preferredLanguage == null,
+      preferredScanlator: preferredScanlator,
+      clearPreferredScanlator: preferredScanlator == null,
+      stickToScanlator: stickToScanlator,
+      matchedSourceId: hasMatchId ? matchedSourceId : null,
+      matchedTitle: hasTitle ? matchedTitle : null,
+      matchedUrl: hasUrl ? matchedUrl : null,
+      matchedSlug: hasSlug ? matchedSlug : null,
+      clearMatchedSource: !hasMatchId,
+      clearMatchedTitle: !hasTitle,
+      clearMatchedUrl: !hasUrl,
+      clearMatchedSlug: !hasSlug,
+      latestChapterNumber: latestChapterNumber ?? existing.latestChapterNumber,
+    );
+    await upsertControlState(updated);
+  }
+
   /// Persists control state (source, language, scanlator, downloads, read keys,
   /// notes, etc.) while preserving the record's existing `inStack` status.
   Future<void> upsertControlState(TrackedEntry entry) async {

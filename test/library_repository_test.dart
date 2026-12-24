@@ -8,6 +8,7 @@ import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/models/reading_status.dart';
 import 'package:mangrin/data/models/tracked_entry.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
+import 'package:mangrin/data/services/mahomi_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'test_helpers.dart';
@@ -182,5 +183,65 @@ void main() {
       prefs.getString(AppConstants.libraryRecoveryKey),
       '{"hello":"world"}',
     );
+  });
+
+  test('saveChapterBinding persists source/match/scanlator for non-stack state',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:77', totalChapters: null);
+
+    await repo.saveChapterBinding(
+      media: media,
+      sourceExtensionId: 'mahomi:mangadex',
+      preferredLanguage: 'en',
+      preferredScanlator: 'GroupA',
+      stickToScanlator: true,
+      matchedSourceId: 'md-1',
+      matchedTitle: 'Match Title',
+      matchedUrl: 'https://mangadex.org/title/md-1',
+      matchedSlug: 'match-title',
+      confirmedChapterCount: 42,
+      latestChapterNumber: 41,
+    );
+
+    final saved = repo.stateFor(media.id)!;
+    expect(saved.inStack, isFalse);
+    expect(saved.sourceExtensionId, 'mahomi:mangadex');
+    expect(saved.preferredLanguage, 'en');
+    expect(saved.preferredScanlator, 'GroupA');
+    expect(saved.stickToScanlator, isTrue);
+    expect(saved.matchedSourceId, 'md-1');
+    expect(saved.matchedTitle, 'Match Title');
+    expect(saved.matchedUrl, 'https://mangadex.org/title/md-1');
+    expect(saved.matchedSlug, 'match-title');
+    expect(saved.media.totalChapters, 42);
+    expect(saved.latestChapterNumber, 41);
+
+    // Switching sources drops stale match URLs/titles when new values are absent.
+    await repo.saveChapterBinding(
+      media: media,
+      sourceExtensionId: 'mahomi:mangafire',
+      preferredLanguage: null,
+      preferredScanlator: null,
+      matchedSourceId: 'mf-2',
+      matchedTitle: null,
+      matchedUrl: null,
+      matchedSlug: null,
+    );
+
+    final rebound = repo.stateFor(media.id)!;
+    expect(rebound.sourceExtensionId, 'mahomi:mangafire');
+    expect(rebound.preferredLanguage, isNull);
+    expect(rebound.preferredScanlator, isNull);
+    expect(rebound.matchedSourceId, 'mf-2');
+    expect(rebound.matchedTitle, isNull);
+    expect(rebound.matchedUrl, isNull);
+    expect(rebound.matchedSlug, isNull);
+    expect(rebound.media.totalChapters, 42);
+
+    expect(MahomiService.sourceIdFromExtension('mahomi:mangadex'), 'mangadex');
+    expect(MahomiService.sourceIdFromExtension('mahomi:'), isNull);
+    expect(MahomiService.sourceIdFromExtension('other:abc'), isNull);
   });
 }

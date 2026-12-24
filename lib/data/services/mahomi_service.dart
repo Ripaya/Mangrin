@@ -849,6 +849,17 @@ class MahomiService extends ChangeNotifier {
   }
 
   /// Lightweight `Source` descriptor representing the active Mahomi source.
+  /// Extracts the bundle source id from a persisted extension id such as
+  /// `mahomi:mangadex`. Returns `null` when no concrete source is bound.
+  static String? sourceIdFromExtension(String? extensionId) {
+    final trimmed = extensionId?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    const prefix = 'mahomi:';
+    if (!trimmed.startsWith(prefix)) return null;
+    final sourceId = trimmed.substring(prefix.length).trim();
+    return sourceId.isEmpty ? null : sourceId;
+  }
+
   Source createMahomiSource({String? sourceId, String? name}) {
     final resolvedId = sourceId ?? primarySourceId ?? '';
     final status = resolvedId.isNotEmpty ? _statuses[resolvedId] : null;

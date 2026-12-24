@@ -82,6 +82,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     String? forcedMatchedUrl,
     String? forcedMatchedSlug,
     String? forcedMatchedTitle,
+    bool clearManualMatch = false,
   }) async {
     if (_fetchingChapters || _navigatingToChapters) return;
     final scope = MangrinShellScope.maybeOf(context);
@@ -99,22 +100,38 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     });
     try {
       final state = widget.library.stateFor(widget.media.id);
-      final rawSourceId = overrideSourceId ??
-          (state?.sourceExtensionId?.startsWith('mahomi:') == true
-              ? state!.sourceExtensionId!.substring('mahomi:'.length)
-              : null);
-      final effectiveMatchedId = forcedMatchedId ?? state?.matchedSourceId;
-      final effectiveMatchedUrl = forcedMatchedUrl ?? state?.matchedUrl;
-      final effectiveMatchedSlug = forcedMatchedSlug ?? state?.matchedSlug;
-      final effectiveMatchedTitle = forcedMatchedTitle ?? state?.matchedTitle;
+      final prevSourceId = MahomiService.sourceIdFromExtension(
+        state?.sourceExtensionId,
+      );
+      final rawSourceId = overrideSourceId ?? prevSourceId;
+      final hasForcedMatch =
+          forcedMatchedId != null && forcedMatchedId.trim().isNotEmpty;
+      final rawSourceChanged =
+          overrideSourceId != null && overrideSourceId != prevSourceId;
+      final dropMatch =
+          clearManualMatch || (rawSourceChanged && !hasForcedMatch);
+      final requestPreferenceLanguage =
+          overrideLanguage ?? state?.preferredLanguage;
+      final requestPreferenceScanlator =
+          overrideScanlator ?? state?.preferredScanlator;
       final effectiveStick =
           overrideStickToScanlator ?? state?.stickToScanlator ?? false;
+      final effectiveMatchedId = dropMatch
+          ? null
+          : (forcedMatchedId ?? state?.matchedSourceId);
+      final effectiveMatchedUrl =
+          dropMatch ? null : (forcedMatchedUrl ?? state?.matchedUrl);
+      final effectiveMatchedSlug =
+          dropMatch ? null : (forcedMatchedSlug ?? state?.matchedSlug);
+      final effectiveMatchedTitle = dropMatch
+          ? null
+          : (forcedMatchedTitle ?? state?.matchedTitle);
 
       final result = await MahomiService.shared.loadChaptersForMedia(
         widget.media,
         forcedSourceId: rawSourceId,
-        overrideLanguage: overrideLanguage ?? state?.preferredLanguage,
-        preferredScanlator: overrideScanlator ?? state?.preferredScanlator,
+        overrideLanguage: requestPreferenceLanguage,
+        preferredScanlator: requestPreferenceScanlator,
         stickToScanlator: effectiveStick,
         forcedMatchedId: effectiveMatchedId,
         forcedMatchedUrl: effectiveMatchedUrl,
@@ -136,9 +153,6 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           ? widget.media.copyWith(totalChapters: result.confirmedChapterCount)
           : widget.media;
 
-      final boundKey =
-          matchedSource.id ?? MahomiService.shared.createMahomiSource().id;
-      final latestState = widget.library.stateFor(widget.media.id);
       final cached = CachedStackChapters(
         chapters: chapters,
         language: result.language,
@@ -161,20 +175,19 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       _cachedChapters = cached;
       unawaited(StackContentCache.shared.put(widget.media.id, cached));
 
-      if (latestState != null) {
-        await widget.library.upsertControlState(
-          latestState.copyWith(
-            media: confirmedMedia,
-            sourceExtensionId: boundKey,
-            matchedSourceId: result.matchedId,
-            matchedTitle: result.matchedTitle ?? latestState.matchedTitle,
-            matchedUrl: result.matchedUrl ?? latestState.matchedUrl,
-            matchedSlug: result.matchedSlug ?? latestState.matchedSlug,
-            latestChapterNumber: result.sourceChapterCount?.toDouble() ??
-                latestState.latestChapterNumber,
-          ),
-        );
-      }
+      await widget.library.saveChapterBinding(
+        media: widget.media,
+        sourceExtensionId: matchedSource.id ?? 'mahomi',
+        preferredLanguage: requestPreferenceLanguage,
+        preferredScanlator: requestPreferenceScanlator,
+        stickToScanlator: effectiveStick,
+        matchedSourceId: result.matchedId,
+        matchedTitle: result.matchedTitle,
+        matchedUrl: result.matchedUrl,
+        matchedSlug: result.matchedSlug,
+        confirmedChapterCount: result.confirmedChapterCount,
+        latestChapterNumber: result.sourceChapterCount?.toDouble(),
+      );
 
       if (!mounted) return;
       _pullUpProgress.value = 0.0;
@@ -215,7 +228,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           mediaTitle: confirmedMedia.title,
           library: widget.library,
           prefs: prefs,
-          pageLoader: MahomiService.shared.getChapterPages,
+          pageLoader: (episode) => MahomiService.shared.getChapterPages(
+            episode,
+            prefs: prefs,
+            sourceId: MahomiService.sourceIdFromExtension(matchedSource.id),
+          ),
           primaryScanlator: result.primaryScanlator,
           primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
           continuationScanlators: result.continuationScanlators,
@@ -275,32 +292,40 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             incognito: prefs?.incognitoMode ?? false,
           ),
         );
-        await ReaderScreen.open(
-          context,
-          title: confirmedMedia.title,
-          controller: ctrl,
-        );
+        try {
+          await ReaderScreen.open(
+            context,
+            title: confirmedMedia.title,
+            controller: ctrl,
+          );
+        } finally {
+          if (mounted) _navigatingToChapters = false;
+        }
       } else {
-        await ChaptersScreen.open(
-          context,
-          media: confirmedMedia,
-          library: widget.library,
-          chapters: chapters,
-          source: matchedSource,
-          prefs: prefs,
-          anilistAuth: scope?.anilistAuth,
-          activeLanguage: result.language,
-          availableLanguages: result.availableLanguages,
-          scanlators: result.scanlators,
-          scanlatorChapterCounts: result.scanlatorChapterCounts,
-          primaryScanlator: result.primaryScanlator,
-          primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
-          continuationScanlators: result.continuationScanlators,
-          matchedId: result.matchedId,
-          matchedTitle: result.matchedTitle,
-          confirmedChapterCount: result.confirmedChapterCount,
-          chapterCountFromSource: result.chapterCountFromSource,
-        );
+        try {
+          await ChaptersScreen.open(
+            context,
+            media: confirmedMedia,
+            library: widget.library,
+            chapters: chapters,
+            source: matchedSource,
+            prefs: prefs,
+            anilistAuth: scope?.anilistAuth,
+            activeLanguage: result.language,
+            availableLanguages: result.availableLanguages,
+            scanlators: result.scanlators,
+            scanlatorChapterCounts: result.scanlatorChapterCounts,
+            primaryScanlator: result.primaryScanlator,
+            primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
+            continuationScanlators: result.continuationScanlators,
+            matchedId: result.matchedId,
+            matchedTitle: result.matchedTitle,
+            confirmedChapterCount: result.confirmedChapterCount,
+            chapterCountFromSource: result.chapterCountFromSource,
+          );
+        } finally {
+          if (mounted) _navigatingToChapters = false;
+        }
       }
     } on MahomiChallengeException catch (e) {
       if (!mounted) return;
@@ -332,11 +357,21 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         if (ok && mounted) {
           await _triggerLoadChapters(
             openReaderDirectly: openReaderDirectly,
+            overrideSourceId: overrideSourceId,
             overrideLanguage: overrideLanguage,
+            overrideScanlator: overrideScanlator,
+            overrideStickToScanlator: overrideStickToScanlator,
             forcedMatchedId: forcedMatchedId,
             forcedMatchedUrl: forcedMatchedUrl,
             forcedMatchedSlug: forcedMatchedSlug,
             forcedMatchedTitle: forcedMatchedTitle,
+            clearManualMatch: clearManualMatch,
+          );
+        } else if (mounted) {
+          showMangrinSnackBar(
+            context,
+            'Verification was not completed',
+            isError: true,
           );
         }
       }
@@ -376,19 +411,17 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         ),
       );
       if (picked == null || !mounted) return;
-      final existing = widget.library.entryFor(widget.media.id);
-      if (existing != null) {
-        await widget.library.upsertEntry(
-          existing.copyWith(preferredLanguage: picked),
-        );
-      }
       await _triggerLoadChapters(
         openReaderDirectly: openReaderDirectly,
+        overrideSourceId: overrideSourceId,
         overrideLanguage: picked,
+        overrideScanlator: overrideScanlator,
+        overrideStickToScanlator: overrideStickToScanlator,
         forcedMatchedId: e.matchedId,
-        forcedMatchedUrl: e.matchedUrl,
-        forcedMatchedSlug: e.matchedSlug,
-        forcedMatchedTitle: e.matchedTitle,
+        forcedMatchedUrl: e.matchedUrl ?? forcedMatchedUrl,
+        forcedMatchedSlug: e.matchedSlug ?? forcedMatchedSlug,
+        forcedMatchedTitle: e.matchedTitle ?? forcedMatchedTitle,
+        clearManualMatch: clearManualMatch,
       );
     } catch (e) {
       if (!mounted) return;
@@ -706,52 +739,74 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         MahomiSearchCandidate? manualMatch,
         bool clearManualMatch = false,
       }) async {
-        // Reload chapter cache silently when user changes source/match.
-        try {
-          final result = await MahomiService.shared.loadChaptersForMedia(
-            widget.media,
-            forcedSourceId: sourceId,
-            overrideLanguage: language,
-            preferredScanlator: scanlator,
-            stickToScanlator: stickToScanlator ?? false,
-            forcedMatchedId: clearManualMatch ? null : manualMatch?.id,
-            forcedMatchedUrl: clearManualMatch ? null : manualMatch?.url,
-            forcedMatchedSlug: clearManualMatch ? null : manualMatch?.slug,
-            forcedMatchedTitle: clearManualMatch ? null : manualMatch?.title,
-            prefs: prefs,
-          );
-          final cached = CachedStackChapters(
-            chapters: result.chapters,
-            language: result.language,
-            availableLanguages: result.availableLanguages,
-            scanlators: result.scanlators,
-            cachedAt: DateTime.now(),
-            matchedId: result.matchedId,
-            matchedTitle: result.matchedTitle,
-            matchedUrl: result.matchedUrl,
-            matchedSlug: result.matchedSlug,
-            sourceId: result.source.id,
-            sourceName: result.source.name,
-            sourceBaseUrl: result.source.baseUrl,
-            primaryScanlator: result.primaryScanlator,
-            primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
-            continuationScanlators: result.continuationScanlators,
-            scanlatorChapterCounts: result.scanlatorChapterCounts,
-            confirmedChapterCount: result.confirmedChapterCount,
-          );
-          if (mounted) setState(() => _cachedChapters = cached);
-          await StackContentCache.shared.put(widget.media.id, cached);
-        } catch (_) {}
+        // Reload chapter cache when user changes source/match, then persist the
+        // resolved binding so subsequent reads and restarts keep the source.
+        final result = await MahomiService.shared.loadChaptersForMedia(
+          widget.media,
+          forcedSourceId: sourceId,
+          overrideLanguage: language,
+          preferredScanlator: scanlator,
+          stickToScanlator: stickToScanlator ?? false,
+          forcedMatchedId: clearManualMatch ? null : manualMatch?.id,
+          forcedMatchedUrl: clearManualMatch ? null : manualMatch?.url,
+          forcedMatchedSlug: clearManualMatch ? null : manualMatch?.slug,
+          forcedMatchedTitle: clearManualMatch ? null : manualMatch?.title,
+          prefs: prefs,
+        );
+        final cached = CachedStackChapters(
+          chapters: result.chapters,
+          language: result.language,
+          availableLanguages: result.availableLanguages,
+          scanlators: result.scanlators,
+          cachedAt: DateTime.now(),
+          matchedId: result.matchedId,
+          matchedTitle: result.matchedTitle,
+          matchedUrl: result.matchedUrl,
+          matchedSlug: result.matchedSlug,
+          sourceId: result.source.id,
+          sourceName: result.source.name,
+          sourceBaseUrl: result.source.baseUrl,
+          primaryScanlator: result.primaryScanlator,
+          primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
+          continuationScanlators: result.continuationScanlators,
+          scanlatorChapterCounts: result.scanlatorChapterCounts,
+          confirmedChapterCount: result.confirmedChapterCount,
+        );
+        if (mounted) setState(() => _cachedChapters = cached);
+        await StackContentCache.shared.put(widget.media.id, cached);
+        await widget.library.saveChapterBinding(
+          media: widget.media,
+          sourceExtensionId: result.source.id ??
+              (sourceId == null ? 'mahomi' : 'mahomi:$sourceId'),
+          preferredLanguage: language,
+          preferredScanlator: scanlator,
+          stickToScanlator: stickToScanlator ?? false,
+          matchedSourceId: result.matchedId,
+          matchedTitle: result.matchedTitle,
+          matchedUrl: result.matchedUrl,
+          matchedSlug: result.matchedSlug,
+          confirmedChapterCount: result.confirmedChapterCount,
+          latestChapterNumber: result.sourceChapterCount?.toDouble(),
+        );
       },
       ensureChaptersLoaded: () async {
         if (_cachedChapters != null && _cachedChapters!.chapters.isNotEmpty) {
           return _cachedChapters!.chapters;
         }
+        final current = widget.library.stateFor(widget.media.id);
+        final rawSourceId = MahomiService.sourceIdFromExtension(
+          current?.sourceExtensionId,
+        );
         final res = await MahomiService.shared.loadChaptersForMedia(
           widget.media,
-          overrideLanguage: state?.preferredLanguage,
-          preferredScanlator: state?.preferredScanlator,
-          forcedMatchedId: state?.matchedSourceId,
+          forcedSourceId: rawSourceId,
+          overrideLanguage: current?.preferredLanguage,
+          preferredScanlator: current?.preferredScanlator,
+          stickToScanlator: current?.stickToScanlator ?? false,
+          forcedMatchedId: current?.matchedSourceId,
+          forcedMatchedUrl: current?.matchedUrl,
+          forcedMatchedSlug: current?.matchedSlug,
+          forcedMatchedTitle: current?.matchedTitle,
           prefs: prefs,
         );
         final cached = CachedStackChapters(
@@ -775,6 +830,19 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         );
         if (mounted) setState(() => _cachedChapters = cached);
         await StackContentCache.shared.put(widget.media.id, cached);
+        await widget.library.saveChapterBinding(
+          media: widget.media,
+          sourceExtensionId: res.source.id ?? 'mahomi',
+          preferredLanguage: current?.preferredLanguage,
+          preferredScanlator: current?.preferredScanlator,
+          stickToScanlator: current?.stickToScanlator ?? false,
+          matchedSourceId: res.matchedId,
+          matchedTitle: res.matchedTitle,
+          matchedUrl: res.matchedUrl,
+          matchedSlug: res.matchedSlug,
+          confirmedChapterCount: res.confirmedChapterCount,
+          latestChapterNumber: res.sourceChapterCount?.toDouble(),
+        );
         return res.chapters;
       },
     );
