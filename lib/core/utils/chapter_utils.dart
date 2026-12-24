@@ -70,6 +70,34 @@ String formatChapterValue(double? value) => formatChapterNumber(value);
 String chapterKey(DEpisode episode) =>
     episode.url ?? episode.name ?? episode.episodeNumber;
 
+/// Returns chapters in canonical ascending order up to and including the
+/// highest-ranked chapter present in [selectedKeys].
+///
+/// Backs the "Read till here" action so marking a chapter covers every earlier
+/// chapter regardless of scanlator, language, or source ordering.
+List<DEpisode> chaptersUpToSelection(
+  List<DEpisode> chapters,
+  Set<String> selectedKeys, {
+  String? title,
+}) {
+  if (chapters.isEmpty || selectedKeys.isEmpty) return const [];
+  final order = List<int>.generate(chapters.length, (i) => i);
+  order.sort((a, b) {
+    final na = parseEpisodeNumber(chapters[a], title: title);
+    final nb = parseEpisodeNumber(chapters[b], title: title);
+    final cmp = (na ?? double.infinity).compareTo(nb ?? double.infinity);
+    return cmp != 0 ? cmp : a.compareTo(b);
+  });
+  var highest = -1;
+  for (var rank = 0; rank < order.length; rank++) {
+    if (selectedKeys.contains(chapterKey(chapters[order[rank]]))) {
+      highest = rank;
+    }
+  }
+  if (highest < 0) return const [];
+  return [for (var rank = 0; rank <= highest; rank++) chapters[order[rank]]];
+}
+
 /// Canonical chapter number key (e.g. `ch:12` or `ch:12.5`) so read/unread
 /// state remains consistent across scanlators, refreshes, and source switches.
 String? canonicalChapterNumberKey(DEpisode episode, {String? title}) {

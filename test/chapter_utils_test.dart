@@ -209,4 +209,38 @@ void main() {
       expect(nextUnreadChapterIndex(oldestFirst, 3), 2);
     });
   });
+
+  group('chaptersUpToSelection', () {
+    test('returns canonical chapters up to the highest selected chapter', () {
+      final chapters = [
+        episode('5', url: 's1/5'),
+        episode('1', url: 's1/1'),
+        episode('3', url: 's1/3'),
+        episode('2', url: 's1/2'),
+      ];
+      final result = chaptersUpToSelection(
+        chapters,
+        {'s1/3'},
+      );
+      expect(
+        result.map((e) => e.episodeNumber).toList(),
+        equals(['1', '2', '3']),
+      );
+      expect(chaptersUpToSelection(chapters, const {}), isEmpty);
+    });
+
+    test('uses highest rank when multiple chapters are selected', () {
+      final chapters = [
+        episode('4', url: 's1/4'),
+        episode('2', url: 's1/2'),
+        episode('1', url: 's1/1'),
+      ];
+      final result = chaptersUpToSelection(
+        chapters,
+        {'s1/1', 's1/4'},
+      );
+      expect(result.length, 3);
+      expect(result.last.episodeNumber, '4');
+    });
+  });
 }

@@ -501,6 +501,26 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     await _markChaptersRead(keys, updateWatermark: true);
   }
 
+  Future<void> _markReadTillSelection() async {
+    if (_selectedIds.isEmpty) return;
+    final targets = chaptersUpToSelection(
+      _chapters,
+      _selectedIds,
+      title: widget.media.title,
+    );
+    if (targets.isEmpty) return;
+    if (mounted) {
+      setState(() {
+        _selectedIds.clear();
+        _lastSelectedKey = null;
+      });
+    }
+    await _markChaptersRead(
+      {for (final ep in targets) chapterKey(ep)},
+      updateWatermark: true,
+    );
+  }
+
   Future<void> _toggleRead(DEpisode ep) async {
     final key = chapterKey(ep);
     final existing = widget.library.stateFor(widget.media.id);
@@ -1488,7 +1508,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       ),
                                       const PopupMenuItem(
                                         value: 'prev',
-                                        child: Text('Mark Previous Read'),
+                                        child: Text('Read till here'),
                                       ),
                                       PopupMenuItem(
                                         value: 'bookmark',
@@ -1867,6 +1887,14 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     });
                                   }
                                 },
+                              ),
+                              IconButton(
+                                tooltip: 'Read till here',
+                                icon: Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  color: fg,
+                                ),
+                                onPressed: _markReadTillSelection,
                               ),
                               IconButton(
                                 tooltip: showMarkUnread
