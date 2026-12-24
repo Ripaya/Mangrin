@@ -129,6 +129,39 @@ class CookieStore {
     if (changed) await _persist();
   }
 
+  /// Applies raw Set-Cookie header lines (multiple allowed) for [url].
+  ///
+  /// Handles Domain, Expires and Max-Age: expired cookies are removed,
+  /// domain cookies are stored under their domain host (so parent-domain
+  /// merging still applies), and attribute pairs are never treated as
+  /// cookie names/values.
+  Future<void> setCookieHeaders(String url, List<String> headers) async {
+    await load();
+    final host = _hostOf(url);
+    if (host.isEmpty || headers.isEmpty) return;
+    var changed = false;
+    for (final raw in headers) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      final parsed = _parseSetCookieLine(line);
+      if (parsed == null) continue;
+      if (parsed.expired) {
+        final jar = _store.putIfAbsent(host, () => {});
+        if (jar.remove(parsed.name) != null) changed = true;
+        continue;
+      }
+      final targetHost = parsed.domain != null && parsed.domain!.isNotEmpty
+          ? parsed.domain!.replaceFirst(RegExp(r'^\.'), '').toLowerCase()
+          : host;
+      final jar = _store.putIfAbsent(targetHost, () => {});
+      if (jar[parsed.name] != parsed.value) {
+        jar[parsed.name] = parsed.value;
+        changed = true;
+      }
+    }
+    if (changed) await _persist();
+  }
+
   Future<void> clear({String? url}) async {
     await load();
     if (url == null) {
@@ -145,4 +178,80 @@ class CookieStore {
       await _prefs!.setString(_storageKey, jsonEncode(_store));
     } catch (_) {}
   }
+}
+
+class _ParsedSetCookie {
+  const _ParsedSetCookie({
+    required this.name,
+    required this.value,
+    this.domain,
+    required this.expired,
+  });
+
+  final String name;
+  final String value;
+  final String? domain;
+  final bool expired;
+}
+
+DateTime? _parseExpiresDate(String val) {
+  final trimmed = val.trim();
+  final m = RegExp(
+    r'^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\s+GMT$',
+  ).firstMatch(trimmed);
+  if (m == null) return DateTime.tryParse(trimmed);
+  const monthNames = <String>[
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return DateTime.utc(
+    int.parse(m.group(4)!),
+    monthNames.indexOf(m.group(3)!) + 1,
+    int.parse(m.group(2)!),
+    int.parse(m.group(5)!),
+    int.parse(m.group(6)!),
+    int.parse(m.group(7)!),
+  );
+}
+
+_ParsedSetCookie? _parseSetCookieLine(String line) {
+  final segments = line.split(';');
+  final nv = segments.first.split('=');
+  if (nv.length < 2) return null;
+  final name = nv[0].trim();
+  if (name.isEmpty || CookieStore._cookieAttributes.contains(name.toLowerCase())) return null;
+  var value = nv.sublist(1).join('=').trim();
+  String? domain;
+  DateTime? expires;
+  Duration? maxAge;
+  for (final seg in segments.skip(1)) {
+    final eq = seg.indexOf('=');
+    final key = (eq >= 0 ? seg.substring(0, eq) : seg).trim().toLowerCase();
+    final val = eq >= 0 ? seg.substring(eq + 1).trim() : '';
+    switch (key) {
+      case 'domain':
+        domain = val;
+        break;
+      case 'expires':
+        final d = _parseExpiresDate(val);
+        if (d != null) expires = d;
+        break;
+      case 'max-age':
+        final n = int.tryParse(val);
+        if (n != null) maxAge = Duration(seconds: n);
+        break;
+      default:
+        break;
+    }
+  }
+  final now = DateTime.now();
+  final expired = (expires != null && expires.isBefore(now)) ||
+      (maxAge != null && maxAge <= Duration.zero) ||
+      (maxAge != null && now.isAfter(now.add(maxAge)));
+  return _ParsedSetCookie(
+    name: name,
+    value: value,
+    domain: domain,
+    expired: expired,
+  );
 }

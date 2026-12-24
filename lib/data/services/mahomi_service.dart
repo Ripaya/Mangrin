@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import '../models/source_models.dart';
 
 import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -273,6 +274,7 @@ class MahomiService extends ChangeNotifier {
           defaultCheckInterval: AppConstants.mahomiBundleCheckInterval,
           onBundleUpdated: _applyBundle,
         );
+    unawaited(_initUserAgentOverride());
   }
 
   static final MahomiService shared = MahomiService();
@@ -306,6 +308,7 @@ class MahomiService extends ChangeNotifier {
     'ar': 'Arabic',
   };
 
+  static const String _userAgentOverrideStorageKey = 'mangrin_user_agent_override';
   static const String _chaptersCacheNamespace = 'chapters';
   static const String _searchCacheNamespace = 'search';
   static const String _pagesCacheNamespace = 'pages';
@@ -577,7 +580,28 @@ class MahomiService extends ChangeNotifier {
     await _cookieStore.clear();
     await NativeWebViewService.instance.clearCookies();
     _userAgentOverride = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_userAgentOverrideStorageKey);
+    } catch (_) {}
     notifyListeners();
+  }
+
+  Future<void> _initUserAgentOverride() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_userAgentOverrideStorageKey);
+      if (raw != null && raw.trim().isNotEmpty) {
+        _userAgentOverride = raw;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistUserAgentOverride(String userAgent) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_userAgentOverrideStorageKey, userAgent);
+    } catch (_) {}
   }
 
   String get _effectiveUserAgent =>
@@ -1018,20 +1042,31 @@ class MahomiService extends ChangeNotifier {
           .replace(host: parsed.host.substring('api.'.length))
           .toString();
     }
+    // Sync cookies back for every host that belongs to this source
+    // (API origin, public origin, WebView fallback) except API subdomains
+    // (they never receive browser cookies and are not webview targets).
+    final sourceHosts = _sourceHostsFor(status.id);
+    final extraSyncUrls = <String>{
+      if (webUrl.isNotEmpty) webUrl,
+      ...sourceHosts.where((h) => h.isNotEmpty && !h.startsWith('api.')),
+    }.toList();
     final result = await NativeWebViewService.instance.openWebView(
       url: webUrl,
       title: status.name,
-      extraSyncUrls: [if (status.origin.isNotEmpty) status.origin],
+      extraSyncUrls: extraSyncUrls,
       cookieStore: _cookieStore,
     );
-    if (result.completed) {
+    // Success requires an actual completion and not a cleared state.
+    final solved = result.completed && !result.cleared;
+    if (solved) {
       if (result.userAgent != null && result.userAgent!.isNotEmpty) {
         _userAgentOverride = result.userAgent;
+        await _persistUserAgentOverride(result.userAgent!);
         _activeClientCacheKey = '';
       }
       _markSuccess(status.id);
     }
-    return result.completed;
+    return solved;
   }
 
   void _markBlocked(String sourceId, String message) {
