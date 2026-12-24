@@ -84,6 +84,51 @@ String? canonicalNumberKey(double? number) {
   return 'ch:${formatChapterNumber(number)}';
 }
 
+final _canonicalReadKeyPattern = RegExp(r'^ch:(\d+(?:\.\d+)?)$');
+
+/// Advances a contiguous read watermark using [chaptersRead] plus explicit
+/// canonical `ch:<num>` read keys. It stops at the first gap and skips any
+/// chapter explicitly marked unread, so out-of-order reads never falsely mark
+/// earlier chapters as read.
+double advanceChapterReadWatermark({
+  required double currentWatermark,
+  required double chaptersRead,
+  required Set<String> readKeys,
+  required Set<String> unreadKeys,
+}) {
+  var watermark = currentWatermark.isFinite && currentWatermark > 0
+      ? currentWatermark
+      : 0.0;
+  if (chaptersRead.isFinite &&
+      chaptersRead > watermark + 1e-9 &&
+      chaptersRead <= watermark + 1.0 + 1e-9) {
+    watermark = chaptersRead;
+  }
+
+  final unreadCanonical = <String>{
+    for (final raw in unreadKeys) raw.trim().toLowerCase(),
+  };
+  final candidates = <double>[];
+  for (final raw in readKeys) {
+    final match = _canonicalReadKeyPattern.firstMatch(raw.trim().toLowerCase());
+    if (match == null) continue;
+    final value = double.tryParse(match.group(1)!);
+    if (value == null || !value.isFinite) continue;
+    if (value <= watermark + 1e-9) continue;
+    final canonical = 'ch:${formatChapterNumber(value)}';
+    if (unreadCanonical.contains(canonical)) continue;
+    candidates.add(value);
+  }
+  candidates.sort();
+  for (final value in candidates) {
+    if (value > watermark + 1.0 + 1e-9) break;
+    final canonical = 'ch:${formatChapterNumber(value)}';
+    if (unreadCanonical.contains(canonical)) continue;
+    watermark = value;
+  }
+  return watermark;
+}
+
 /// Returns a human-readable upload/added date label for [rawDate], supporting
 /// ISO-8601 strings, epoch seconds, and epoch milliseconds.
 String? formatChapterUploadDate(String? rawDate, {DateTime? now}) {

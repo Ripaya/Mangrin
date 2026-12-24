@@ -424,15 +424,19 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       if (n > maxNumMarked) maxNumMarked = n;
     }
 
+    final mergedReadKeys = {...existing.readChapterKeys, ...effectiveKeys};
+    final mergedUnreadKeys = {...existing.unreadChapterKeys}
+      ..removeAll(effectiveKeys);
+
     if (updateWatermark && maxNumMarked > watermark) {
       watermark = maxNumMarked;
-    } else if (readNums.isNotEmpty) {
-      final sortedNums = readNums.toList()..sort();
-      for (final n in sortedNums) {
-        if (n > watermark && n <= watermark + 1.0 + 1e-9) {
-          watermark = n;
-        }
-      }
+    } else if (readNums.isNotEmpty || mergedReadKeys.isNotEmpty) {
+      watermark = advanceChapterReadWatermark(
+        currentWatermark: watermark,
+        chaptersRead: progress,
+        readKeys: mergedReadKeys,
+        unreadKeys: mergedUnreadKeys,
+      );
     }
 
     final nextStatus = (existing.inStack &&
@@ -445,8 +449,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       status: nextStatus,
       chaptersRead: progress,
       chapterReadWatermark: watermark,
-      readChapterKeys: {...existing.readChapterKeys, ...effectiveKeys},
-      unreadChapterKeys: {...existing.unreadChapterKeys}..removeAll(effectiveKeys),
+      readChapterKeys: mergedReadKeys,
+      unreadChapterKeys: mergedUnreadKeys,
       lastReadAt:
           prefs?.incognitoMode == true ? existing.lastReadAt : DateTime.now(),
     );

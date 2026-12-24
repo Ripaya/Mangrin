@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mangrin/core/utils/chapter_utils.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/models/reading_status.dart';
+import 'package:mangrin/data/models/source_models.dart';
 import 'package:mangrin/data/models/tracked_entry.dart';
 import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
@@ -123,6 +125,81 @@ void main() {
       expect(saved.endDate, isNull);
       expect(saved.trackerStates['AniList']?.chaptersRead, 5);
       expect(saved.trackerStates['AniList']?.status, ReadingStatus.reading);
+    });
+
+    test('auto-highest remote progress repairs contiguous watermark', () async {
+      final server = MockAniListServer(
+        remoteEntry: remoteAniListEntry(progress: 5),
+      );
+      final auth = await server.createLoggedInService();
+      final repos = await createRepositories();
+      final media = testMedia(totalChapters: 20);
+      final local = testEntry(
+        media: media,
+        status: ReadingStatus.reading,
+        chaptersRead: 2,
+        chapterReadWatermark: 2,
+      );
+      await repos.library.upsertEntry(local);
+
+      final result = await TrackingSyncService.saveAndSyncEntry(
+        entry: local,
+        library: repos.library,
+        prefs: repos.prefs,
+        anilistAuth: auth,
+      );
+
+      expect(result.hasError, isFalse);
+      final saved = repos.library.entryFor(media.id)!;
+      expect(saved.chaptersRead, 5);
+      expect(saved.chapterReadWatermark, 5);
+      expect(
+        isChapterMarkedRead(
+          DEpisode(episodeNumber: '3', url: 's/3', name: 'Ch 3'),
+          chaptersRead: saved.chaptersRead,
+          chapterReadWatermark: saved.chapterReadWatermark,
+          readKeys: saved.readChapterKeys,
+          unreadKeys: saved.unreadChapterKeys,
+        ),
+        isTrue,
+      );
+    });
+
+    test('concurrent reader progress is not regressed by a stale save',
+        () async {
+      final repos = await createRepositories();
+      final media = testMedia(totalChapters: 20);
+      final initial = testEntry(
+        media: media,
+        status: ReadingStatus.reading,
+        chaptersRead: 2,
+        chapterReadWatermark: 2,
+        readChapterKeys: const {'ch:1', 'ch:2'},
+      );
+      await repos.library.upsertEntry(initial);
+      final stale = repos.library.entryFor(media.id)!;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await repos.library.upsertEntry(
+        stale.copyWith(
+          chaptersRead: 6,
+          chapterReadWatermark: 6,
+          readChapterKeys: const {'ch:1', 'ch:2', 'ch:6'},
+        ),
+      );
+
+      final result = await TrackingSyncService.saveAndSyncEntry(
+        entry: stale.copyWith(notes: 'stale edit'),
+        library: repos.library,
+        prefs: repos.prefs,
+        anilistAuth: null,
+      );
+
+      expect(result.hasError, isFalse);
+      final saved = repos.library.entryFor(media.id)!;
+      expect(saved.chaptersRead, 6);
+      expect(saved.chapterReadWatermark, 6);
+      expect(saved.readChapterKeys, containsAll({'ch:1', 'ch:2', 'ch:6'}));
+      expect(saved.notes, 'stale edit');
     });
 
     test('auto-completes finished titles at total chapters before pushing',
@@ -551,6 +628,40 @@ void main() {
       expect(saved.readChapterKeys, containsAll({'ch1', 'ch2'}));
       expect(saved.unreadChapterKeys, {'extra'});
       expect(saved.bookmarkedChapterKeys, {'ch2'});
+    });
+
+    test('repairs watermark once gap is closed by later reads', () async {
+      final server = MockAniListServer();
+      final auth = await server.createLoggedInService();
+      final repos = await createRepositories();
+      final media = testMedia(totalChapters: 20);
+      final initial = testEntry(
+        media: media,
+        status: ReadingStatus.reading,
+        chaptersRead: 10,
+        chapterReadWatermark: 5,
+        readChapterKeys: const {'ch:10'},
+      );
+      await repos.library.upsertEntry(initial);
+
+      for (final n in [6, 7, 8, 9]) {
+        await TrackingSyncService.syncReadingProgress(
+          mediaId: media.id,
+          chaptersRead: n.toDouble(),
+          chapterKey: 'ch:$n',
+          library: repos.library,
+          prefs: repos.prefs,
+          anilistAuth: auth,
+        );
+      }
+
+      final saved = repos.library.entryFor(media.id)!;
+      expect(saved.chaptersRead, 10);
+      expect(saved.chapterReadWatermark, 10);
+      expect(
+        saved.readChapterKeys,
+        containsAll({'ch:6', 'ch:7', 'ch:8', 'ch:9', 'ch:10'}),
+      );
     });
 
     test('marking a new read key at unchanged progress stays local', () async {

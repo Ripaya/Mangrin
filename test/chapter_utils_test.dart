@@ -96,6 +96,50 @@ void main() {
     });
   });
 
+  group('advanceChapterReadWatermark', () {
+    test('advances contiguously over canonical keys and stops at gaps', () {
+      expect(
+        advanceChapterReadWatermark(
+          currentWatermark: 0,
+          chaptersRead: 10,
+          readKeys: const {'ch:10'},
+          unreadKeys: const {},
+        ),
+        0,
+      );
+      expect(
+        advanceChapterReadWatermark(
+          currentWatermark: 0,
+          chaptersRead: 0,
+          readKeys: const {'ch:1', 'ch:2', 'ch:4'},
+          unreadKeys: const {},
+        ),
+        2,
+      );
+      expect(
+        advanceChapterReadWatermark(
+          currentWatermark: 2,
+          chaptersRead: 3,
+          readKeys: const {'ch:2', 'ch:3', 'ch:4', 'ch:6'},
+          unreadKeys: const {},
+        ),
+        4,
+      );
+    });
+
+    test('does not cross a chapter explicitly marked unread', () {
+      expect(
+        advanceChapterReadWatermark(
+          currentWatermark: 0,
+          chaptersRead: 0,
+          readKeys: const {'ch:1', 'ch:2', 'ch:3'},
+          unreadKeys: const {'ch:2'},
+        ),
+        1,
+      );
+    });
+  });
+
   group('nextUnreadChapterIndex', () {
     test('returns 0 for an empty chapter list', () {
       expect(nextUnreadChapterIndex(const [], 0), 0);

@@ -124,9 +124,18 @@ class TrackingSyncService {
     final endDate = local.endDate ?? remote.endDate;
     final rating = local.rating ?? remote.rating;
     final notes = local.notes.trim().isNotEmpty ? local.notes : remote.notes;
+    // When remote progress moves ahead, the chapters up to that progress are
+    // read; repair the contiguous watermark so earlier chapters do not show as
+    // unread simply because the old local watermark was lower.
+    var watermark = local.chapterReadWatermark ?? 0;
+    if (remote.chaptersRead > local.chaptersRead &&
+        remote.chaptersRead > watermark) {
+      watermark = remote.chaptersRead;
+    }
     return local.copyWith(
       status: status,
       chaptersRead: chapters,
+      chapterReadWatermark: watermark > 0 ? watermark : null,
       rereads: rereads,
       startDate: startDate,
       clearStartDate: startDate == null,
@@ -142,9 +151,13 @@ class TrackingSyncService {
     TrackedEntry local,
     TrackerServiceState remote,
   ) {
+    // Remote is the priority source, so align the contiguous baseline with its
+    // progress while keeping explicit per-chapter keys.
+    final watermark = remote.chaptersRead;
     return local.copyWith(
       status: remote.status,
       chaptersRead: remote.chaptersRead,
+      chapterReadWatermark: watermark,
       rereads: remote.rereads,
       startDate: remote.startDate,
       clearStartDate: remote.startDate == null,
@@ -368,13 +381,52 @@ class TrackingSyncService {
 
     final latest = library.entryFor(entry.id);
     if (latest != null && latest.updatedAt != entry.updatedAt) {
+      // Merge concurrent local progress (e.g. reader chapter changes racing a
+      // manual save) without regressing chaptersRead, watermark, keys, or
+      // metadata. Explicit AniList priority mode keeps remote progress as-is.
+      final preserveConcurrentProgress = !(
+          (prefs?.globalStrategy ?? GlobalUpdateStrategy.autoHighest) ==
+                  GlobalUpdateStrategy.priority &&
+              prefs?.priorityTrackingSource == 'AniList');
+      final latestAhead =
+          preserveConcurrentProgress &&
+          latest.chaptersRead > resolved.chaptersRead;
+      final mergedChaptersRead = latestAhead
+          ? latest.chaptersRead
+          : resolved.chaptersRead;
+      final mergedReadKeys = latest.readChapterKeys != entry.readChapterKeys
+          ? {...resolved.readChapterKeys, ...latest.readChapterKeys}
+          : resolved.readChapterKeys;
+      final mergedUnreadKeys = latest.unreadChapterKeys != entry.unreadChapterKeys
+          ? {...latest.unreadChapterKeys}
+          : resolved.unreadChapterKeys;
+      var mergedWatermark = resolved.chapterReadWatermark ?? 0;
+      final latestWatermark = latest.chapterReadWatermark ?? 0;
+      if (preserveConcurrentProgress && latestWatermark > mergedWatermark) {
+        mergedWatermark = latestWatermark;
+      }
+      mergedWatermark = advanceChapterReadWatermark(
+        currentWatermark: mergedWatermark,
+        chaptersRead: mergedChaptersRead,
+        readKeys: mergedReadKeys,
+        unreadKeys: mergedUnreadKeys,
+      );
+      final latestReadAt = latest.lastReadAt;
+      final resolvedReadAt = resolved.lastReadAt;
+      final mergedReadAt = latestReadAt != null &&
+              (resolvedReadAt == null || latestReadAt.isAfter(resolvedReadAt))
+          ? latestReadAt
+          : resolvedReadAt;
       resolved = resolved.copyWith(
-        readChapterKeys: latest.readChapterKeys != entry.readChapterKeys
-            ? {...resolved.readChapterKeys, ...latest.readChapterKeys}
-            : resolved.readChapterKeys,
-        unreadChapterKeys: latest.unreadChapterKeys != entry.unreadChapterKeys
-            ? latest.unreadChapterKeys
-            : resolved.unreadChapterKeys,
+        status: latestAhead
+            ? _highestStatus(resolved.status, latest.status)
+            : resolved.status,
+        chaptersRead: mergedChaptersRead,
+        chapterReadWatermark:
+            mergedWatermark > 0 ? mergedWatermark : resolved.chapterReadWatermark,
+        readChapterKeys: mergedReadKeys,
+        unreadChapterKeys: mergedUnreadKeys,
+        lastReadAt: mergedReadAt,
         downloadedChapterKeys: latest.downloadedChapterKeys,
         bookmarkedChapterKeys: latest.bookmarkedChapterKeys,
         preferredLanguage: latest.preferredLanguage,
@@ -439,10 +491,6 @@ class TrackingSyncService {
         existing.status == ReadingStatus.planToRead &&
         chaptersRead > 0;
 
-    if (!progressed && !marksNewReadKey && !promotesStatus) {
-      return const TrackingSyncResult();
-    }
-
     final readKeys = {...existing.readChapterKeys};
     final unreadKeys = {...existing.unreadChapterKeys};
     if (hasKey) {
@@ -454,18 +502,32 @@ class TrackingSyncService {
       unreadKeys.remove(numKey);
     }
 
-    // Advance watermark strictly when contiguous (e.g. from 0->1 or 5->6)
-    // or on decimal continuation within the same integer chapter (1.0->1.5).
+    final effectiveProgress = progressed ? chaptersRead : existing.chaptersRead;
+    // Advance the contiguous watermark using both the new chapter and any
+    // canonical read keys already tracked (across scanlators/sources). This
+    // repairs stale watermarks once a gap is filled and keeps cross-source
+    // read state consistent.
     final prevWatermark =
         existing.chapterReadWatermark ?? existing.chaptersRead;
-    final nextWatermark =
-        chaptersRead > prevWatermark &&
-            chaptersRead <= prevWatermark + 1.0 + 1e-9
-        ? chaptersRead
-        : prevWatermark;
+    final nextWatermark = advanceChapterReadWatermark(
+      currentWatermark: prevWatermark,
+      chaptersRead: effectiveProgress,
+      readKeys: readKeys,
+      unreadKeys: unreadKeys,
+    );
+    final watermarkChanged =
+        nextWatermark > (existing.chapterReadWatermark ?? 0) + 1e-9 ||
+        (existing.chapterReadWatermark == null && nextWatermark > 0);
+
+    if (!progressed &&
+        !marksNewReadKey &&
+        !promotesStatus &&
+        !watermarkChanged) {
+      return const TrackingSyncResult();
+    }
 
     final updated = existing.copyWith(
-      chaptersRead: progressed ? chaptersRead : existing.chaptersRead,
+      chaptersRead: effectiveProgress,
       chapterReadWatermark: nextWatermark,
       status: promotesStatus ? ReadingStatus.reading : existing.status,
       readChapterKeys: readKeys,
