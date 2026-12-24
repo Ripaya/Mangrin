@@ -329,6 +329,7 @@ class MahomiService extends ChangeNotifier {
   String? _lastBundleCacheSignature;
 
   Future<MahomiBundle?>? _loadBundleFuture;
+  Future<BundleRefreshResult>? _forcedRefreshInFlight;
 
   Map<String, MahomiSourceStatus> get statuses => Map.unmodifiable(_statuses);
   bool get hasAnyBlockedSource => _statuses.values.any((s) => s.blocked);
@@ -506,6 +507,17 @@ class MahomiService extends ChangeNotifier {
     return raw.replaceAll(RegExp(r'/+$'), '');
   }
 
+  /// Public (non-API) origin for [sourceId]: adapter clients send
+  /// `Origin`/`Referer` for the public site, not for the API host.
+  String _publicOriginFor(String sourceId) {
+    final ov = activeBundle?.domainOverrideFor(sourceId);
+    final raw =
+        (ov?.origin ?? _statuses[sourceId]?.origin ?? '')
+            .trim();
+    if (raw.isNotEmpty) return raw.replaceAll(RegExp(r'/+$'), '');
+    return _originFor(sourceId);
+  }
+
   String get _effectiveOrigin {
     final id = primarySourceId;
     if (id == null) return '';
@@ -564,6 +576,7 @@ class MahomiService extends ChangeNotifier {
   Future<void> clearAllCookies() async {
     await _cookieStore.clear();
     await NativeWebViewService.instance.clearCookies();
+    _userAgentOverride = null;
     notifyListeners();
   }
 
@@ -602,7 +615,6 @@ class MahomiService extends ChangeNotifier {
 
   _MahomiAdapterClient _adapterFor(String sourceId) {
     final normalized = sourceId.trim().toLowerCase();
-    final origin = _originFor(sourceId);
     final cfgRaw = activeBundle?.configs['sources'];
     String? adapterName;
     if (cfgRaw is Map) {
@@ -619,21 +631,21 @@ class MahomiService extends ChangeNotifier {
     final kind = adapterName ?? normalized;
     if (kind == 'mangaball') {
       return _MangaballAdapterClient(
-        origin: origin.isNotEmpty ? origin : 'https://mangaball.net',
+        origin: _publicOriginFor(sourceId),
         http: _http,
         userAgentGetter: () => _effectiveUserAgent,
       );
     }
     if (kind == 'mangadex') {
       return _MangadexAdapterClient(
-        origin: origin.isNotEmpty ? origin : 'https://mangadex.org',
+        origin: _publicOriginFor(sourceId),
         http: _http,
         userAgentGetter: () => _effectiveUserAgent,
       );
     }
     if (kind == 'fanfox') {
       return _FanfoxAdapterClient(
-        origin: origin.isNotEmpty ? origin : 'https://m.fanfox.net',
+        origin: _publicOriginFor(sourceId),
         http: _http,
         userAgentGetter: () => _effectiveUserAgent,
       );
@@ -668,13 +680,56 @@ class MahomiService extends ChangeNotifier {
   }
 
   /// Manually forces a fresh check against the configured Google Drive share link.
+  ///
+  /// Forced refreshes are single-flight: concurrent calls share one in-flight
+  /// refresh instead of each hitting the network.
   Future<BundleRefreshResult> refreshBundle({bool force = true}) async {
+    if (force) {
+      return _refreshBundleSingleFlight();
+    }
     await ensureBundleLoaded();
-    final res = await _bundleLoader.refresh(force: force);
+    final res = await _bundleLoader.refresh(force: false);
     if (!res.updated) {
       notifyListeners();
     }
     return res;
+  }
+
+  Future<BundleRefreshResult> _refreshBundleSingleFlight() {
+    final existing = _forcedRefreshInFlight;
+    if (existing != null) return existing;
+    final future = _performForcedBundleRefresh();
+    _forcedRefreshInFlight = future;
+    future.whenComplete(() {
+      if (identical(_forcedRefreshInFlight, future)) {
+        _forcedRefreshInFlight = null;
+      }
+    });
+    return future;
+  }
+
+  Future<BundleRefreshResult> _performForcedBundleRefresh() async {
+    await ensureBundleLoaded();
+    final res = await _bundleLoader.refresh(force: true);
+    if (!res.updated) {
+      notifyListeners();
+    }
+    return res;
+  }
+
+  /// Runs [operation]; if it fails with a key rotation error, refreshes the
+  /// bundle once (single-flight) and retries [operation] exactly once.
+  Future<T> _withKeyRotationRecovery<T>(Future<T> Function() operation) async {
+    try {
+      return await operation();
+    } on MahomiSourceException catch (e) {
+      if (!e.isKeyRotation) rethrow;
+      await _refreshBundleSingleFlight();
+      // The refreshed bundle may not have registered a new signature yet;
+      // clear key cooldowns so the single retry can reach the sources again.
+      _keysRotatedUntil.clear();
+      return await operation();
+    }
   }
 
   String _humanizeSourceId(String raw) {
@@ -702,12 +757,19 @@ class MahomiService extends ChangeNotifier {
 
   void _applyBundle(MahomiBundle bundle) {
     final signature = _bundleCacheSignature(bundle);
-    if (_lastBundleCacheSignature != null &&
-        _lastBundleCacheSignature != signature) {
+    final signatureChanged = _lastBundleCacheSignature != null &&
+        _lastBundleCacheSignature != signature;
+    if (signatureChanged) {
       // A new bundle can rotate keys and source origins, making cached
       // chapter/page URLs stale.
       _responseCache.clearMemory();
       unawaited(_responseCache.clear());
+    }
+    if (signatureChanged || _lastBundleCacheSignature == null) {
+      // Signing keys and source origins can change with the bundle, so
+      // cached HTTP clients (keyed by origin + UA) must be rebuilt.
+      _clientInstance = null;
+      _activeClientCacheKey = '';
     }
     _lastBundleCacheSignature = signature;
     // A refreshed bundle can carry rotated keys, so clear short-lived
@@ -858,11 +920,6 @@ class MahomiService extends ChangeNotifier {
       );
     }
 
-    final nextOrigin = _effectiveOrigin;
-    if (!_activeClientCacheKey.contains('|$nextOrigin|')) {
-      _clientInstance = null;
-      _activeClientCacheKey = '';
-    }
     notifyListeners();
   }
 
@@ -1133,6 +1190,29 @@ class MahomiService extends ChangeNotifier {
     return NativePlatformService.instance.getSystemLanguageCode();
   }
 
+  /// Public entry point for searching candidates for [media].
+  ///
+  /// If the first attempt fails because Mahomi signing keys rotated, the
+  /// bundle is refreshed once (single-flight) and the operation is retried
+  /// once.
+  Future<List<MahomiSearchCandidate>> searchCandidatesForMedia(
+    MediaItem media, {
+    String? customQuery,
+    String? forcedSourceId,
+    int? expectedChapterCount,
+    AppPreferencesRepository? prefs,
+  }) {
+    return _withKeyRotationRecovery(
+      () => _searchCandidatesForMediaImpl(
+        media,
+        customQuery: customQuery,
+        forcedSourceId: forcedSourceId,
+        expectedChapterCount: expectedChapterCount,
+        prefs: prefs,
+      ),
+    );
+  }
+
   /// Searches across all normalized query variants and returns ranked candidates
   /// for both auto-selection and manual disambiguation.
   ///
@@ -1143,7 +1223,7 @@ class MahomiService extends ChangeNotifier {
   /// When [expectedChapterCount] is supplied (e.g. confirmed from AniList),
   /// candidates with matching/similar chapter counts receive a tie-breaking
   /// boost so wrong series with similar names are avoided.
-  Future<List<MahomiSearchCandidate>> searchCandidatesForMedia(
+  Future<List<MahomiSearchCandidate>> _searchCandidatesForMediaImpl(
     MediaItem media, {
     String? customQuery,
     String? forcedSourceId,
@@ -1396,6 +1476,41 @@ class MahomiService extends ChangeNotifier {
     return candidates;
   }
 
+  /// Public entry point for loading chapters for [media].
+  ///
+  /// If the first attempt fails because Mahomi signing keys rotated, the
+  /// bundle is refreshed once (single-flight) and the operation is retried
+  /// once.
+  Future<MahomiLoadResult> loadChaptersForMedia(
+    MediaItem media, {
+    String? overrideLanguage,
+    String? preferredScanlator,
+    bool stickToScanlator = false,
+    String? forcedSourceId,
+    String? forcedMatchedId,
+    String? forcedMatchedUrl,
+    String? forcedMatchedSlug,
+    String? forcedMatchedTitle,
+    AppPreferencesRepository? prefs,
+    bool forceRefresh = false,
+  }) {
+    return _withKeyRotationRecovery(
+      () => _loadChaptersForMediaImpl(
+        media,
+        overrideLanguage: overrideLanguage,
+        preferredScanlator: preferredScanlator,
+        stickToScanlator: stickToScanlator,
+        forcedSourceId: forcedSourceId,
+        forcedMatchedId: forcedMatchedId,
+        forcedMatchedUrl: forcedMatchedUrl,
+        forcedMatchedSlug: forcedMatchedSlug,
+        forcedMatchedTitle: forcedMatchedTitle,
+        prefs: prefs,
+        forceRefresh: forceRefresh,
+      ),
+    );
+  }
+
   /// Searches and loads deduplicated chapters for [media] in the resolved
   /// language (or throws [MahomiLanguageUnavailableException] with available
   /// languages so the UI can ask the user to choose one for this title).
@@ -1407,7 +1522,7 @@ class MahomiService extends ChangeNotifier {
   /// When [preferredScanlator] is unset, selects the scanlator with the **most
   /// distinct chapters** and reports any other scanlators that have posted
   /// further ahead via `continuationScanlators` / `primaryScanlatorMaxChapter`.
-  Future<MahomiLoadResult> loadChaptersForMedia(
+  Future<MahomiLoadResult> _loadChaptersForMediaImpl(
     MediaItem media, {
     String? overrideLanguage,
     String? preferredScanlator,
@@ -1608,6 +1723,16 @@ class MahomiService extends ChangeNotifier {
             completer.complete(res);
             return;
           }
+          if (remaining == 0 && !completer.isCompleted) {
+            completer.complete(null);
+            return;
+          }
+          if (!cancelled) launchNext();
+        }, onError: (Object e) {
+          // trySource should never reject, but never leave the hedge counter
+          // dangling (which would hang the whole dispatch).
+          remaining--;
+          firstError ??= e;
           if (remaining == 0 && !completer.isCompleted) {
             completer.complete(null);
             return;
@@ -1935,6 +2060,7 @@ class MahomiService extends ChangeNotifier {
     }
 
     add(_originFor(sourceId));
+    add(_publicOriginFor(sourceId));
     add(_statuses[sourceId]?.origin);
     final ov = activeBundle?.domainOverrideFor(sourceId);
     add(ov?.apiOrigin);
@@ -1992,7 +2118,28 @@ class MahomiService extends ChangeNotifier {
     return null;
   }
 
+  /// Public entry point for loading a chapter's page URLs.
+  ///
+  /// If the first attempt fails because Mahomi signing keys rotated, the
+  /// bundle is refreshed once (single-flight) and the operation is retried
+  /// once.
   Future<List<PageUrl>> getChapterPages(
+    DEpisode episode, {
+    AppPreferencesRepository? prefs,
+    String? sourceId,
+    bool forceRefresh = false,
+  }) {
+    return _withKeyRotationRecovery(
+      () => _getChapterPagesImpl(
+        episode,
+        prefs: prefs,
+        sourceId: sourceId,
+        forceRefresh: forceRefresh,
+      ),
+    );
+  }
+
+  Future<List<PageUrl>> _getChapterPagesImpl(
     DEpisode episode, {
     AppPreferencesRepository? prefs,
     String? sourceId,
