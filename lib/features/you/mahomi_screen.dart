@@ -4,6 +4,7 @@ import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/network_error_utils.dart';
+import '../../core/utils/text_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/mahomi_service.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -39,6 +40,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
   late final HeaderSearchController _searchController;
   final MahomiService _mahomi = MahomiService.shared;
   bool _refreshingBundle = false;
+  final Set<String> _generatingKeySources = {};
 
   @override
   void initState() {
@@ -62,6 +64,35 @@ class _MahomiScreenState extends State<MahomiScreen> {
       context,
       solved ? 'Session cookies saved' : 'Verification cancelled',
     );
+  }
+
+  Future<void> _generateKeys(String sourceId, String sourceName) async {
+    if (_generatingKeySources.contains(sourceId)) return;
+    setState(() => _generatingKeySources.add(sourceId));
+    try {
+      final record = await _mahomi.regenerateKeysForSource(sourceId);
+      if (!mounted) return;
+      final shortId = record.keys.keyId.length > 8
+          ? record.keys.keyId.substring(0, 8)
+          : record.keys.keyId;
+      showMangrinSnackBar(
+        context,
+        shortId.isNotEmpty
+            ? '$sourceName signing keys generated ($shortId)'
+            : '$sourceName signing keys generated',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showMangrinSnackBar(
+        context,
+        mahomiErrorMessage(e),
+        isError: true,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _generatingKeySources.remove(sourceId));
+      }
+    }
   }
 
   Future<void> _refreshBundle() async {
@@ -382,7 +413,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       ),
                     ],
                     if (showSources &&
-                        matches('bundle sync refresh version cache sources health cookies')) ...[
+                        matches('bundle sync refresh version cache sources health cookies keys signing generate')) ...[
                       const SizedBox(height: 12),
                       _Card(
                         colors: colors,
@@ -408,53 +439,130 @@ class _MahomiScreenState extends State<MahomiScreen> {
                               )
                             else
                               for (final src in _mahomi.statuses.values) ...[
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            src.name,
-                                            style: TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: colors.onBackground,
-                                            ),
+                                Builder(
+                                  builder: (context) {
+                                    final requiresKeys =
+                                        _mahomi.sourceRequiresKeys(src.id);
+                                    final keyStatus = requiresKeys
+                                        ? _mahomi.keyStatusForSource(src.id)
+                                        : null;
+                                    final generating = _generatingKeySources
+                                        .contains(src.id);
+                                    final keyLabel = keyStatus == null
+                                        ? null
+                                        : !keyStatus.hasKeys
+                                            ? 'Key missing'
+                                            : [
+                                                keyStatus.activeOriginType ==
+                                                        'local'
+                                                    ? 'Local key'
+                                                    : 'Bundle key',
+                                                if (keyStatus.keyId != null &&
+                                                    keyStatus.keyId!.isNotEmpty)
+                                                  keyStatus.keyId!.length > 8
+                                                      ? keyStatus.keyId!
+                                                          .substring(0, 8)
+                                                      : keyStatus.keyId!,
+                                                if (keyStatus.generatedAt !=
+                                                    null)
+                                                  TextUtils.formatRelativeTime(
+                                                    keyStatus.generatedAt,
+                                                  ),
+                                              ].join(' • ');
+                                    return Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                src.name,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.onBackground,
+                                                ),
+                                              ),
+                                              Text(
+                                                [
+                                                  src.disabled
+                                                      ? 'DISABLED'
+                                                      : (src.blocked
+                                                          ? 'BLOCKED'
+                                                          : src.healthStatus
+                                                              .toUpperCase()),
+                                                  if (src.overallScore != null)
+                                                    '${src.overallScore!.toStringAsFixed(1)}/100',
+                                                ].join(' • '),
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: src.blocked ||
+                                                          src.disabled
+                                                      ? colors.primary
+                                                      : colors.mutedInk,
+                                                ),
+                                              ),
+                                              if (keyLabel != null)
+                                                Text(
+                                                  keyLabel,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: !keyStatus!.hasKeys
+                                                        ? colors.primary
+                                                        : keyStatus.activeOriginType ==
+                                                                'local'
+                                                            ? colors
+                                                                .secondaryInk
+                                                            : colors.mutedInk,
+                                                  ),
+                                                ),
+                                            ],
                                           ),
-                                          Text(
-                                            [
-                                              src.disabled
-                                                  ? 'DISABLED'
-                                                  : (src.blocked
-                                                      ? 'BLOCKED'
-                                                      : src.healthStatus
-                                                          .toUpperCase()),
-                                              if (src.overallScore != null)
-                                                '${src.overallScore!.toStringAsFixed(1)}/100',
-                                            ].join(' • '),
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              color: src.blocked || src.disabled
-                                                  ? colors.primary
-                                                  : colors.mutedInk,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (isManual || src.blocked)
-                                      IconButton(
-                                        tooltip: 'Open ${src.name} WebView',
-                                        icon: Icon(
-                                          Icons.public_rounded,
-                                          size: 20,
-                                          color: colors.primary,
                                         ),
-                                        onPressed: () => _openWebView(src.id),
-                                      ),
-                                  ],
+                                        if (requiresKeys)
+                                          IconButton(
+                                            tooltip:
+                                                'Generate ${src.name} signing keys',
+                                            onPressed: generating
+                                                ? null
+                                                : () => _generateKeys(
+                                                      src.id,
+                                                      src.name,
+                                                    ),
+                                            icon: generating
+                                                ? SizedBox(
+                                                    width: 18,
+                                                    height: 18,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: colors.primary,
+                                                    ),
+                                                  )
+                                                : Icon(
+                                                    Icons.key_rounded,
+                                                    size: 20,
+                                                    color: !keyStatus!.hasKeys
+                                                        ? colors.primary
+                                                        : colors.tertiary,
+                                                  ),
+                                          ),
+                                        if (isManual || src.blocked)
+                                          IconButton(
+                                            tooltip: 'Open ${src.name} WebView',
+                                            icon: Icon(
+                                              Icons.public_rounded,
+                                              size: 20,
+                                              color: colors.primary,
+                                            ),
+                                            onPressed: () =>
+                                                _openWebView(src.id),
+                                          ),
+                                      ],
+                                    );
+                                  },
                                 ),
                               ],
                           ],
@@ -492,6 +600,9 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                                 _mahomi.activeMinAppVersion!
                                                     .isNotEmpty)
                                               'Min ${_mahomi.activeMinAppVersion}',
+                                            if (_mahomi.lastBundleCheckAt !=
+                                                null)
+                                              'Checked ${TextUtils.formatRelativeTime(_mahomi.lastBundleCheckAt)}',
                                           ].join(' • ')
                                         : (_mahomi.isBundleConfigured
                                             ? 'Not synced yet'
@@ -503,6 +614,23 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                       color: colors.tertiary,
                                     ),
                                   ),
+                                  if (_mahomi.lastBundleError != null &&
+                                      _mahomi.lastBundleError!.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      friendlyErrorMessage(
+                                        _mahomi.lastBundleError!,
+                                        fallback: 'Last bundle refresh failed',
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.primary,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),

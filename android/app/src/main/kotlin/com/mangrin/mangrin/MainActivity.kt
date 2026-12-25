@@ -40,6 +40,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var downloadActionSink: EventChannel.EventSink? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var pendingWebViewResult: MethodChannel.Result? = null
+    private var sourceKeyExtractor: SourceKeyExtractor? = null
     private var notificationActionListener: ((String) -> Unit)? = null
     private var pendingGalleryResult: MethodChannel.Result? = null
     private var pendingGallerySave: PendingGallerySave? = null
@@ -131,6 +132,51 @@ class MainActivity : FlutterFragmentActivity() {
                     notificationActionListener = null
                 }
             })
+
+        sourceKeyExtractor = SourceKeyExtractor(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.mangrin/source_keys")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "extractSourceKeys" -> {
+                        val rawSpec = call.argument<Map<*, *>>("spec") ?: emptyMap<Any?, Any?>()
+                        val spec = LinkedHashMap<String, Any?>(rawSpec.size)
+                        for ((k, v) in rawSpec) {
+                            if (k is String) {
+                                spec[k] = v
+                            }
+                        }
+                        val origin = call.argument<String>("origin").orEmpty()
+                        val config = call.argument<String>("config").orEmpty()
+                        val build = call.argument<String>("build").orEmpty()
+                        val entryModuleUrl = call.argument<String>("entryModuleUrl").orEmpty()
+                        val rawModules = call.argument<Map<*, *>>("modules") ?: emptyMap<Any?, Any?>()
+                        val modules = LinkedHashMap<String, String>(rawModules.size)
+                        for ((k, v) in rawModules) {
+                            if (k is String && v is String) {
+                                modules[k] = v
+                            }
+                        }
+                        val timeoutMs = (call.argument<Number>("timeoutMs")?.toLong() ?: 20_000L)
+                        val extractor = sourceKeyExtractor
+                        if (extractor == null) {
+                            result.error("DESTROYED", "Key extractor unavailable", null)
+                        } else {
+                            extractor.enqueueExtraction(
+                                spec = spec,
+                                origin = origin,
+                                config = config,
+                                build = build,
+                                entryModuleUrl = entryModuleUrl,
+                                modules = modules,
+                                timeoutMs = timeoutMs,
+                                result = result,
+                            )
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.mangrin/webview")
             .setMethodCallHandler { call, result ->
@@ -462,6 +508,8 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (_: Exception) {
         }
         pendingWebViewResult = null
+        sourceKeyExtractor?.destroy()
+        sourceKeyExtractor = null
         ioExecutor.shutdownNow()
         super.onDestroy()
     }

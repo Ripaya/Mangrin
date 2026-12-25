@@ -22,8 +22,8 @@ if [ ! -x "$LLVM_STRIP" ]; then
 fi
 
 APK_SIGNER=""
-for d in "${PREFIX:-/data/data/com.termux/files/usr}"/opt/android-sdk/build-tools/*/; do
-  if [ -x "$d/apksigner" ]; then
+for d in $(ls -d "${PREFIX:-/data/data/com.termux/files/usr}"/opt/android-sdk/build-tools/*/ 2>/dev/null | sort -Vr); do
+  if [ -x "$d/apksigner" ] && "$d/apksigner" --version >/dev/null 2>&1; then
     APK_SIGNER="$d/apksigner"
     break
   fi
@@ -33,11 +33,44 @@ if [ -z "$APK_SIGNER" ]; then
   exit 1
 fi
 
-KEYSTORE="${HOME}/.android/debug.keystore"
-if [ ! -f "$KEYSTORE" ]; then
-  echo "debug keystore not found at $KEYSTORE" >&2
-  exit 1
+KEY_PROPS="${KEY_PROPS:-android/key.properties}"
+if [ -f "$KEY_PROPS" ]; then
+  read_prop() {
+    grep -E "^${1}=" "$KEY_PROPS" | head -n1 | cut -d'=' -f2- | tr -d '\r'
+  }
+  KEYSTORE="$(read_prop storeFile)"
+  KEY_ALIAS="$(read_prop keyAlias)"
+  STORE_PASS="$(read_prop storePassword)"
+  KEY_PASS="$(read_prop keyPassword)"
+  if [ -z "$KEYSTORE" ] || [ ! -f "$KEYSTORE" ]; then
+    echo "release keystore not found at ${KEYSTORE:-<empty>}" >&2
+    exit 1
+  fi
+  if [ -z "$KEY_ALIAS" ] || [ -z "$STORE_PASS" ] || [ -z "$KEY_PASS" ]; then
+    echo "missing signing fields in $KEY_PROPS" >&2
+    exit 1
+  fi
+else
+  KEYSTORE="${HOME}/.android/debug.keystore"
+  KEY_ALIAS="androiddebugkey"
+  STORE_PASS="android"
+  KEY_PASS="android"
+  if [ ! -f "$KEYSTORE" ]; then
+    echo "debug keystore not found at $KEYSTORE" >&2
+    exit 1
+  fi
 fi
+
+ZIPALIGN=""
+for d in $(ls -d "${PREFIX:-/data/data/com.termux/files/usr}"/opt/android-sdk/build-tools/*/ 2>/dev/null | sort -Vr); do
+  if [ -x "$d/zipalign" ]; then
+    case "$(file -b "$d/zipalign" 2>/dev/null || true)" in
+      *x86-64*|*x86_64*|*Intel*) continue ;;
+    esac
+    ZIPALIGN="$d/zipalign"
+    break
+  fi
+done
 
 command -v unzip >/dev/null || { echo "unzip is required" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 1; }
@@ -76,14 +109,22 @@ with zipfile.ZipFile(apk_in) as zin:
             zout.writestr(item, data)
 PY
 
-# Re-sign the repacked APK (the build currently signs with debug keys).
+TO_SIGN="$APK.min"
+if [ -n "$ZIPALIGN" ]; then
+  "$ZIPALIGN" -p -f 4 "$APK.min" "$APK.aligned"
+  rm -f "$APK.min"
+  TO_SIGN="$APK.aligned"
+fi
+
+# Re-sign the repacked APK using release credentials from android/key.properties
+# (falling back to debug keystore only when key.properties is absent).
 "$APK_SIGNER" sign \
   --ks "$KEYSTORE" \
-  --ks-key-alias androiddebugkey \
-  --ks-pass pass:android \
-  --key-pass pass:android \
-  --out "$APK" "$APK.min"
+  --ks-key-alias "$KEY_ALIAS" \
+  --ks-pass "pass:$STORE_PASS" \
+  --key-pass "pass:$KEY_PASS" \
+  --out "$APK" "$TO_SIGN"
 
-rm -f "$APK.min"
+rm -f "$APK.min" "$APK.aligned"
 
 echo "Minimized APK: $APK"

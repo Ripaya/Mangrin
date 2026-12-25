@@ -22,6 +22,7 @@ import 'cookie_store.dart';
 import 'mahomi_bundle_store.dart';
 import 'mahomi_response_cache.dart';
 import 'mangrin_bridge_network.dart';
+import 'source_key_service.dart';
 
 /// Raised when Mahomi hits Cloudflare, CAPTCHA, or another anti-bot gate and
 /// the user should solve it via the in-app WebView.
@@ -246,13 +247,22 @@ class MahomiService extends ChangeNotifier {
     CookieStore? cookieStore,
     MahomiBundleLoader? bundleLoader,
     BundleCacheStore? bundleCache,
+    SourceKeyStore? keyStore,
+    SourceJsKeyRunner? keyRunner,
+    DateTime Function()? clock,
     String? driveFileIdOrUrl,
     String? resourceKey,
     List<String> fallbackMirrors = const [],
     String? appVersion,
     MahomiResponseCache? responseCache,
   })  : _cookieStore = cookieStore ?? CookieStore.shared,
-        _responseCache = responseCache ?? MahomiResponseCache.shared {
+        _responseCache = responseCache ?? MahomiResponseCache.shared,
+        _keyStore = keyStore ?? FileSourceKeyStore() {
+    _keyExtractor = SourceKeyExtractor(
+      http: _http,
+      jsRunner: keyRunner,
+      clock: clock,
+    );
     _bundleLoader =
         bundleLoader ??
         MahomiBundleLoader(
@@ -318,7 +328,10 @@ class MahomiService extends ChangeNotifier {
 
   final CookieStore _cookieStore;
   final MahomiResponseCache _responseCache;
+  final SourceKeyStore _keyStore;
+  late final SourceKeyExtractor _keyExtractor;
   late final MahomiBundleLoader _bundleLoader;
+  final Map<String, SelfHealingSourceKeyProvider> _keyProviders = {};
   String? _userAgentOverride;
   String _activeClientCacheKey = '';
   MangafireClient? _clientInstance;
@@ -614,6 +627,105 @@ class MahomiService extends ChangeNotifier {
     userAgentGetter: () => _effectiveUserAgent,
   );
   late final HttpPolicy _http = HttpPolicy(transport: _transport);
+  Map<String, dynamic>? _sourceConfigEntryFor(String sourceId) {
+    final cfgRaw = activeBundle?.configs['sources'];
+    List? entries;
+    if (cfgRaw is Map && cfgRaw['sources'] is List) {
+      entries = cfgRaw['sources'] as List;
+    } else if (cfgRaw is List) {
+      entries = cfgRaw;
+    }
+    if (entries == null) return null;
+    for (final entry in entries) {
+      if (entry is Map &&
+          (entry['id'] ?? entry['source_id'] ?? entry['provider'])
+                  ?.toString()
+                  .trim() ==
+              sourceId) {
+        return Map<String, dynamic>.from(entry);
+      }
+    }
+    return null;
+  }
+
+  SourceKeySpec? _keySpecFor(String sourceId) {
+    final entry = _sourceConfigEntryFor(sourceId);
+    if (entry == null) return null;
+    return SourceKeySpec.fromSourceConfig(entry);
+  }
+
+  SelfHealingSourceKeyProvider _keyProviderFor(String sourceId) {
+    return _keyProviders.putIfAbsent(
+      sourceId,
+      () => SelfHealingSourceKeyProvider(
+        sourceId: sourceId,
+        originGetter: () => _publicOriginFor(sourceId),
+        specGetter: () => _keySpecFor(sourceId),
+        headersGetter: () => {'User-Agent': _effectiveUserAgent},
+        bundleLoader: _bundleLoader,
+        store: _keyStore,
+        extractor: _keyExtractor,
+        onKeysUpdated: (id, _) {
+          _keysRotatedUntil.remove(id);
+          final current = _statuses[id];
+          if (current != null && (current.blocked || current.lastError != null)) {
+            _statuses[id] = current.copyWith(blocked: false, clearError: true);
+          }
+          notifyListeners();
+        },
+      ),
+    );
+  }
+
+  /// Whether [sourceId] uses ephemeral request-signing/decryption keys.
+  bool sourceRequiresKeys(String sourceId) {
+    final entry = _sourceConfigEntryFor(sourceId);
+    if (entry != null) {
+      if (entry['requires_keys'] == true) return true;
+      if (entry['key_spec'] is Map) return true;
+      if (entry['requires_keys'] == false) return false;
+    }
+    return activeBundle?.keysFor(sourceId) != null;
+  }
+
+  /// Returns current on-device vs bundle signing key status for [sourceId].
+  SourceKeyStatus keyStatusForSource(String sourceId) {
+    final requires = sourceRequiresKeys(sourceId);
+    final provider = _keyProviders[sourceId] ??
+        (requires ? _keyProviderFor(sourceId) : null);
+    if (provider == null) {
+      return SourceKeyStatus(sourceId: sourceId, requiresKeys: false);
+    }
+    return provider.statusSnapshot(requiresKeys: requires);
+  }
+
+  /// Creates fresh signing keys for [sourceId] directly from its live origin
+  /// on-device, persists them atomically, and clears any key-rotation cooldown.
+  Future<SourceKeyRecord> regenerateKeysForSource(String sourceId) async {
+    await ensureBundleLoaded();
+    final provider = _keyProviderFor(sourceId);
+    try {
+      return await provider.generateLocalOnly();
+    } catch (e) {
+      final mapped = _mapSourceFailure(e, sourceId, _publicOriginFor(sourceId));
+      if (mapped is MahomiChallengeException) {
+        _markBlocked(sourceId, mapped.message);
+        throw mapped;
+      }
+      if (identical(mapped, e)) rethrow;
+      throw mapped;
+    }
+  }
+
+  /// Removes all locally generated source signing keys from disk and memory.
+  Future<void> clearGeneratedSourceKeys() async {
+    await _keyStore.clearAll();
+    for (final provider in _keyProviders.values) {
+      provider.clearMemoryCache();
+    }
+    notifyListeners();
+  }
+
   MangafireClient _clientFor(String sourceId) {
     final targetOrigin = _originFor(sourceId);
     if (targetOrigin.isEmpty) {
@@ -627,10 +739,7 @@ class MahomiService extends ChangeNotifier {
       _clientInstance = MangafireClient(
         origin: targetOrigin,
         http: _http,
-        keyProvider: MahomiBundleKeyProvider(
-          loader: _bundleLoader,
-          sourceId: sourceId,
-        ),
+        keyProvider: _keyProviderFor(sourceId),
         headers: {'User-Agent': _effectiveUserAgent},
       );
     }
@@ -681,12 +790,28 @@ class MahomiService extends ChangeNotifier {
   /// immediately uses the last valid bundle.
   Future<MahomiBundle?> ensureBundleLoaded() {
     return _loadBundleFuture ??= () async {
+      await _initUserAgentOverride();
       final cached = await _bundleLoader.loadCached();
       if (cached != null) {
         _applyBundle(cached);
       }
+      await _preloadLocalSourceKeys();
       return cached;
     }();
+  }
+
+  Future<void> _preloadLocalSourceKeys() async {
+    var loadedAny = false;
+    final ids = <String>{
+      for (final id in _statuses.keys)
+        if (sourceRequiresKeys(id)) id,
+      if (activeBundle != null) ...activeBundle!.keys.keys,
+    };
+    for (final id in ids) {
+      final rec = await _keyProviderFor(id).loadLocalCached();
+      if (rec != null) loadedAny = true;
+    }
+    if (loadedAny) notifyListeners();
   }
 
   /// Checks for a newer `bundle.json` only when the light check interval elapsed.
@@ -780,25 +905,6 @@ class MahomiService extends ChangeNotifier {
   }
 
   void _applyBundle(MahomiBundle bundle) {
-    final signature = _bundleCacheSignature(bundle);
-    final signatureChanged = _lastBundleCacheSignature != null &&
-        _lastBundleCacheSignature != signature;
-    if (signatureChanged) {
-      // A new bundle can rotate keys and source origins, making cached
-      // chapter/page URLs stale.
-      _responseCache.clearMemory();
-      unawaited(_responseCache.clear());
-    }
-    if (signatureChanged || _lastBundleCacheSignature == null) {
-      // Signing keys and source origins can change with the bundle, so
-      // cached HTTP clients (keyed by origin + UA) must be rebuilt.
-      _clientInstance = null;
-      _activeClientCacheKey = '';
-    }
-    _lastBundleCacheSignature = signature;
-    // A refreshed bundle can carry rotated keys, so clear short-lived
-    // key-expiry cooldowns and let sources be retried immediately.
-    _keysRotatedUntil.clear();
     final mfReason = bundle.killSwitches.reason;
     final statusSources = bundle.status['sources'];
     final statusMap = statusSources is Map
@@ -944,6 +1050,23 @@ class MahomiService extends ChangeNotifier {
       );
     }
 
+    // Compute the cache signature after _statuses reflects the new bundle's
+    // origins/domain overrides so origin changes invalidate caches right away.
+    final signature = _bundleCacheSignature(bundle);
+    final signatureChanged = _lastBundleCacheSignature != null &&
+        _lastBundleCacheSignature != signature;
+    if (signatureChanged) {
+      _responseCache.clearMemory();
+      unawaited(_responseCache.clear());
+    }
+    if (signatureChanged || _lastBundleCacheSignature == null) {
+      _clientInstance = null;
+      _activeClientCacheKey = '';
+    }
+    _lastBundleCacheSignature = signature;
+    _keysRotatedUntil.clear();
+    unawaited(_preloadLocalSourceKeys());
+
     notifyListeners();
   }
 
@@ -1048,7 +1171,9 @@ class MahomiService extends ChangeNotifier {
     final sourceHosts = _sourceHostsFor(status.id);
     final extraSyncUrls = <String>{
       if (webUrl.isNotEmpty) webUrl,
-      ...sourceHosts.where((h) => h.isNotEmpty && !h.startsWith('api.')),
+      ...sourceHosts
+          .where((h) => h.isNotEmpty && !h.startsWith('api.'))
+          .map((h) => h.contains('://') ? h : 'https://$h/'),
     }.toList();
     final result = await NativeWebViewService.instance.openWebView(
       url: webUrl,
@@ -1056,8 +1181,10 @@ class MahomiService extends ChangeNotifier {
       extraSyncUrls: extraSyncUrls,
       cookieStore: _cookieStore,
     );
-    // Success requires an actual completion and not a cleared state.
-    final solved = result.completed && !result.cleared;
+    // Treat verification as solved when completed normally OR when the user
+    // cleared stale cookies and earned fresh cookies inside the same session.
+    final solved =
+        result.completed && (!result.cleared || result.cookies.isNotEmpty);
     if (solved) {
       if (result.userAgent != null && result.userAgent!.isNotEmpty) {
         _userAgentOverride = result.userAgent;
@@ -1088,20 +1215,11 @@ class MahomiService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Marks a source as having rotated signing keys and kicks off a forced
-  /// bundle refresh so the next attempt uses the new keys without a manual
-  /// refresh in the UI.
+  /// Marks a source as having rotated signing keys. Automatic on-device key
+  /// generation is attempted inside [SelfHealingSourceKeyProvider.refresh]
+  /// before this fallback is reached.
   void _handleKeysRotated(String sourceId, String message) {
     _markKeysRotated(sourceId, message);
-    unawaited(
-      () async {
-        try {
-          await refreshBundle(force: true);
-        } catch (_) {
-          // Best effort: the periodic bundle check retries on its own.
-        }
-      }(),
-    );
   }
 
   void _markSuccess(String sourceId) {
@@ -1119,7 +1237,7 @@ class MahomiService extends ChangeNotifier {
 
   String _friendlyKeyRotationMessage(String sourceId) {
     return '${_sourceDisplayName(sourceId)} signing keys expired or rotated. '
-        'Refresh the Mahomi bundle in You → Mahomi, or choose another source.';
+        'Refresh the Mahomi bundle in You → Mahomi, generate new keys, or choose another source.';
   }
 
   /// Maps provider errors to either a WebView challenge or a friendly
@@ -3119,28 +3237,48 @@ class _FanfoxAdapterClient implements _MahomiAdapterClient {
       r'<img[^>]*id="image"[^>]*src="([^"]+)"',
       caseSensitive: false,
     );
+    final selectBlock = RegExp(
+      r'<select[^>]*page[^>]*>([\s\S]*?)</select>',
+      caseSensitive: false,
+    ).firstMatch(p1.text)?.group(1);
     final optRe = RegExp(r'<option[^>]*value="([^"]+)"', caseSensitive: false);
     final firstImg = imgRe.firstMatch(p1.text)?.group(1);
     if (firstImg != null) {
       items.add({'index': 0, 'page': 1, 'url': _abs(firstImg)});
     }
+    final pageUrlSource = selectBlock ?? p1.text;
     final pageUrls = optRe
-        .allMatches(p1.text)
+        .allMatches(pageUrlSource)
         .map((m) => _abs(m.group(1)!))
+        .where((u) => RegExp(r'/\d+\.html?(?:[?#]|$)', caseSensitive: false).hasMatch(u))
+        .toSet()
+        .skip(1)
+        .take(199)
         .toList();
-    for (var i = 1; i < pageUrls.length && i < 200; i++) {
-      final pr = await http.fetch(
-        Uri.parse(pageUrls[i]),
-        method: 'GET',
-        headers: _headers,
+    for (var start = 0; start < pageUrls.length; start += 4) {
+      final batch = pageUrls.skip(start).take(4).toList();
+      final results = await Future.wait(
+        batch.map((u) async {
+          try {
+            final pr = await http.fetch(
+              Uri.parse(u),
+              method: 'GET',
+              headers: _headers,
+            );
+            return imgRe.firstMatch(pr.text)?.group(1);
+          } catch (_) {
+            return null;
+          }
+        }),
       );
-      final src = imgRe.firstMatch(pr.text)?.group(1);
-      if (src != null) {
-        items.add({
-          'index': items.length,
-          'page': items.length + 1,
-          'url': _abs(src),
-        });
+      for (final src in results) {
+        if (src != null) {
+          items.add({
+            'index': items.length,
+            'page': items.length + 1,
+            'url': _abs(src),
+          });
+        }
       }
     }
     return EngineResult(items: items);
@@ -3248,7 +3386,9 @@ class _CookieAwareTransport implements HttpTransport {
 
     final setCookie = response.header('set-cookie');
     if (setCookie != null && setCookie.isNotEmpty) {
-      unawaited(cookieStore.setResponseCookies(url.toString(), [setCookie]));
+      unawaited(
+        cookieStore.setCookieHeaders(url.toString(), setCookie.split('\n')),
+      );
     }
     return response;
   }

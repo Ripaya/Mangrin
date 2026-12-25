@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/core/constants/app_constants.dart';
 import 'package:mangrin/data/services/mahomi_bundle_store.dart';
 import 'package:mangrin/data/services/mahomi_service.dart';
 
@@ -136,7 +137,7 @@ void main() {
     expect(file.existsSync(), isTrue, reason: 'Run npm run bundle in Mahomi');
     final decoded =
         jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    final res = validateBundleJson(decoded, appVersion: '0.3.0-beta');
+    final res = validateBundleJson(decoded, appVersion: AppConstants.appVersion);
     expect(res.ok, isTrue, reason: res.errors.join('; '));
     expect(res.bundle!.keysFor('mangafire'), isNotNull);
     expect(res.bundle!.bestSourceFor('search'), 'mangafire');
