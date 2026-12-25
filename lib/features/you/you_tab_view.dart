@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
+import '../../data/models/reading_status.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
@@ -316,6 +317,12 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openSettings,
       ),
       _YouSearchItem(
+        title: 'Download ahead',
+        section: 'Settings',
+        icon: Icons.download_for_offline_outlined,
+        onTap: openSettings,
+      ),
+      _YouSearchItem(
         title: 'Chapter notifications',
         section: 'Settings',
         icon: Icons.notifications_active_outlined,
@@ -389,9 +396,24 @@ class _YouTabViewState extends State<YouTabView> {
     final colors = MangrinColors.of(context);
 
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.prefs, _searchController]),
+      listenable: Listenable.merge([
+        widget.prefs,
+        widget.library,
+        _searchController,
+      ]),
       builder: (context, _) {
         final pfp = widget.prefs.pfpBytes;
+        final stackEntries = widget.library.entries;
+        final readingCount = stackEntries
+            .where((e) => e.status == ReadingStatus.reading)
+            .length;
+        final completedCount = stackEntries
+            .where((e) => e.status == ReadingStatus.completed)
+            .length;
+        final chaptersTotal = stackEntries.fold<double>(
+          0,
+          (sum, e) => sum + e.chaptersRead,
+        );
         final searchMode = _searchController.isActive;
         final q = _searchController.query.trim().toLowerCase();
         final filter = _searchController.activeFilter;
@@ -484,7 +506,15 @@ class _YouTabViewState extends State<YouTabView> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 26),
+                          const SizedBox(height: 16),
+                          _ReadingStatsRow(
+                            colors: colors,
+                            titles: stackEntries.length,
+                            reading: readingCount,
+                            completed: completedCount,
+                            chapters: chaptersTotal.floor(),
+                          ),
+                          const SizedBox(height: 20),
                           _YouMenuButton(
                             colors: colors,
                             icon: Icons.manage_accounts_rounded,
@@ -562,6 +592,77 @@ class _YouTabViewState extends State<YouTabView> {
           ],
         );
       },
+    );
+  }
+}
+
+class _ReadingStatsRow extends StatelessWidget {
+  const _ReadingStatsRow({
+    required this.colors,
+    required this.titles,
+    required this.reading,
+    required this.completed,
+    required this.chapters,
+  });
+
+  final MangrinColors colors;
+  final int titles;
+  final int reading;
+  final int completed;
+  final int chapters;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget cell(String label, int value, {Color? accent}) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          decoration: BoxDecoration(
+            color: colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            children: [
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: value.toDouble()),
+                duration: const Duration(milliseconds: 420),
+                curve: Curves.easeOutCubic,
+                builder: (_, v, _) => Text(
+                  '${v.round()}',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: accent ?? colors.onBackground,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: colors.mutedInk,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        cell('Titles', titles),
+        const SizedBox(width: 8),
+        cell('Reading', reading, accent: colors.primary),
+        const SizedBox(width: 8),
+        cell('Done', completed, accent: colors.secondaryInk),
+        const SizedBox(width: 8),
+        cell('Chapters', chapters),
+      ],
     );
   }
 }

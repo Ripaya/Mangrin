@@ -97,4 +97,39 @@ void main() {
       expect(imageCalls.length, lessThanOrEqualTo(3));
     },
   );
+
+  test('keeps prior chapter visible when loading the next chapter fails',
+      () async {
+    final ch1 = DEpisode(
+      episodeNumber: '1',
+      name: 'Chapter 1',
+      url: 'https://example.com/title/2/chapter/1',
+    );
+    final ch2 = DEpisode(
+      episodeNumber: '2',
+      name: 'Chapter 2',
+      url: 'https://example.com/title/2/chapter/2',
+    );
+    final ctrl = ReaderController(
+      source: const Source(id: 'test', name: 'Test', baseUrl: 'https://example.com'),
+      chapters: [ch1, ch2],
+      initialChapterIndex: 0,
+      pageLoader: (ep) async {
+        if (ep.episodeNumber == '1') {
+          return const [PageUrl('https://cdn.example.com/1/1.jpg')];
+        }
+        return const [];
+      },
+    );
+
+    await ctrl.loadCurrentChapter();
+    expect(ctrl.currentChapterIndex, 0);
+    expect(ctrl.pages, hasLength(1));
+
+    await ctrl.nextChapter();
+    expect(ctrl.error, isNotNull);
+    expect(ctrl.currentChapterIndex, 0);
+    expect(ctrl.pages, hasLength(1));
+    expect(ctrl.pages.first.url, 'https://cdn.example.com/1/1.jpg');
+  });
 }

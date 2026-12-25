@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,11 +6,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Disk-persisted cookie jar keyed by host, shared between `MahomiService`,
 /// `MangrinBridgeNetwork`, and the native Cloudflare challenge WebView.
 class CookieStore {
-  CookieStore({this._prefs});
+  CookieStore({this._prefs, DateTime Function()? now})
+      : _now = now ?? DateTime.now;
 
   static final CookieStore shared = CookieStore();
 
   static const String _storageKey = 'mangrin_cookies_v1';
+  static const String _expiryStorageKey = 'mangrin_cookie_expiry_v1';
 
   static const Set<String> _cookieAttributes = {
     'path',
@@ -24,7 +27,9 @@ class CookieStore {
   };
 
   SharedPreferences? _prefs;
+  final DateTime Function() _now;
   final Map<String, Map<String, String>> _store = {};
+  final Map<String, Map<String, int>> _expiry = {};
   Future<void>? _loadFuture;
 
   Future<void> load() => _loadFuture ??= _loadInternal();
@@ -33,17 +38,57 @@ class CookieStore {
     try {
       _prefs ??= await SharedPreferences.getInstance();
       final raw = _prefs!.getString(_storageKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
-      for (final entry in decoded.entries) {
-        if (entry.value is Map) {
-          _store[entry.key.toString()] = (entry.value as Map).map(
-            (k, v) => MapEntry(k.toString(), v.toString()),
-          );
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            if (entry.value is Map) {
+              _store[entry.key.toString()] = (entry.value as Map).map(
+                (k, v) => MapEntry(k.toString(), v.toString()),
+              );
+            }
+          }
         }
       }
+      final rawExp = _prefs!.getString(_expiryStorageKey);
+      if (rawExp != null && rawExp.isNotEmpty) {
+        final decodedExp = jsonDecode(rawExp);
+        if (decodedExp is Map) {
+          for (final entry in decodedExp.entries) {
+            if (entry.value is Map) {
+              final map = <String, int>{};
+              for (final item in (entry.value as Map).entries) {
+                final v = item.value;
+                if (v is num) map[item.key.toString()] = v.toInt();
+              }
+              if (map.isNotEmpty) _expiry[entry.key.toString()] = map;
+            }
+          }
+        }
+      }
+      if (_pruneExpired()) {
+        await _persist();
+      }
     } catch (_) {}
+  }
+
+  bool _pruneExpired() {
+    final nowMs = _now().millisecondsSinceEpoch;
+    var changed = false;
+    for (final host in _expiry.keys.toList()) {
+      final hostExp = _expiry[host];
+      if (hostExp == null) continue;
+      for (final name in hostExp.keys.toList()) {
+        final expiresAt = hostExp[name];
+        if (expiresAt != null && expiresAt <= nowMs) {
+          hostExp.remove(name);
+          if (_store[host]?.remove(name) != null) changed = true;
+        }
+      }
+      if (hostExp.isEmpty) _expiry.remove(host);
+      if (_store[host]?.isEmpty == true) _store.remove(host);
+    }
+    return changed;
   }
 
   String _hostOf(String urlOrHost) {
@@ -52,7 +97,16 @@ class CookieStore {
     return urlOrHost.trim().toLowerCase();
   }
 
+  bool _isValidDomainForHost(String requestHost, String domain) {
+    final d = domain.trim().replaceFirst(RegExp(r'^\.'), '').toLowerCase();
+    if (d.isEmpty || !d.contains('.')) return false;
+    return requestHost == d || requestHost.endsWith('.$d');
+  }
+
   Map<String, String> cookiesForHost(String urlOrHost) {
+    if (_pruneExpired()) {
+      unawaited(_persist());
+    }
     final host = _hostOf(urlOrHost);
     // Merge parent-domain cookies first so exact-host cookies override them
     // without dropping broader clearance cookies (e.g. cf_clearance).
@@ -82,6 +136,7 @@ class CookieStore {
     final host = _hostOf(url);
     if (host.isEmpty || rawHeader.trim().isEmpty) return;
     final jar = _store.putIfAbsent(host, () => {});
+    final expJar = _expiry[host];
     var changed = false;
     final parts = rawHeader.split(RegExp(r';\s*'));
     for (final part in parts) {
@@ -94,68 +149,78 @@ class CookieStore {
       }
       if (value.isEmpty) {
         if (jar.remove(name) != null) changed = true;
+        expJar?.remove(name);
       } else if (jar[name] != value) {
         jar[name] = value;
         changed = true;
       }
     }
+    if (expJar != null && expJar.isEmpty) _expiry.remove(host);
+    if (jar.isEmpty) _store.remove(host);
     if (changed) await _persist();
   }
 
   Future<void> setResponseCookies(String url, List<String> setCookies) async {
-    await load();
-    final host = _hostOf(url);
-    if (host.isEmpty || setCookies.isEmpty) return;
-    final jar = _store.putIfAbsent(host, () => {});
-    var changed = false;
-    for (final raw in setCookies) {
-      for (final line in raw.split('\n')) {
-        final first = line.split(';').first.trim();
-        final eq = first.indexOf('=');
-        if (eq <= 0) continue;
-        final name = first.substring(0, eq).trim();
-        final value = first.substring(eq + 1).trim();
-        if (name.isEmpty || _cookieAttributes.contains(name.toLowerCase())) {
-          continue;
-        }
-        if (value.isEmpty) {
-          if (jar.remove(name) != null) changed = true;
-        } else if (jar[name] != value) {
-          jar[name] = value;
-          changed = true;
-        }
-      }
-    }
-    if (changed) await _persist();
+    if (setCookies.isEmpty) return;
+    final expanded = <String>[
+      for (final raw in setCookies) ...raw.split('\n'),
+    ];
+    await setCookieHeaders(url, expanded);
   }
 
   /// Applies raw Set-Cookie header lines (multiple allowed) for [url].
   ///
-  /// Handles Domain, Expires and Max-Age: expired cookies are removed,
-  /// domain cookies are stored under their domain host (so parent-domain
-  /// merging still applies), and attribute pairs are never treated as
-  /// cookie names/values.
+  /// Handles Domain (validated against the request host), Expires, and
+  /// Max-Age: expired cookies are removed from both the target domain and the
+  /// exact host, domain cookies are stored under their domain host so
+  /// parent-domain merging still applies, and attribute pairs are never
+  /// treated as cookie names/values.
   Future<void> setCookieHeaders(String url, List<String> headers) async {
     await load();
     final host = _hostOf(url);
     if (host.isEmpty || headers.isEmpty) return;
+    final now = _now();
     var changed = false;
     for (final raw in headers) {
       final line = raw.trim();
       if (line.isEmpty) continue;
-      final parsed = _parseSetCookieLine(line);
+      final parsed = _parseSetCookieLine(line, now: now);
       if (parsed == null) continue;
-      if (parsed.expired) {
-        final jar = _store.putIfAbsent(host, () => {});
-        if (jar.remove(parsed.name) != null) changed = true;
+      final rawDomain = parsed.domain?.trim();
+      final hasDomain = rawDomain != null && rawDomain.isNotEmpty;
+      if (hasDomain && !_isValidDomainForHost(host, rawDomain)) {
+        // Reject cross-domain cookie writes (e.g. a.com setting for b.com).
         continue;
       }
-      final targetHost = parsed.domain != null && parsed.domain!.isNotEmpty
-          ? parsed.domain!.replaceFirst(RegExp(r'^\.'), '').toLowerCase()
+      final targetHost = hasDomain
+          ? rawDomain.replaceFirst(RegExp(r'^\.'), '').toLowerCase()
           : host;
+      if (parsed.expired || parsed.value.isEmpty) {
+        if (_store[targetHost]?.remove(parsed.name) != null) changed = true;
+        _expiry[targetHost]?.remove(parsed.name);
+        if (_store[targetHost]?.isEmpty == true) _store.remove(targetHost);
+        if (_expiry[targetHost]?.isEmpty == true) _expiry.remove(targetHost);
+        if (targetHost != host) {
+          if (_store[host]?.remove(parsed.name) != null) changed = true;
+          _expiry[host]?.remove(parsed.name);
+          if (_store[host]?.isEmpty == true) _store.remove(host);
+          if (_expiry[host]?.isEmpty == true) _expiry.remove(host);
+        }
+        continue;
+      }
       final jar = _store.putIfAbsent(targetHost, () => {});
       if (jar[parsed.name] != parsed.value) {
         jar[parsed.name] = parsed.value;
+        changed = true;
+      }
+      if (parsed.expiresAtMs != null) {
+        final expJar = _expiry.putIfAbsent(targetHost, () => {});
+        if (expJar[parsed.name] != parsed.expiresAtMs) {
+          expJar[parsed.name] = parsed.expiresAtMs!;
+          changed = true;
+        }
+      } else if (_expiry[targetHost]?.remove(parsed.name) != null) {
+        if (_expiry[targetHost]!.isEmpty) _expiry.remove(targetHost);
         changed = true;
       }
     }
@@ -166,8 +231,11 @@ class CookieStore {
     await load();
     if (url == null) {
       _store.clear();
+      _expiry.clear();
     } else {
-      _store.remove(_hostOf(url));
+      final host = _hostOf(url);
+      _store.remove(host);
+      _expiry.remove(host);
     }
     await _persist();
   }
@@ -176,6 +244,7 @@ class CookieStore {
     try {
       _prefs ??= await SharedPreferences.getInstance();
       await _prefs!.setString(_storageKey, jsonEncode(_store));
+      await _prefs!.setString(_expiryStorageKey, jsonEncode(_expiry));
     } catch (_) {}
   }
 }
@@ -185,42 +254,53 @@ class _ParsedSetCookie {
     required this.name,
     required this.value,
     this.domain,
+    this.expiresAtMs,
     required this.expired,
   });
 
   final String name;
   final String value;
   final String? domain;
+  final int? expiresAtMs;
   final bool expired;
 }
 
 DateTime? _parseExpiresDate(String val) {
   final trimmed = val.trim();
+  if (trimmed.isEmpty) return null;
   final m = RegExp(
-    r'^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\s+GMT$',
+    r'^(?:[A-Za-z]+,\s*)?(\d{1,2})[\s\-]([A-Za-z]{3})[\s\-](\d{2,4})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\s+(?:GMT|UTC|\+0000|-0000))?$',
+    caseSensitive: false,
   ).firstMatch(trimmed);
-  if (m == null) return DateTime.tryParse(trimmed);
+  if (m == null) return DateTime.tryParse(trimmed)?.toUtc();
   const monthNames = <String>[
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'jan', 'feb', 'mar', 'apr', 'may', 'jun',
+    'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
   ];
+  final monthIdx = monthNames.indexOf(m.group(2)!.toLowerCase());
+  if (monthIdx < 0) return null;
+  var year = int.parse(m.group(3)!);
+  if (year < 100) year += year >= 70 ? 1900 : 2000;
   return DateTime.utc(
+    year,
+    monthIdx + 1,
+    int.parse(m.group(1)!),
     int.parse(m.group(4)!),
-    monthNames.indexOf(m.group(3)!) + 1,
-    int.parse(m.group(2)!),
     int.parse(m.group(5)!),
     int.parse(m.group(6)!),
-    int.parse(m.group(7)!),
   );
 }
 
-_ParsedSetCookie? _parseSetCookieLine(String line) {
+_ParsedSetCookie? _parseSetCookieLine(String line, {required DateTime now}) {
   final segments = line.split(';');
   final nv = segments.first.split('=');
   if (nv.length < 2) return null;
   final name = nv[0].trim();
-  if (name.isEmpty || CookieStore._cookieAttributes.contains(name.toLowerCase())) return null;
-  var value = nv.sublist(1).join('=').trim();
+  if (name.isEmpty ||
+      CookieStore._cookieAttributes.contains(name.toLowerCase())) {
+    return null;
+  }
+  final value = nv.sublist(1).join('=').trim();
   String? domain;
   DateTime? expires;
   Duration? maxAge;
@@ -244,14 +324,27 @@ _ParsedSetCookie? _parseSetCookieLine(String line) {
         break;
     }
   }
-  final now = DateTime.now();
-  final expired = (expires != null && expires.isBefore(now)) ||
-      (maxAge != null && maxAge <= Duration.zero) ||
-      (maxAge != null && now.isAfter(now.add(maxAge)));
+  // Per RFC 6265, Max-Age takes precedence over Expires.
+  int? expiresAtMs;
+  bool expired = false;
+  if (maxAge != null) {
+    if (maxAge <= Duration.zero) {
+      expired = true;
+    } else {
+      expiresAtMs = now.add(maxAge).millisecondsSinceEpoch;
+    }
+  } else if (expires != null) {
+    if (!expires.isAfter(now)) {
+      expired = true;
+    } else {
+      expiresAtMs = expires.millisecondsSinceEpoch;
+    }
+  }
   return _ParsedSetCookie(
     name: name,
     value: value,
     domain: domain,
+    expiresAtMs: expiresAtMs,
     expired: expired,
   );
 }

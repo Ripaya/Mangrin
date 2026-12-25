@@ -231,7 +231,9 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
   @override
   void initState() {
     super.initState();
-    _bundleIndex = widget.initialBundleIndex.clamp(0, widget.bundles.length - 1);
+    _bundleIndex = widget.bundles.isEmpty
+        ? 0
+        : widget.initialBundleIndex.clamp(0, widget.bundles.length - 1);
     _progressController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 5),
@@ -246,6 +248,12 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
       duration: const Duration(milliseconds: 2000),
     )..repeat();
 
+    if (widget.bundles.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Navigator.of(context).maybePop();
+      });
+      return;
+    }
     _progressController.forward(from: 0);
     _markCurrentPanelSeen();
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAskNotifications());
@@ -360,6 +368,17 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    if (widget.bundles.isEmpty) {
+      return Scaffold(backgroundColor: colors.background);
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDefaultTertiary =
+        colors.tertiary.toARGB32() == MangrinColors.brandTertiary.toARGB32();
+    final headerBg = isDefaultTertiary
+        ? (isDark ? const Color(0xFF161614) : const Color(0xFFECEAE4))
+        : colors.tertiary;
+    final headerFg =
+        isDefaultTertiary ? colors.onBackground : colors.onTertiary;
     final media = _currentBundle.entry.media;
     final bgImage = (media.bannerUrl != null && media.bannerUrl!.isNotEmpty)
         ? media.bannerUrl!
@@ -392,11 +411,11 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
             if (bgImage != null && bgImage.isNotEmpty)
               ImageFiltered(
                 imageFilter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                child: Image.network(
-                  bgImage,
+                child: MangrinNetworkImage(
+                  url: bgImage,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) =>
-                      Container(color: colors.surfaceElevated),
+                  cacheWidth: 420,
+                  fallbackColor: colors.surfaceElevated,
                 ),
               )
             else
@@ -412,9 +431,30 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                 top: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-                  child: _currentPanel.isNews
-                      ? _NewsPanelBody(news: _currentPanel.news!)
-                      : _UpdatePanelBody(text: _currentPanel.updateText ?? ''),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0.04, 0),
+                          end: Offset.zero,
+                        ).animate(anim),
+                        child: child,
+                      ),
+                    ),
+                    child: _currentPanel.isNews
+                        ? _NewsPanelBody(
+                            key: ValueKey('news_${_bundleIndex}_$_panelIndex'),
+                            news: _currentPanel.news!,
+                          )
+                        : _UpdatePanelBody(
+                            key: ValueKey('upd_${_bundleIndex}_$_panelIndex'),
+                            text: _currentPanel.updateText ?? '',
+                          ),
+                  ),
                 ),
               ),
             ),
@@ -426,7 +466,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
               right: 0,
               child: CustomPaint(
                 painter: InvertedCapsulePainter(
-                  color: colors.tertiary,
+                  color: headerBg,
                   curveRadius: curveRadius,
                 ),
                 child: Padding(
@@ -466,7 +506,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                                           return LinearProgressIndicator(
                                             value: value,
                                             minHeight: 3.5,
-                                            backgroundColor: colors.onBackground
+                                            backgroundColor: headerFg
                                                 .withValues(alpha: 0.25),
                                             color: colors.primary,
                                           );
@@ -523,7 +563,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                                   style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w800,
-                                    color: colors.onBackground,
+                                    color: headerFg,
                                   ),
                                 ),
                                 const SizedBox(height: 1),
@@ -532,8 +572,8 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
-                                    color: colors.onBackground
-                                        .withValues(alpha: 0.62),
+                                    color: headerFg
+                                        .withValues(alpha: 0.68),
                                   ),
                                 ),
                               ],
@@ -543,7 +583,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                             onPressed: () => Navigator.of(context).pop(),
                             icon: Icon(
                               Icons.close_rounded,
-                              color: colors.onBackground,
+                              color: headerFg,
                             ),
                           ),
                         ],
@@ -561,7 +601,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
 }
 
 class _UpdatePanelBody extends StatelessWidget {
-  const _UpdatePanelBody({required this.text});
+  const _UpdatePanelBody({super.key, required this.text});
   final String text;
 
   @override
@@ -582,7 +622,7 @@ class _UpdatePanelBody extends StatelessWidget {
 }
 
 class _NewsPanelBody extends StatelessWidget {
-  const _NewsPanelBody({required this.news});
+  const _NewsPanelBody({super.key, required this.news});
   final NewsItem news;
 
   @override

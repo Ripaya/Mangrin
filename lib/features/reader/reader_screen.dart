@@ -82,6 +82,14 @@ class _ReaderScreenState extends State<ReaderScreen>
     duration: const Duration(milliseconds: 220),
   );
   Animation<Matrix4>? _zoomAnimation;
+  TransformationController? _zoomTargetController;
+  Offset? _doubleTapPosition;
+
+  TransformationController _activeTransformController(ReaderController ctrl) {
+    return ctrl.readerMode.isContinuous
+        ? _transformController
+        : _transformForPage(ctrl.currentPageIndex);
+  }
 
   StreamSubscription<String>? _volumeSub;
   Timer? _autoScrollTimer;
@@ -113,8 +121,12 @@ class _ReaderScreenState extends State<ReaderScreen>
     _scrollController.addListener(_handleContinuousScroll);
     _transformController.addListener(_handleTransformChanged);
     _zoomAnimController.addListener(() {
-      if (_zoomAnimation != null) {
-        _transformController.value = _zoomAnimation!.value;
+      final anim = _zoomAnimation;
+      final target = _zoomTargetController;
+      if (anim != null && target != null) {
+        target.value = anim.value;
+        final zoomed = target.value.getMaxScaleOnAxis() > 1.03;
+        if (_isZoomed.value != zoomed) _isZoomed.value = zoomed;
       }
     });
 
@@ -223,7 +235,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _triggerEinkFlash(ReaderSettings s) {
-    if (!s.einkFlashEnabled) return;
+    if (!s.einkFlashEnabled) {
+      _lastTurnCount = widget.controller.pageTurnCounter;
+      return;
+    }
     if (_lastTurnCounterDiff(s.einkFlashInterval)) {
       setState(() => _flashing = true);
       Timer(Duration(milliseconds: s.einkFlashDurationMs), () {
@@ -325,7 +340,8 @@ class _ReaderScreenState extends State<ReaderScreen>
   void _jumpToPage(int target, {bool animate = false}) {
     final ctrl = widget.controller;
     if (target < 0 || target >= ctrl.pages.length) return;
-    _transformController.value = Matrix4.identity();
+    _zoomAnimController.stop();
+    _resetAllPageTransforms();
     if (ctrl.readerMode.isContinuous) {
       if (_scrollController.hasClients && ctrl.pages.length > 1) {
         final maxExtent = _scrollController.position.maxScrollExtent;
@@ -440,24 +456,48 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _handleDoubleTap(ReaderController ctrl) {
-    final currentScale = _transformController.value.getMaxScaleOnAxis();
-    final target = currentScale > 1.2
-        ? Matrix4.identity()
-        : Matrix4.diagonal3Values(2.1, 2.1, 1.0);
+    final tx = _activeTransformController(ctrl);
+    final currentScale = tx.value.getMaxScaleOnAxis();
+    final Matrix4 target;
+    if (currentScale > 1.2) {
+      target = Matrix4.identity();
+    } else {
+      const zoomScale = 2.2;
+      final size = MediaQuery.sizeOf(context);
+      final focal = _doubleTapPosition ??
+          Offset(size.width / 2, size.height / 2);
+      final dx = (-focal.dx * (zoomScale - 1))
+          .clamp(-size.width * (zoomScale - 1), 0.0);
+      final dy = (-focal.dy * (zoomScale - 1))
+          .clamp(-size.height * (zoomScale - 1), 0.0);
+      target = Matrix4.diagonal3Values(zoomScale, zoomScale, 1.0)
+        ..setTranslationRaw(dx, dy, 0.0);
+    }
+    _zoomTargetController = tx;
     final duration = ctrl.settings.doubleTapZoomSpeed.duration;
     if (duration == Duration.zero) {
-      _transformController.value = target;
+      tx.value = target;
+      _isZoomed.value = target.getMaxScaleOnAxis() > 1.03;
       return;
     }
     _zoomAnimController.duration = duration;
     _zoomAnimation =
-        Matrix4Tween(begin: _transformController.value, end: target).animate(
+        Matrix4Tween(begin: tx.value, end: target).animate(
           CurvedAnimation(
             parent: _zoomAnimController,
             curve: Curves.easeOutCubic,
           ),
         );
     _zoomAnimController.forward(from: 0);
+  }
+
+  String _stableCoverFileName(String mediaId) {
+    var hash = 0x811c9dc5;
+    for (final unit in mediaId.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xFFFFFFFF;
+    }
+    return 'cover_${hash.toRadixString(16).padLeft(8, '0')}.jpg';
   }
 
   Future<void> _showPageLongPressMenu(
@@ -521,13 +561,13 @@ class _ReaderScreenState extends State<ReaderScreen>
           ctrl.library != null) {
         final dir = await getApplicationDocumentsDirectory();
         final coverFile = File(
-          '${dir.path}/cover_${ctrl.mediaId!.hashCode}.jpg',
+          '${dir.path}/${_stableCoverFileName(ctrl.mediaId!)}',
         );
         await coverFile.writeAsBytes(bytes, flush: true);
-        final entry = ctrl.library!.entryFor(ctrl.mediaId!);
-        if (entry != null) {
-          await ctrl.library!.upsertEntry(
-            entry.copyWith(customCoverPath: coverFile.path),
+        final state = ctrl.library!.stateFor(ctrl.mediaId!);
+        if (state != null) {
+          await ctrl.library!.upsertControlState(
+            state.copyWith(customCoverPath: coverFile.path),
           );
           if (mounted) {
             showMangrinSnackBar(context, 'Custom cover updated');
@@ -891,27 +931,30 @@ class _ReaderScreenState extends State<ReaderScreen>
               ),
             );
           } else {
-            content = PageView.builder(
-              key: ValueKey('paged_${ctrl.currentChapterIndex}'),
-              controller: _pageController,
-              allowImplicitScrolling: true,
-              scrollDirection: s.mode == ReaderMode.pagedVertical
-                  ? Axis.vertical
-                  : Axis.horizontal,
-              reverse: s.mode.isRtl,
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              itemCount: ctrl.pages.length,
-              onPageChanged: (page) {
-                _resetAllPageTransforms();
-                ctrl.setPage(page);
-              },
-              itemBuilder: (_, i) {
-                final pageTx = _transformForPage(i);
-                return ValueListenableBuilder<bool>(
-                  valueListenable: _isZoomed,
-                  builder: (context, zoomed, child) => InteractiveViewer(
+            content = ValueListenableBuilder<bool>(
+              valueListenable: _isZoomed,
+              builder: (context, zoomed, _) => PageView.builder(
+                key: ValueKey('paged_${ctrl.currentChapterIndex}'),
+                controller: _pageController,
+                allowImplicitScrolling: true,
+                scrollDirection: s.mode == ReaderMode.pagedVertical
+                    ? Axis.vertical
+                    : Axis.horizontal,
+                reverse: s.mode.isRtl,
+                physics: zoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(
+                        parent: AlwaysScrollableScrollPhysics(),
+                      ),
+                itemCount: ctrl.pages.length,
+                onPageChanged: (page) {
+                  _zoomAnimController.stop();
+                  _resetAllPageTransforms();
+                  ctrl.setPage(page);
+                },
+                itemBuilder: (_, i) {
+                  final pageTx = _transformForPage(i);
+                  return InteractiveViewer(
                     transformationController: pageTx,
                     panEnabled: zoomed,
                     scaleEnabled: true,
@@ -919,25 +962,24 @@ class _ReaderScreenState extends State<ReaderScreen>
                     maxScale: 3.5,
                     onInteractionEnd: (_) {
                       final scale = pageTx.value.getMaxScaleOnAxis();
-                      _isZoomed.value = scale > 1.02;
+                      _isZoomed.value = scale > 1.03;
                     },
-                    child: child!,
-                  ),
-                  child: GestureDetector(
-                    onLongPress: () => _showPageLongPressMenu(i, ctrl),
-                    child: Center(
-                      child: _CachedReaderPageView(
-                        key: ValueKey(
-                          '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                    child: GestureDetector(
+                      onLongPress: () => _showPageLongPressMenu(i, ctrl),
+                      child: Center(
+                        child: _CachedReaderPageView(
+                          key: ValueKey(
+                            '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                          ),
+                          controller: ctrl,
+                          pageIndex: i,
+                          fit: s.fitMode.boxFit,
                         ),
-                        controller: ctrl,
-                        pageIndex: i,
-                        fit: s.fitMode.boxFit,
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             );
           }
 
@@ -979,6 +1021,8 @@ class _ReaderScreenState extends State<ReaderScreen>
                     ignoring: ctrl.loading,
                     child: GestureDetector(
                       onTapUp: (details) => _handleCanvasTapUp(details, ctrl),
+                      onDoubleTapDown: (details) =>
+                          _doubleTapPosition = details.localPosition,
                       onDoubleTap: () => _handleDoubleTap(ctrl),
                       child: buildCanvas(),
                     ),
@@ -1382,14 +1426,31 @@ class _ReaderScreenState extends State<ReaderScreen>
                                       color: colors.primary,
                                       borderRadius: BorderRadius.circular(999),
                                     ),
-                                    child: Text(
-                                      ctrl.pages.isEmpty
-                                          ? '0/0'
-                                          : '${ctrl.currentPageIndex + 1}/${ctrl.pages.length}',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(milliseconds: 140),
+                                      transitionBuilder: (child, anim) =>
+                                          FadeTransition(
+                                        opacity: anim,
+                                        child: ScaleTransition(
+                                          scale: Tween<double>(
+                                            begin: 0.85,
+                                            end: 1.0,
+                                          ).animate(anim),
+                                          child: child,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        ctrl.pages.isEmpty
+                                            ? '0/0'
+                                            : '${ctrl.currentPageIndex + 1}/${ctrl.pages.length}',
+                                        key: ValueKey(
+                                          '${ctrl.currentChapterIndex}:${ctrl.currentPageIndex}/${ctrl.pages.length}',
+                                        ),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                        ),
                                       ),
                                     ),
                                   ),

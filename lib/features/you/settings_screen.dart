@@ -567,7 +567,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w800,
                                 color: selected
-                                    ? Colors.black
+                                    ? colors.onSecondary
                                     : colors.onBackground,
                               ),
                             ),
@@ -784,6 +784,23 @@ class _SettingsScreenState extends State<SettingsScreen>
                       onChanged: widget.prefs.setDownloadWifiOnly,
                     ),
                   ],
+                ),
+              ),
+            ),
+            (
+              category: 'Reading',
+              title: 'Download ahead',
+              card: _SettingCard(
+                colors: colors,
+                child: _SettingDropdownRow<int>(
+                  colors: colors,
+                  label: 'Download ahead',
+                  value: widget.prefs.downloadAheadCount,
+                  options: const [0, 1, 2, 3, 5],
+                  labelOf: (c) => c == 0 ? 'Off' : 'Next $c ch',
+                  onChanged: (v) {
+                    if (v != null) widget.prefs.setDownloadAheadCount(v);
+                  },
                 ),
               ),
             ),

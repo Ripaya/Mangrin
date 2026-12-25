@@ -315,7 +315,11 @@ class _RankingsScreenState extends State<RankingsScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (!_sliderOnRight) ...[
-                          _SliderTrack(colors: colors, rank: _sliderRank),
+                          _SliderTrack(
+                            colors: colors,
+                            rank: _sliderRank,
+                            totalCount: entries.length,
+                          ),
                           const SizedBox(width: 10),
                         ],
                         ClipRRect(
@@ -344,7 +348,11 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         ),
                         if (_sliderOnRight) ...[
                           const SizedBox(width: 10),
-                          _SliderTrack(colors: colors, rank: _sliderRank),
+                          _SliderTrack(
+                            colors: colors,
+                            rank: _sliderRank,
+                            totalCount: entries.length,
+                          ),
                         ],
                       ],
                     ),
@@ -359,20 +367,27 @@ class _RankingsScreenState extends State<RankingsScreen> {
 }
 
 class _SliderTrack extends StatelessWidget {
-  const _SliderTrack({required this.colors, required this.rank});
+  const _SliderTrack({
+    required this.colors,
+    required this.rank,
+    required this.totalCount,
+  });
 
   final MangrinColors colors;
   final int rank;
+  final int totalCount;
 
   @override
   Widget build(BuildContext context) {
+    final denom = (totalCount - 1).clamp(1, 999);
+    final alignmentY = (((rank - 1) / denom).clamp(0.0, 1.0)) * 2 - 1;
     return Container(
       width: 6,
       decoration: BoxDecoration(
         color: colors.tertiary.withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(999),
       ),
-      alignment: Alignment(0, ((rank - 1) / 49) * 2 - 1),
+      alignment: Alignment(0, alignmentY),
       child: Container(
         width: 6,
         height: 36,

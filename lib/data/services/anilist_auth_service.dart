@@ -454,6 +454,8 @@ class AniListAuthService extends ChangeNotifier {
         (collection is Map ? collection['lists'] : null) as List<dynamic>? ??
         const [];
     var imported = 0;
+    final batch = <TrackedEntry>[];
+    final now = DateTime.now();
 
     for (final rawList in lists.whereType<Map>()) {
       final entries = (rawList['entries'] as List<dynamic>?) ?? const [];
@@ -488,24 +490,22 @@ class AniListAuthService extends ChangeNotifier {
           notes: notes,
           isHidden: hidden,
         );
-        final existing = library.entryFor(media.id);
-        if (existing != null) {
+        final existing = library.stateFor(media.id);
+        if (existing != null && existing.inStack) {
           // Importing AniList state must never clobber local progress/fields.
-          await library.upsertEntry(
+          batch.add(
             existing.copyWith(
               trackerStates: {...existing.trackerStates, 'AniList': aniState},
             ),
           );
-        } else {
-          final tracked = await library.trackMedia(
-            media,
-            status: status,
-            chaptersRead: progress,
-          );
-          await library.upsertEntry(
-            tracked.copyWith(
+        } else if (existing != null) {
+          batch.add(
+            existing.copyWith(
+              media: media,
+              inStack: true,
               status: status,
               chaptersRead: progress,
+              chapterReadWatermark: progress,
               rating: rating,
               clearRating: rating == null,
               rereads: repeat,
@@ -515,12 +515,35 @@ class AniListAuthService extends ChangeNotifier {
               clearEndDate: endDate == null,
               notes: notes,
               isHidden: hidden,
-              trackerStates: {...tracked.trackerStates, 'AniList': aniState},
+              addedAt: existing.addedAt ?? now,
+              trackerStates: {...existing.trackerStates, 'AniList': aniState},
+            ),
+          );
+        } else {
+          batch.add(
+            TrackedEntry(
+              media: media,
+              status: status,
+              chaptersRead: progress,
+              chapterReadWatermark: progress,
+              updatedAt: now,
+              addedAt: now,
+              inStack: true,
+              rating: rating,
+              rereads: repeat,
+              startDate: startDate,
+              endDate: endDate,
+              notes: notes,
+              isHidden: hidden,
+              trackerStates: {'AniList': aniState},
             ),
           );
         }
         imported++;
       }
+    }
+    if (batch.isNotEmpty) {
+      await library.upsertBatch(batch);
     }
     return imported;
   }

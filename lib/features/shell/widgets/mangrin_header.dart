@@ -188,7 +188,10 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
-                            children: ctrl.availableTags.take(30).map((t) {
+                            children: {
+                              ...ctrl.selectedTags,
+                              ...ctrl.availableTags.take(30),
+                            }.map((t) {
                               final selected = ctrl.selectedTags.contains(t);
                               return _FilterPill(
                                 label: '#$t',
@@ -641,6 +644,8 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
         expanded != oldDelegate.expanded ||
         primaryPrefix != oldDelegate.primaryPrefix ||
         contrastSuffix != oldDelegate.contrastSuffix ||
+        underlineFromPrefix != oldDelegate.underlineFromPrefix ||
+        wordmarkKey != oldDelegate.wordmarkKey ||
         searchController != oldDelegate.searchController ||
         filterLabel != oldDelegate.filterLabel ||
         sortLabel != oldDelegate.sortLabel ||

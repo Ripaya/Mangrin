@@ -372,9 +372,14 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
       );
     } else {
       final draft = _drafts['Local']!;
+      final explicitProgressEdited =
+          (draft.chaptersRead - base.chaptersRead).abs() > 1e-6;
       updated = base.copyWith(
         status: draft.status,
         chaptersRead: draft.chaptersRead,
+        chapterReadWatermark: explicitProgressEdited
+            ? draft.chaptersRead
+            : base.chapterReadWatermark,
         rating: draft.rating,
         clearRating: draft.rating == null,
         rereads: draft.rereads,
@@ -431,9 +436,33 @@ class _StackEntrySheetState extends State<StackEntrySheet> {
   }
 
   Future<void> _remove() async {
-    await TrackingSyncService.removeEntry(
-      entry: widget.entry,
-      library: widget.library,
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove from Stack?'),
+        content: const Text(
+          'Keep your saved source, language, notes, and downloads or delete everything for this title?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('cancel'),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('delete'),
+            child: const Text('Delete All'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop('keep'),
+            child: const Text('Keep Settings'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || choice == 'cancel') return;
+    await widget.library.removeFromStack(
+      widget.entry.id,
+      keepControlState: choice == 'keep',
     );
     if (mounted) Navigator.of(context).pop();
   }

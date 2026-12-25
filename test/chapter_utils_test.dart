@@ -137,7 +137,63 @@ void main() {
         ),
         1,
       );
+      expect(
+        advanceChapterReadWatermark(
+          currentWatermark: 0,
+          chaptersRead: 1,
+          readKeys: const {},
+          unreadKeys: const {'ch:1'},
+        ),
+        0,
+      );
     });
+
+    test('uses availableNumbers to cross missing gaps and protect decimals', () {
+      expect(
+        advanceChapterReadWatermark(
+          currentWatermark: 12,
+          chaptersRead: 14,
+          readKeys: const {'ch:12', 'ch:14'},
+          unreadKeys: const {},
+          availableNumbers: const [11, 12, 14, 15],
+        ),
+        14,
+      );
+      expect(
+        advanceChapterReadWatermark(
+          currentWatermark: 12,
+          chaptersRead: 12,
+          readKeys: const {'ch:12', 'ch:13'},
+          unreadKeys: const {},
+          availableNumbers: const [12, 12.5, 13],
+        ),
+        12,
+      );
+    });
+  });
+
+  test('computeUnreadCount prefers explicit count and uses watermark fallback',
+      () {
+    expect(
+      computeUnreadCount(
+        totalChapters: 20,
+        chaptersRead: 10,
+        chapterReadWatermark: 4,
+      ),
+      16,
+    );
+    expect(
+      computeUnreadCount(
+        totalChapters: 20,
+        chaptersRead: 10,
+        explicitUnreadCount: 3,
+      ),
+      3,
+    );
+    expect(
+      computeUnreadCount(totalChapters: null, chaptersRead: 5),
+      0,
+    );
   });
 
   group('nextUnreadChapterIndex', () {
@@ -242,5 +298,34 @@ void main() {
       expect(result.length, 3);
       expect(result.last.episodeNumber, '4');
     });
+  });
+
+  group('sortChaptersAscending', () {
+    test('places unparseable chapters at the end in stable order', () {
+      final chapters = [
+        episode('', name: 'Extra A', url: 'ex-a'),
+        episode('3', url: '3'),
+        episode('', name: 'Extra B', url: 'ex-b'),
+        episode('1', url: '1'),
+        episode('2', url: '2'),
+      ];
+      final sorted = sortChaptersAscending(chapters);
+      expect(
+        sorted.map((e) => e.url).toList(),
+        equals(['1', '2', '3', 'ex-a', 'ex-b']),
+      );
+    });
+  });
+
+  test('advanceChapterReadWatermark does not skip unread decimal chapter', () {
+    expect(
+      advanceChapterReadWatermark(
+        currentWatermark: 12,
+        chaptersRead: 13,
+        readKeys: const {'ch:12', 'ch:13'},
+        unreadKeys: const {'ch:12.5'},
+      ),
+      12,
+    );
   });
 }

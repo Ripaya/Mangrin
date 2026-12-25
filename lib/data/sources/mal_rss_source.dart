@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
@@ -41,7 +43,12 @@ class MalRssSource implements NewsSource {
     ).catchError((_) => <NewsItem>[]);
 
     final results = await Future.wait([newsFuture, featuredFuture]);
-    final combined = <NewsItem>[...results[0], ...results[1]];
+    final seen = <String>{};
+    final combined = <NewsItem>[];
+    for (final item in [...results[0], ...results[1]]) {
+      final key = item.url.isNotEmpty ? item.url : item.id;
+      if (seen.add(key)) combined.add(item);
+    }
     combined.sort((a, b) {
       final da = a.publishedAt;
       final db = b.publishedAt;
@@ -75,7 +82,7 @@ class MalRssSource implements NewsSource {
     }
 
     return parseRssXml(
-      response.body,
+      utf8.decode(response.bodyBytes, allowMalformed: true),
       defaultCategory: defaultCategory,
       sourceName: sourceName,
     );

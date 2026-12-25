@@ -485,7 +485,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -180));
+    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -360));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 

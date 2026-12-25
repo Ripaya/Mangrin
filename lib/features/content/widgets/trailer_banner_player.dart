@@ -355,14 +355,14 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
         _routeIsCurrent &&
         _lifecycleActive;
     return SizedBox.expand(
-      child: show
-          ? AnimatedOpacity(
-              opacity: 1.0,
-              duration: const Duration(milliseconds: 450),
-              curve: Curves.easeOutCubic,
-              child: IgnorePointer(
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 450),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: show
+            ? IgnorePointer(
+                key: ValueKey('trailer_${_trailer!.videoId}'),
                 child: AndroidView(
-                  key: ValueKey('trailer_${_trailer!.videoId}'),
                   viewType: 'manga.grin/trailer_view',
                   onPlatformViewCreated: _bindChannel,
                   creationParams: <String, dynamic>{
@@ -371,9 +371,9 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
                   },
                   creationParamsCodec: const StandardMessageCodec(),
                 ),
-              ),
-            )
-          : const SizedBox.shrink(),
+              )
+            : const SizedBox.shrink(key: ValueKey('trailer_off')),
+      ),
     );
   }
 }

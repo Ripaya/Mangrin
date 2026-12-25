@@ -46,18 +46,16 @@ lib/
         ├── content_detail_screen.dart        # Full Content View screen with top-edge frosted blur
         ├── media_collection_view.dart        # Reusable List / Cards / Grid renderer
         └── stack_category_sheet.dart         # Stack category picker modal
-        ├── content_detail_screen.dart        # Full Content View screen
-        └── stack_category_sheet.dart         # Stack category picker modal
 ```
 
 ## Navigation Structure (3-Tab Scope)
 1. **Home** — Personalised feeds, news, updates, and Global Search entry point from the header.
 2. **Stack** — Unified personal reading tracker & management hub across Manga, Manhwa, Webtoons, and Comics.
-3. **You** — Profile (PFP & name), Accounts & Sync (`AniListAuthService` + `TrackingSyncService`), Extensions (`MihonExtensionService.shared` via `DartotsuExtensionBridge`), Settings, Data & Security (`.mgb` selective backup/restore, lock, permissions, delete all), and About.
+3. **You** — Profile (PFP & name), Accounts & Sync (`AniListAuthService` + `TrackingSyncService`), Mahomi (`MahomiService`), Settings, Data & Security (`.mgb` selective backup/restore, lock, permissions, delete all), and About.
 
-## Reading, Extensions & Sync (`0.0.4-alpha`)
+## Reading, Sources & Sync (`0.3.3-alpha`)
 - **Tracking Sync (`TrackingSyncService`):** Reconciles `TrackedEntry` (`status`, `chaptersRead`, `rating`, `rereads`, `startDate`, `endDate`, `notes`, `isHidden`) between `LibraryRepository` and `AniListAuthService` (`SaveMediaListEntry`) using either `Global Tracking` (`Auto-Update (Highest)` / `Priority Update`) or `Specific Tracking` (isolated per-service panels + exception auto-shift).
-- **Extensions (`MihonExtensionService.shared`):** Wraps `DartotsuExtensionBridge` (`ItemType.manga`) with GetX `ExtensionState` stream bindings for live Repo Store, extension installation/management, WebView bot-check launching, uptime checks, and per-format benchmarking.
-- **Chapters & Reader (`ChaptersScreen`, `ReaderScreen`, `ReaderController`):** Reached via pull-up circle-arrow trigger on `ContentDetailScreen` (with Retry on error), supporting chapter filtering/sorting, long-press mass selection, vertical webtoon & LTR/RTL paged modes, double-tap zoom, and edge tap-zones.
+- **Mahomi Sources (`MahomiService`):** Integrates native Dart sources via `mahomi_plugin`, single-file `bundle.json` loading with atomic cache, domain-validated `CookieStore`, WebView challenge handling, and on-device signing key generation (`SourceKeyExtractor.kt` + `source_key_service.dart`).
+- **Chapters & Reader (`ChaptersScreen`, `ReaderScreen`, `ReaderController`, `ReadingSessionLauncher`):** Reached via pull-up circle-arrow trigger on `ContentDetailScreen` (with Retry on error), supporting chapter filtering/sorting, long-press mass selection, vertical webtoon & LTR/RTL paged modes, double-tap zoom, and edge tap-zones.
 - **Chapter Release Notifications (`ChapterReleaseService`, `NotificationService`):** Checks selected Stack statuses (Reading / Plan to Read / On Hold) sequentially through Mahomi with per-source/language/scanlator/match baselines, silent first-run seeding, dedupe keys, capped rotating checks, foreground/lifecycle/manual scheduling, Wi-Fi-only option, and Settings controls under Notifications; Android posts on the `mangrin_chapters` channel.
 - **Distributed Permissions (`PermissionControlService`):** Notifications prompt on first Story open and inline in Settings, Install Packages in Extensions, and Storage/Other permissions in Data & Security.

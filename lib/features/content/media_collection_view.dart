@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/chapter_utils.dart';
 import '../shell/widgets/mangrin_image.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
@@ -509,10 +512,12 @@ class _TrackedRowCard extends StatelessWidget {
     final total = media.totalChapters;
     final progress = entry.progressFraction;
     final dlCount = entry.downloadedChapterKeys.length;
-    final unread = entry.unreadCount ??
-        (total != null && total > 0
-            ? (total - entry.chaptersRead).round().clamp(0, 9999)
-            : 0);
+    final unread = computeUnreadCount(
+      totalChapters: total,
+      chaptersRead: entry.chaptersRead,
+      chapterReadWatermark: entry.chapterReadWatermark,
+      explicitUnreadCount: entry.unreadCount,
+    );
 
     return Material(
       color: selected
@@ -527,7 +532,13 @@ class _TrackedRowCard extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
-              _CoverBox(url: media.coverUrl, width: 56, height: 80, radius: 16),
+              _CoverBox(
+                url: media.coverUrl,
+                localPath: entry.customCoverPath,
+                width: 56,
+                height: 80,
+                radius: 16,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -572,7 +583,7 @@ class _TrackedRowCard extends StatelessWidget {
                           _MiniBadge(
                             label: '↓$dlCount',
                             bg: colors.secondary,
-                            fg: Colors.black,
+                            fg: colors.onSecondary,
                           ),
                       ],
                     ),
@@ -591,8 +602,8 @@ class _TrackedRowCard extends StatelessWidget {
                     const SizedBox(height: 6),
                     Text(
                       total != null
-                          ? 'Ch. ${entry.chaptersRead} / $total'
-                          : 'Ch. ${entry.chaptersRead}',
+                          ? 'Ch. ${formatChapterNumber(entry.chaptersRead)} / $total'
+                          : 'Ch. ${formatChapterNumber(entry.chaptersRead)}',
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
@@ -664,7 +675,23 @@ class _TrackedEditorialCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (bg != null && bg.isNotEmpty)
+                if (entry.customCoverPath != null &&
+                    entry.customCoverPath!.trim().isNotEmpty)
+                  Image.file(
+                    File(entry.customCoverPath!),
+                    fit: BoxFit.cover,
+                    cacheWidth: 720,
+                    errorBuilder: (_, _, _) =>
+                        (bg != null && bg.isNotEmpty)
+                            ? MangrinNetworkImage(
+                                url: bg,
+                                fit: BoxFit.cover,
+                                cacheWidth: 720,
+                                fallbackColor: colors.surfaceElevated,
+                              )
+                            : const SizedBox.shrink(),
+                  )
+                else if (bg != null && bg.isNotEmpty)
                   MangrinNetworkImage(
                     url: bg,
                     fit: BoxFit.cover,
@@ -702,7 +729,7 @@ class _TrackedEditorialCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${entry.status.label}  •  Ch. ${entry.chaptersRead}${total != null ? ' / $total' : ''}',
+                        '${entry.status.label}  •  Ch. ${formatChapterNumber(entry.chaptersRead)}${total != null ? ' / $total' : ''}',
                         style: TextStyle(
                           color: colors.secondary,
                           fontSize: 12.5,
@@ -749,35 +776,57 @@ class _TrackedGridTile extends StatelessWidget {
     final total = media.totalChapters;
     final colors = MangrinColors.of(context);
     final dlCount = entry.downloadedChapterKeys.length;
-    final unread = entry.unreadCount ??
-        (total != null && total > 0
-            ? (total - entry.chaptersRead).round().clamp(0, 9999)
-            : 0);
+    final unread = computeUnreadCount(
+      totalChapters: total,
+      chaptersRead: entry.chaptersRead,
+      chapterReadWatermark: entry.chapterReadWatermark,
+      explicitUnreadCount: entry.unreadCount,
+    );
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          border: selected
-              ? Border.all(color: colors.primary, width: 2.5)
-              : null,
-        ),
-        child: Material(
-          color: colors.surfaceElevated,
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (media.coverUrl != null && media.coverUrl!.isNotEmpty)
-                  MangrinNetworkImage(
-                    url: media.coverUrl!,
-                    fit: BoxFit.cover,
-                    cacheWidth: 480,
-                    fallbackColor: colors.surfaceElevated,
-                  ),
+    return AnimatedScale(
+      scale: selected ? 0.96 : 1.0,
+      duration: MangrinSpecs.fastAnim,
+      curve: Curves.easeOutCubic,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: selected
+                ? Border.all(color: colors.primary, width: 2.5)
+                : null,
+          ),
+          child: Material(
+            color: colors.surfaceElevated,
+            child: InkWell(
+              onTap: onTap,
+              onLongPress: onLongPress,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (entry.customCoverPath != null &&
+                      entry.customCoverPath!.trim().isNotEmpty)
+                    Image.file(
+                      File(entry.customCoverPath!),
+                      fit: BoxFit.cover,
+                      cacheWidth: 480,
+                      errorBuilder: (_, _, _) =>
+                          (media.coverUrl != null && media.coverUrl!.isNotEmpty)
+                              ? MangrinNetworkImage(
+                                  url: media.coverUrl!,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 480,
+                                  fallbackColor: colors.surfaceElevated,
+                                )
+                              : const SizedBox.shrink(),
+                    )
+                  else if (media.coverUrl != null && media.coverUrl!.isNotEmpty)
+                    MangrinNetworkImage(
+                      url: media.coverUrl!,
+                      fit: BoxFit.cover,
+                      cacheWidth: 480,
+                      fallbackColor: colors.surfaceElevated,
+                    ),
                 if (!coverOnly)
                   Container(
                     decoration: BoxDecoration(
@@ -814,7 +863,7 @@ class _TrackedGridTile extends StatelessWidget {
                           _MiniBadge(
                             label: '↓$dlCount',
                             bg: colors.secondary,
-                            fg: Colors.black,
+                            fg: colors.onSecondary,
                           ),
                         if (showLanguageBadges &&
                             entry.preferredLanguage != null &&
@@ -859,8 +908,8 @@ class _TrackedGridTile extends StatelessWidget {
                         const SizedBox(height: 3),
                         Text(
                           total != null
-                              ? 'Ch. ${entry.chaptersRead} / $total'
-                              : 'Ch. ${entry.chaptersRead}',
+                              ? 'Ch. ${formatChapterNumber(entry.chaptersRead)} / $total'
+                              : 'Ch. ${formatChapterNumber(entry.chaptersRead)}',
                           style: TextStyle(
                             color: colors.secondary,
                             fontSize: 11.5,
@@ -875,6 +924,7 @@ class _TrackedGridTile extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -916,9 +966,11 @@ class _CoverBox extends StatelessWidget {
     required this.width,
     required this.height,
     required this.radius,
+    this.localPath,
   });
 
   final String? url;
+  final String? localPath;
   final double width;
   final double height;
   final double radius;
@@ -926,20 +978,36 @@ class _CoverBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final hasUrl = url != null && url!.isNotEmpty;
+    final hasLocal = localPath != null && localPath!.trim().isNotEmpty;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: Container(
         width: width,
         height: height,
         color: colors.background,
-        child: url != null && url!.isNotEmpty
-            ? MangrinNetworkImage(
-                url: url!,
+        child: hasLocal
+            ? Image.file(
+                File(localPath!),
                 fit: BoxFit.cover,
                 cacheWidth: (width * 3).round(),
-                fallbackColor: colors.background,
+                errorBuilder: (_, _, _) => hasUrl
+                    ? MangrinNetworkImage(
+                        url: url!,
+                        fit: BoxFit.cover,
+                        cacheWidth: (width * 3).round(),
+                        fallbackColor: colors.background,
+                      )
+                    : const SizedBox.shrink(),
               )
-            : null,
+            : hasUrl
+                ? MangrinNetworkImage(
+                    url: url!,
+                    fit: BoxFit.cover,
+                    cacheWidth: (width * 3).round(),
+                    fallbackColor: colors.background,
+                  )
+                : null,
       ),
     );
   }

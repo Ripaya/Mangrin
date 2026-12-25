@@ -261,7 +261,25 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
               final desc = (item.synopsis ?? '').trim();
               final isLongDesc = desc.length > 96;
 
-              return Padding(
+              return AnimatedBuilder(
+                animation: _controller,
+                builder: (context, child) {
+                  double delta = 0.0;
+                  if (_controller.hasClients &&
+                      _controller.position.haveDimensions) {
+                    final page = _controller.page ?? _activeIndex.toDouble();
+                    delta = (page - index).abs().clamp(0.0, 1.0);
+                  } else if (index != _activeIndex) {
+                    delta = 1.0;
+                  }
+                  final scale = 1.0 - (delta * 0.045);
+                  final opacity = 1.0 - (delta * 0.16);
+                  return Transform.scale(
+                    scale: scale,
+                    child: Opacity(opacity: opacity, child: child),
+                  );
+                },
+                child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(28),
@@ -345,14 +363,29 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                     child: SizedBox(
                                       width: 42,
                                       height: 42,
-                                      child: Icon(
-                                        tracked
-                                            ? Icons.check_rounded
-                                            : Icons.add_rounded,
-                                        size: 22,
-                                        color: tracked
-                                            ? colors.primary
-                                            : colors.onBackground,
+                                      child: AnimatedSwitcher(
+                                        duration: MangrinSpecs.fastAnim,
+                                        transitionBuilder: (child, anim) =>
+                                            ScaleTransition(
+                                          scale: CurvedAnimation(
+                                            parent: anim,
+                                            curve: Curves.easeOutBack,
+                                          ),
+                                          child: FadeTransition(
+                                            opacity: anim,
+                                            child: child,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          tracked
+                                              ? Icons.check_rounded
+                                              : Icons.add_rounded,
+                                          key: ValueKey(tracked),
+                                          size: 22,
+                                          color: tracked
+                                              ? colors.primary
+                                              : colors.onBackground,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -452,6 +485,7 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                     ),
                   ),
                 ),
+              ),
               );
             },
           ),

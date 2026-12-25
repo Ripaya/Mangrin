@@ -90,7 +90,19 @@ class RankingsStrip extends StatelessWidget {
               final item = top10[index];
               final rank = index + 1;
 
-              return GestureDetector(
+              return TweenAnimationBuilder<double>(
+                key: ValueKey('rank_${item.id}'),
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                duration: Duration(milliseconds: 220 + (index.clamp(0, 6) * 45)),
+                curve: Curves.easeOutCubic,
+                builder: (_, t, child) => Opacity(
+                  opacity: t,
+                  child: Transform.translate(
+                    offset: Offset(16 * (1 - t), 0),
+                    child: child,
+                  ),
+                ),
+                child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => ContentDetailScreen.open(
                   context,
@@ -145,6 +157,7 @@ class RankingsStrip extends StatelessWidget {
                       ),
                     ],
                   ),
+                ),
                 ),
               );
             },
