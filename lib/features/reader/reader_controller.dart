@@ -87,6 +87,7 @@ class ReaderController extends ChangeNotifier {
   bool _overlayVisible = true;
   bool _loading = false;
   String? _error;
+  int? _failedChapterIndex;
   bool _challengeBlocked = false;
   String? _challengeSourceId;
   List<PageUrl> _pages = const [];
@@ -138,6 +139,7 @@ class ReaderController extends ChangeNotifier {
   bool get overlayVisible => _overlayVisible;
   bool get loading => _loading;
   String? get error => _error;
+  int? get failedChapterIndex => _failedChapterIndex;
   bool get challengeBlocked => _challengeBlocked;
   String? get challengeSourceId => _challengeSourceId;
   List<PageUrl> get pages => _pages;
@@ -214,6 +216,20 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> loadCurrentChapter() => loadChapter(_currentChapterIndex);
+
+  Future<void> retryLastLoad() =>
+      loadChapter(_failedChapterIndex ?? _currentChapterIndex);
+
+  void clearError() {
+    if (_error == null && !_challengeBlocked && _failedChapterIndex == null) {
+      return;
+    }
+    _error = null;
+    _failedChapterIndex = null;
+    _challengeBlocked = false;
+    _challengeSourceId = null;
+    _notify();
+  }
 
   Future<List<PageUrl>> _loadPagesForChapter(DEpisode chapter) {
     final key = chapterKey(chapter);
@@ -293,6 +309,7 @@ class ReaderController extends ChangeNotifier {
     // resolves; switch only once pages are ready (or surface an error).
     _loading = true;
     _error = null;
+    _failedChapterIndex = null;
     _challengeBlocked = false;
     _challengeSourceId = null;
     _notify();
@@ -333,6 +350,7 @@ class ReaderController extends ChangeNotifier {
           _localPages = null;
           _cache.activateChapter(key);
         }
+        _failedChapterIndex = index;
         _error = 'No pages found for this chapter.';
       } else {
         _currentChapterIndex = index;
@@ -353,6 +371,7 @@ class ReaderController extends ChangeNotifier {
         _localPages = null;
         _cache.activateChapter(key);
       }
+      _failedChapterIndex = index;
       _challengeBlocked = true;
       _challengeSourceId = e.sourceId;
       _error = e.message;
@@ -363,6 +382,7 @@ class ReaderController extends ChangeNotifier {
         _localPages = null;
         _cache.activateChapter(key);
       }
+      _failedChapterIndex = index;
       _error = _describeError(e);
     } finally {
       if (!_disposed && token == _loadToken && _loading) {
@@ -373,6 +393,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> nextChapter() async {
+    if (_loading) return;
     final target = _findNextChapterIndex();
     final primary = primaryScanlator?.trim();
     final limit = primaryScanlatorMaxChapter;
@@ -448,13 +469,14 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> previousChapter() async {
+    if (_loading) return;
     final target = _findPreviousChapterIndex();
     if (target == null) return;
     await loadChapter(target);
   }
 
   void setPage(int index) {
-    if (_pages.isEmpty) return;
+    if (_loading || _pages.isEmpty) return;
     final clamped = index.clamp(0, _pages.length - 1);
     if (clamped == _currentPageIndex) return;
     _currentPageIndex = clamped;

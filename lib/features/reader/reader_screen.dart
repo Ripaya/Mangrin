@@ -102,7 +102,9 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   double _pullTopProgress = 0.0;
   double _pullBottomProgress = 0.0;
+  int _armedOverscroll = 0; // -1 previous, 0 none, +1 next
   bool _switchingByOverscroll = false;
+  DateTime _chapterSwitchCooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   late int _lastChapterIndex;
   late ReaderMode _lastMode;
@@ -276,14 +278,23 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
 
     if (ctrl.readerMode != _lastMode) {
+      _scrollPageDebounce?.cancel();
       _lastMode = ctrl.readerMode;
+      _pullTopProgress = 0.0;
+      _pullBottomProgress = 0.0;
+      _armedOverscroll = 0;
+      _switchingByOverscroll = false;
       _scheduleViewSync();
       return;
     }
     if (ctrl.currentChapterIndex != _lastChapterIndex) {
+      _scrollPageDebounce?.cancel();
       _lastChapterIndex = ctrl.currentChapterIndex;
+      _chapterSwitchCooldownUntil =
+          DateTime.now().add(const Duration(milliseconds: 550));
       _pullTopProgress = 0.0;
       _pullBottomProgress = 0.0;
+      _armedOverscroll = 0;
       _switchingByOverscroll = false;
       _scheduleViewSync();
     }
@@ -322,13 +333,22 @@ class _ReaderScreenState extends State<ReaderScreen>
   void _handleContinuousScroll() {
     final ctrl = widget.controller;
     if (!ctrl.readerMode.isContinuous ||
+        ctrl.loading ||
+        _switchingByOverscroll ||
         ctrl.pages.length <= 1 ||
-        !_scrollController.hasClients) {
+        !_scrollController.hasClients ||
+        DateTime.now().isBefore(_chapterSwitchCooldownUntil)) {
       return;
     }
     _scrollPageDebounce?.cancel();
     _scrollPageDebounce = Timer(const Duration(milliseconds: 90), () {
-      if (!mounted || !_scrollController.hasClients) return;
+      if (!mounted ||
+          ctrl.loading ||
+          _switchingByOverscroll ||
+          !_scrollController.hasClients ||
+          DateTime.now().isBefore(_chapterSwitchCooldownUntil)) {
+        return;
+      }
       final maxExtent = _scrollController.position.maxScrollExtent;
       if (maxExtent <= 0) return;
       final fraction = (_scrollController.offset / maxExtent).clamp(0.0, 1.0);
@@ -390,7 +410,7 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   void _handleCanvasTapUp(TapUpDetails details, ReaderController ctrl) {
     final s = ctrl.settings;
-    if (s.tapZonePreset == ReaderTapZonePreset.off || ctrl.pages.isEmpty) {
+    if (_isZoomed.value || s.tapZonePreset == ReaderTapZonePreset.off || ctrl.pages.isEmpty) {
       ctrl.toggleOverlay();
       return;
     }
@@ -591,12 +611,21 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
-  /// Overscroll pull-to-change-chapter handler (works at top and bottom!).
+  /// Intentional pull-and-release overscroll chapter switcher.
+  ///
+  /// Only reacts to active user drags (`dragDetails != null`), ignores zoomed
+  /// panning, ignores ballistic momentum/flings, and enforces a short cooldown
+  /// after every chapter change so the reader never jumps unexpectedly.
   bool _onOverscrollNotification(
     ScrollNotification notification,
     ReaderController ctrl,
   ) {
-    if (ctrl.loading || _switchingByOverscroll || ctrl.pages.isEmpty) {
+    if (notification.depth != 0 ||
+        ctrl.loading ||
+        _switchingByOverscroll ||
+        _isZoomed.value ||
+        ctrl.pages.isEmpty ||
+        DateTime.now().isBefore(_chapterSwitchCooldownUntil)) {
       return false;
     }
     final metrics = notification.metrics;
@@ -606,16 +635,21 @@ class _ReaderScreenState extends State<ReaderScreen>
         ? Axis.horizontal
         : Axis.vertical;
     if (metrics.axis != expectedAxis) return false;
-    final threshold = ctrl.settings.overscrollThreshold;
+
+    final threshold = ctrl.settings.overscrollThreshold.clamp(60.0, 320.0);
     final isTop = metrics.pixels < metrics.minScrollExtent;
     final isBottom = metrics.pixels > metrics.maxScrollExtent;
 
     Future<void> triggerOverscroll(Future<void> Function() action) async {
+      _scrollPageDebounce?.cancel();
       _switchingByOverscroll = true;
+      _armedOverscroll = 0;
       HapticFeedback.mediumImpact();
       try {
         await action();
       } finally {
+        _chapterSwitchCooldownUntil =
+            DateTime.now().add(const Duration(milliseconds: 550));
         if (mounted) {
           setState(() {
             _pullTopProgress = 0.0;
@@ -628,32 +662,67 @@ class _ReaderScreenState extends State<ReaderScreen>
       }
     }
 
+    if (notification is ScrollEndNotification) {
+      final armed = _armedOverscroll;
+      final hadProgress = _pullTopProgress > 0 || _pullBottomProgress > 0;
+      _armedOverscroll = 0;
+      if (armed == -1 && ctrl.hasPreviousChapter) {
+        unawaited(triggerOverscroll(ctrl.previousChapter));
+      } else if (armed == 1 && ctrl.hasNextChapter) {
+        unawaited(triggerOverscroll(ctrl.nextChapter));
+      } else if (hadProgress) {
+        setState(() {
+          _pullTopProgress = 0.0;
+          _pullBottomProgress = 0.0;
+        });
+      }
+      return false;
+    }
+
+    final isActiveUserDrag =
+        (notification is ScrollUpdateNotification &&
+            notification.dragDetails != null) ||
+        (notification is OverscrollNotification &&
+            notification.dragDetails != null);
+    if (!isActiveUserDrag) {
+      return false;
+    }
+
     if (isTop && ctrl.hasPreviousChapter) {
       final over = metrics.minScrollExtent - metrics.pixels;
       final prog = (over / threshold).clamp(0.0, 1.0);
-      if ((prog - _pullTopProgress).abs() > 0.04) {
+      if (prog >= 1.0 && _armedOverscroll != -1) {
+        _armedOverscroll = -1;
+        HapticFeedback.selectionClick();
+      } else if (prog < 0.85 && _armedOverscroll == -1) {
+        _armedOverscroll = 0;
+      }
+      if ((prog - _pullTopProgress).abs() > 0.04 ||
+          _pullBottomProgress > 0) {
         setState(() {
           _pullTopProgress = prog;
           _pullBottomProgress = 0.0;
         });
       }
-      if (prog >= 1.0) {
-        unawaited(triggerOverscroll(ctrl.previousChapter));
-      }
     } else if (isBottom && ctrl.hasNextChapter) {
       final over = metrics.pixels - metrics.maxScrollExtent;
       final prog = (over / threshold).clamp(0.0, 1.0);
-      if ((prog - _pullBottomProgress).abs() > 0.04) {
+      if (prog >= 1.0 && _armedOverscroll != 1) {
+        _armedOverscroll = 1;
+        HapticFeedback.selectionClick();
+      } else if (prog < 0.85 && _armedOverscroll == 1) {
+        _armedOverscroll = 0;
+      }
+      if ((prog - _pullBottomProgress).abs() > 0.04 || _pullTopProgress > 0) {
         setState(() {
           _pullBottomProgress = prog;
           _pullTopProgress = 0.0;
         });
       }
-      if (prog >= 1.0) {
-        unawaited(triggerOverscroll(ctrl.nextChapter));
-      }
-    } else if (notification is ScrollEndNotification &&
-        (_pullTopProgress > 0 || _pullBottomProgress > 0)) {
+    } else if (_pullTopProgress > 0 ||
+        _pullBottomProgress > 0 ||
+        _armedOverscroll != 0) {
+      _armedOverscroll = 0;
       setState(() {
         _pullTopProgress = 0.0;
         _pullBottomProgress = 0.0;
@@ -787,7 +856,7 @@ class _ReaderScreenState extends State<ReaderScreen>
               child: CircularProgressIndicator(color: colors.primary),
             );
           }
-          if (ctrl.error != null) {
+          if (ctrl.error != null && ctrl.pages.isEmpty) {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -828,7 +897,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                             child: const Text('Open WebView'),
                           ),
                         FilledButton(
-                          onPressed: ctrl.loadCurrentChapter,
+                          onPressed: ctrl.retryLastLoad,
                           style: FilledButton.styleFrom(
                             backgroundColor: colors.primary,
                           ),
@@ -948,6 +1017,10 @@ class _ReaderScreenState extends State<ReaderScreen>
                       ),
                 itemCount: ctrl.pages.length,
                 onPageChanged: (page) {
+                  if (ctrl.loading ||
+                      DateTime.now().isBefore(_chapterSwitchCooldownUntil)) {
+                    return;
+                  }
                   _zoomAnimController.stop();
                   _resetAllPageTransforms();
                   ctrl.setPage(page);
@@ -988,12 +1061,7 @@ class _ReaderScreenState extends State<ReaderScreen>
           }
           return NotificationListener<ScrollNotification>(
             onNotification: (n) => _onOverscrollNotification(n, ctrl),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              child: content,
-            ),
+            child: content,
           );
         }
 
@@ -1041,6 +1109,61 @@ class _ReaderScreenState extends State<ReaderScreen>
                         child: CircularProgressIndicator(
                           color: colors.primary,
                         ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Non-destructive error banner when switching chapters fails
+              // while the current chapter remains open and readable.
+              if (ctrl.error != null && ctrl.pages.isNotEmpty && !ctrl.loading)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: bottomPad + (ctrl.overlayVisible ? 128 : 24),
+                  child: Material(
+                    color: const Color(0xEE181818),
+                    borderRadius: BorderRadius.circular(18),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            ctrl.challengeBlocked
+                                ? Icons.shield_outlined
+                                : Icons.error_outline_rounded,
+                            color: colors.primary,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              ctrl.error!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: ctrl.retryLastLoad,
+                            child: const Text('Retry'),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: Colors.white70,
+                              size: 18,
+                            ),
+                            onPressed: ctrl.clearError,
+                          ),
+                        ],
                       ),
                     ),
                   ),

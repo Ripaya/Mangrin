@@ -128,8 +128,71 @@ void main() {
 
     await ctrl.nextChapter();
     expect(ctrl.error, isNotNull);
+    expect(ctrl.failedChapterIndex, 1);
     expect(ctrl.currentChapterIndex, 0);
     expect(ctrl.pages, hasLength(1));
     expect(ctrl.pages.first.url, 'https://cdn.example.com/1/1.jpg');
+
+    ctrl.clearError();
+    expect(ctrl.error, isNull);
+    expect(ctrl.failedChapterIndex, isNull);
+  });
+
+  test('ignores duplicate nextChapter and setPage while loading and retries failed target',
+      () async {
+    final ch1 = DEpisode(
+      episodeNumber: '1',
+      name: 'Chapter 1',
+      url: 'https://example.com/title/3/chapter/1',
+    );
+    final ch2 = DEpisode(
+      episodeNumber: '2',
+      name: 'Chapter 2',
+      url: 'https://example.com/title/3/chapter/2',
+    );
+    var ch2Attempts = 0;
+    final ch2Gate = Completer<List<PageUrl>>();
+    final ctrl = ReaderController(
+      source: const Source(id: 'test', name: 'Test', baseUrl: 'https://example.com'),
+      chapters: [ch1, ch2],
+      initialChapterIndex: 0,
+      pageLoader: (ep) async {
+        if (ep.episodeNumber == '1') {
+          return const [
+            PageUrl('https://cdn.example.com/1/1.jpg'),
+            PageUrl('https://cdn.example.com/1/2.jpg'),
+          ];
+        }
+        ch2Attempts++;
+        if (ch2Attempts == 1) return ch2Gate.future;
+        return const [PageUrl('https://cdn.example.com/2/1.jpg')];
+      },
+    );
+
+    await ctrl.loadCurrentChapter();
+    expect(ctrl.currentPageIndex, 0);
+
+    final firstNext = ctrl.nextChapter();
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.loading, isTrue);
+
+    // Calling setPage or nextChapter while loading must be ignored.
+    ctrl.setPage(1);
+    expect(ctrl.currentPageIndex, 0);
+    await ctrl.nextChapter();
+    expect(ch2Attempts, 1);
+
+    ch2Gate.completeError(Exception('temporary failure'));
+    await firstNext;
+    expect(ctrl.error, isNotNull);
+    expect(ctrl.failedChapterIndex, 1);
+    expect(ctrl.currentChapterIndex, 0);
+
+    // retryLastLoad retries chapter 2 (not chapter 1).
+    await ctrl.retryLastLoad();
+    expect(ctrl.error, isNull);
+    expect(ctrl.failedChapterIndex, isNull);
+    expect(ctrl.currentChapterIndex, 1);
+    expect(ctrl.pages.single.url, 'https://cdn.example.com/2/1.jpg');
   });
 }
