@@ -211,4 +211,85 @@ void main() {
       isNot(contains(ep.url)),
     );
   });
+
+  test(
+    'downloads persist across source switches, are not replaced, and list offline',
+    () async {
+      final sourceABytes = Uint8List.fromList(List.filled(64, 11));
+      var fetchCount = 0;
+      final client = MockClient((_) async {
+        fetchCount++;
+        return http.Response.bytes(sourceABytes, 200);
+      });
+      final dl = ChapterDownloadService(
+        httpClient: client,
+        rootDirectoryOverride: tempDir,
+      );
+
+      final entry = await library.trackMedia(sampleMedia());
+      final epSourceA = DEpisode(
+        episodeNumber: '5',
+        name: 'Chapter 5',
+        url: 'https://source-a.example/ch-5',
+      );
+      await dl.enqueueChapter(
+        entry: entry,
+        episode: epSourceA,
+        library: library,
+        prefs: prefs,
+        pageLoader: (_) async => [PageUrl('https://cdn-a.example/1.jpg')],
+      );
+      for (var i = 0; i < 40 && dl.activeCount > 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(fetchCount, 1);
+
+      // Simulate switching to Source B for the exact same chapter 5.
+      final epSourceB = DEpisode(
+        episodeNumber: '5',
+        name: 'Ch. 5',
+        url: 'https://source-b.example/read/5',
+      );
+      expect(
+        await dl.isChapterDownloadedOnDisk(
+          'anilist:101',
+          epSourceB.url!,
+          canonicalKey: 'ch:5',
+        ),
+        isTrue,
+      );
+      final pages = await dl.loadLocalChapterPages(
+        'anilist:101',
+        epSourceB.url!,
+        canonicalKey: 'ch:5',
+      );
+      expect(pages, isNotNull);
+      expect(pages!.first, equals(sourceABytes));
+
+      // Re-enqueueing from Source B must keep Source A's download and NOT fetch again.
+      await dl.enqueueChapter(
+        entry: library.entryFor('anilist:101')!,
+        episode: epSourceB,
+        library: library,
+        prefs: prefs,
+        pageLoader: (_) async => [PageUrl('https://cdn-b.example/1.jpg')],
+      );
+      expect(fetchCount, 1);
+
+      // listDownloadedEpisodes returns verified offline chapters for no-internet browsing.
+      final offline = await dl.listDownloadedEpisodes(
+        'anilist:101',
+        title: 'Sample Series',
+      );
+      expect(offline, hasLength(1));
+      expect(offline.first.episodeNumber, '5');
+
+      // reconcileEntryDownloads preserves the canonical ch:5 alias.
+      await dl.reconcileEntryDownloads(library.entryFor('anilist:101')!, library);
+      expect(
+        library.entryFor('anilist:101')!.downloadedChapterKeys,
+        contains('ch:5'),
+      );
+    },
+  );
 }

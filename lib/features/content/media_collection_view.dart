@@ -511,7 +511,7 @@ class _TrackedRowCard extends StatelessWidget {
     final media = entry.media;
     final total = media.totalChapters;
     final progress = entry.progressFraction;
-    final dlCount = entry.downloadedChapterKeys.length;
+    final dlCount = countOfflineChapters(entry.downloadedChapterKeys);
     final unread = computeUnreadCount(
       totalChapters: total,
       chaptersRead: entry.chaptersRead,
@@ -775,7 +775,7 @@ class _TrackedGridTile extends StatelessWidget {
     final media = entry.media;
     final total = media.totalChapters;
     final colors = MangrinColors.of(context);
-    final dlCount = entry.downloadedChapterKeys.length;
+    final dlCount = countOfflineChapters(entry.downloadedChapterKeys);
     final unread = computeUnreadCount(
       totalChapters: total,
       chaptersRead: entry.chaptersRead,

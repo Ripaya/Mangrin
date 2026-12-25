@@ -245,8 +245,69 @@ class ChapterDownloadService extends ChangeNotifier {
     return Directory('${dir.path}/${_chapterHash(key)}');
   }
 
-  /// Returns `true` if a real completed `.cbz` or verified page folder exists on disk.
-  Future<bool> isChapterDownloadedOnDisk(String mediaId, String key) async {
+  Future<File> _indexFileFor(String mediaId) async {
+    final dir = await _mediaDir(mediaId);
+    return File('${dir.path}/index.json');
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _readIndex(String mediaId) async {
+    try {
+      final file = await _indexFileFor(mediaId);
+      if (!await file.exists()) return {};
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return {};
+      final out = <String, Map<String, dynamic>>{};
+      for (final entry in decoded.entries) {
+        if (entry.value is Map) {
+          out[entry.key.toString()] = Map<String, dynamic>.from(
+            entry.value as Map,
+          );
+        }
+      }
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _writeIndex(
+    String mediaId,
+    Map<String, Map<String, dynamic>> index,
+  ) async {
+    try {
+      final dir = await _mediaDir(mediaId);
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final file = await _indexFileFor(mediaId);
+      final tmp = File('${file.path}.part');
+      await tmp.writeAsString(jsonEncode(index), flush: true);
+      await tmp.rename(file.path);
+    } catch (_) {}
+  }
+
+  Future<void> _recordIndexEntry({
+    required String mediaId,
+    required String key,
+    required DEpisode episode,
+    String? mediaTitle,
+    required bool saveAsCbz,
+  }) async {
+    final index = await _readIndex(mediaId);
+    final canonical = canonicalChapterNumberKey(episode, title: mediaTitle);
+    index[key] = {
+      'key': key,
+      'canonicalKey': ?canonical,
+      'episodeNumber': episode.episodeNumber,
+      'name': ?episode.name,
+      'url': ?episode.url,
+      'scanlator': ?episode.scanlator,
+      'dateUpload': ?episode.dateUpload,
+      'saveAsCbz': saveAsCbz,
+      'downloadedAt': DateTime.now().toIso8601String(),
+    };
+    await _writeIndex(mediaId, index);
+  }
+
+  Future<bool> _hasExactFileOnDisk(String mediaId, String key) async {
     final cbz = await _cbzFileFor(mediaId, key);
     if (await cbz.exists() && await cbz.length() > 32) return true;
     final folder = await _folderFor(mediaId, key);
@@ -261,9 +322,77 @@ class ChapterDownloadService extends ChangeNotifier {
     return false;
   }
 
+  /// Resolves an on-disk download key matching [key] directly, or falling back
+  /// to a verified entry with the same [canonicalKey] (`ch:<num>`) saved from
+  /// a different source.
+  Future<String?> resolveExistingDownloadKey(
+    String mediaId,
+    String key, {
+    String? canonicalKey,
+  }) async {
+    if (await _hasExactFileOnDisk(mediaId, key)) return key;
+    if (canonicalKey == null || canonicalKey.isEmpty) return null;
+    final index = await _readIndex(mediaId);
+    for (final item in index.values) {
+      if (item['canonicalKey'] == canonicalKey) {
+        final storedKey = item['key']?.toString();
+        if (storedKey != null &&
+            storedKey.isNotEmpty &&
+            await _hasExactFileOnDisk(mediaId, storedKey)) {
+          return storedKey;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Returns `true` if a real completed `.cbz` or verified page folder exists
+  /// on disk for [key] or its [canonicalKey] fallback.
+  Future<bool> isChapterDownloadedOnDisk(
+    String mediaId,
+    String key, {
+    String? canonicalKey,
+  }) async {
+    final resolved = await resolveExistingDownloadKey(
+      mediaId,
+      key,
+      canonicalKey: canonicalKey,
+    );
+    return resolved != null;
+  }
+
+  /// Lists all verified downloaded chapters stored on disk for [mediaId],
+  /// sorted in canonical ascending order so they can be browsed and read 100%
+  /// offline with no network or source binding.
+  Future<List<DEpisode>> listDownloadedEpisodes(
+    String mediaId, {
+    String? title,
+  }) async {
+    final index = await _readIndex(mediaId);
+    if (index.isEmpty) return const [];
+    final episodes = <DEpisode>[];
+    for (final item in index.values) {
+      final storedKey = item['key']?.toString();
+      if (storedKey == null || storedKey.isEmpty) continue;
+      if (!await _hasExactFileOnDisk(mediaId, storedKey)) continue;
+      episodes.add(
+        DEpisode(
+          url: item['url']?.toString() ?? storedKey,
+          name: item['name']?.toString() ??
+              'Chapter ${item['episodeNumber'] ?? ''}'.trim(),
+          episodeNumber: item['episodeNumber']?.toString() ?? '',
+          scanlator: item['scanlator']?.toString(),
+          dateUpload: item['dateUpload']?.toString(),
+        ),
+      );
+    }
+    return sortChaptersAscending(episodes, title: title);
+  }
+
   /// Removes stale keys from `entry.downloadedChapterKeys` that have no actual
-  /// downloaded files on disk (fixes fake "Downloaded" badges from `0.1.3`),
-  /// and cleans up any orphaned `.part` temporary files left behind by a crash.
+  /// downloaded files on disk (preserving canonical `ch:<num>` aliases that
+  /// match a verified file in `index.json`), and cleans up any orphaned `.part`
+  /// temporary files left behind by a crash.
   Future<void> reconcileEntryDownloads(
     TrackedEntry entry,
     LibraryRepository library,
@@ -280,10 +409,30 @@ class ChapterDownloadService extends ChangeNotifier {
         }
       }
     } catch (_) {}
+    final index = await _readIndex(entry.id);
+    final validCanonical = <String>{};
+    var indexChanged = false;
+    for (final mapKey in [...index.keys]) {
+      final item = index[mapKey]!;
+      final storedKey = item['key']?.toString() ?? mapKey;
+      if (await _hasExactFileOnDisk(entry.id, storedKey)) {
+        final ck = item['canonicalKey']?.toString();
+        if (ck != null && ck.isNotEmpty) validCanonical.add(ck);
+      } else {
+        index.remove(mapKey);
+        indexChanged = true;
+      }
+    }
+    if (indexChanged) {
+      await _writeIndex(entry.id, index);
+    }
+
     if (entry.downloadedChapterKeys.isEmpty) return;
     final verified = <String>{};
     for (final key in entry.downloadedChapterKeys) {
-      if (await isChapterDownloadedOnDisk(entry.id, key)) {
+      if (key.startsWith('ch:') && validCanonical.contains(key)) {
+        verified.add(key);
+      } else if (await _hasExactFileOnDisk(entry.id, key)) {
         verified.add(key);
       }
     }
@@ -297,12 +446,20 @@ class ChapterDownloadService extends ChangeNotifier {
     }
   }
 
-  /// Loads offline page bytes from `.cbz` or image folder, or `null` if absent.
+  /// Loads offline page bytes from `.cbz` or image folder for [key] (or a
+  /// matching [canonicalKey] from another source), or `null` if absent.
   Future<List<Uint8List>?> loadLocalChapterPages(
     String mediaId,
-    String key,
-  ) async {
-    final cbz = await _cbzFileFor(mediaId, key);
+    String key, {
+    String? canonicalKey,
+  }) async {
+    final resolvedKey = await resolveExistingDownloadKey(
+      mediaId,
+      key,
+      canonicalKey: canonicalKey,
+    );
+    if (resolvedKey == null) return null;
+    final cbz = await _cbzFileFor(mediaId, resolvedKey);
     if (await cbz.exists() && await cbz.length() > 32) {
       try {
         final raw = await cbz.readAsBytes();
@@ -315,7 +472,7 @@ class ChapterDownloadService extends ChangeNotifier {
       } catch (_) {}
     }
 
-    final folder = await _folderFor(mediaId, key);
+    final folder = await _folderFor(mediaId, resolvedKey);
     if (await folder.exists()) {
       final files =
           (await folder.list().toList())
@@ -378,12 +535,22 @@ class ChapterDownloadService extends ChangeNotifier {
     Future<List<PageUrl>> Function(DEpisode)? pageLoader,
   }) async {
     final key = chapterKey(episode);
-    if (await isChapterDownloadedOnDisk(entry.id, key)) {
-      if (!entry.downloadedChapterKeys.contains(key)) {
+    final canonical = canonicalChapterNumberKey(episode, title: entry.media.title);
+    final existingKey = await resolveExistingDownloadKey(
+      entry.id,
+      key,
+      canonicalKey: canonical,
+    );
+    if (existingKey != null) {
+      final latest = library.stateFor(entry.id) ?? entry;
+      final nextKeys = {
+        ...latest.downloadedChapterKeys,
+        existingKey,
+        ?canonical,
+      };
+      if (nextKeys.length != latest.downloadedChapterKeys.length) {
         await library.upsertControlState(
-          entry.copyWith(
-            downloadedChapterKeys: {...entry.downloadedChapterKeys, key},
-          ),
+          latest.copyWith(downloadedChapterKeys: nextKeys),
         );
       }
       return;
@@ -482,20 +649,43 @@ class ChapterDownloadService extends ChangeNotifier {
   Future<void> deleteDownloadedChapter({
     required String mediaId,
     required String key,
+    String? canonicalKey,
     required LibraryRepository library,
   }) async {
+    final resolvedKey = await resolveExistingDownloadKey(
+          mediaId,
+          key,
+          canonicalKey: canonicalKey,
+        ) ??
+        key;
     cancelTask(mediaId, key);
-    final cbz = await _cbzFileFor(mediaId, key);
+    if (resolvedKey != key) cancelTask(mediaId, resolvedKey);
+    final cbz = await _cbzFileFor(mediaId, resolvedKey);
     if (await cbz.exists()) await cbz.delete();
-    final folder = await _folderFor(mediaId, key);
+    final folder = await _folderFor(mediaId, resolvedKey);
     if (await folder.exists()) await folder.delete(recursive: true);
+
+    final index = await _readIndex(mediaId);
+    index.remove(key);
+    index.remove(resolvedKey);
+    if (canonicalKey != null && canonicalKey.isNotEmpty) {
+      index.removeWhere((_, item) => item['canonicalKey'] == canonicalKey);
+    }
+    await _writeIndex(mediaId, index);
+
     final entry = library.stateFor(mediaId);
-    if (entry != null && entry.downloadedChapterKeys.contains(key)) {
-      await library.upsertControlState(
-        entry.copyWith(
-          downloadedChapterKeys: {...entry.downloadedChapterKeys}..remove(key),
-        ),
-      );
+    if (entry != null) {
+      final nextKeys = {...entry.downloadedChapterKeys}
+        ..remove(key)
+        ..remove(resolvedKey);
+      if (canonicalKey != null && canonicalKey.isNotEmpty) {
+        nextKeys.remove(canonicalKey);
+      }
+      if (nextKeys.length != entry.downloadedChapterKeys.length) {
+        await library.upsertControlState(
+          entry.copyWith(downloadedChapterKeys: nextKeys),
+        );
+      }
     }
     notifyListeners();
   }
@@ -686,15 +876,27 @@ class ChapterDownloadService extends ChangeNotifier {
             tmpFolder = null;
           }
 
+          await _recordIndexEntry(
+            mediaId: task.mediaId,
+            key: task.key,
+            episode: task.episode,
+            mediaTitle: task.mediaTitle,
+            saveAsCbz: task.saveAsCbz,
+          );
           task.status = DownloadTaskStatus.completed;
           completedInBatch++;
           final currentEntry = library.stateFor(task.mediaId);
           if (currentEntry != null) {
+            final canonical = canonicalChapterNumberKey(
+              task.episode,
+              title: task.mediaTitle,
+            );
             await library.upsertControlState(
               currentEntry.copyWith(
                 downloadedChapterKeys: {
                   ...currentEntry.downloadedChapterKeys,
                   task.key,
+                  ?canonical,
                 },
               ),
             );

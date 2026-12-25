@@ -652,13 +652,23 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = widget.prefs ?? scope?.prefs;
     final key = chapterKey(ep);
+    final canonical = canonicalChapterNumberKey(ep, title: widget.media.title);
     final entry = await _ensureEntry();
-    final isDl = entry.downloadedChapterKeys.contains(key) ||
-        await _downloads.isChapterDownloadedOnDisk(entry.id, key);
+    final isDl = isChapterDownloaded(
+          ep,
+          entry.downloadedChapterKeys,
+          title: widget.media.title,
+        ) ||
+        await _downloads.isChapterDownloadedOnDisk(
+          entry.id,
+          key,
+          canonicalKey: canonical,
+        );
     if (isDl) {
       await _downloads.deleteDownloadedChapter(
         mediaId: entry.id,
         key: key,
+        canonicalKey: canonical,
         library: widget.library,
       );
       _showMessage('Download removed');
@@ -1146,7 +1156,12 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
 
           final visible = _chapters.where((ep) {
             final key = chapterKey(ep);
-            if (dlOnly && !downloadedKeys.contains(key)) return false;
+            final epDownloaded = isChapterDownloaded(
+              ep,
+              downloadedKeys,
+              title: widget.media.title,
+            );
+            if (dlOnly && !epDownloaded) return false;
             if (_selectedScanlator != null &&
                 (ep.scanlator ?? '') != _selectedScanlator) {
               return false;
@@ -1163,7 +1178,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
               'Unread' => !isRead,
               'Read' => isRead,
               'Bookmarked' => bookmarkedKeys.contains(key),
-              'Downloaded' => downloadedKeys.contains(key),
+              'Downloaded' => epDownloaded,
               _ => true,
             };
           }).toList();
@@ -1380,7 +1395,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               const Spacer(),
                               if (downloadedKeys.isNotEmpty)
                                 Text(
-                                  '${downloadedKeys.length} offline',
+                                  '${countOfflineChapters(downloadedKeys)} offline',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
@@ -1533,7 +1548,11 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             title: widget.media.title,
                           );
                           final isBookmarked = bookmarkedKeys.contains(key);
-                          final isDownloaded = downloadedKeys.contains(key);
+                          final isDownloaded = isChapterDownloaded(
+                            ep,
+                            downloadedKeys,
+                            title: widget.media.title,
+                          );
                           final dlTask = _downloads.taskFor(widget.media.id, key);
                           final numVal =
                               parseEpisodeNumber(ep, title: widget.media.title);
@@ -1923,7 +1942,11 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                         for (final ep in _chapters) {
                           final key = chapterKey(ep);
                           if (!_selectedIds.contains(key)) continue;
-                          if (downloadedKeys.contains(key)) {
+                          if (isChapterDownloaded(
+                            ep,
+                            downloadedKeys,
+                            title: widget.media.title,
+                          )) {
                             dlCount++;
                           } else {
                             nonDlCount++;

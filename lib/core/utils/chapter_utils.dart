@@ -136,6 +136,34 @@ String? canonicalNumberKey(double? number) {
   return 'ch:${formatChapterNumber(number)}';
 }
 
+/// Returns `true` if [episode] is downloaded under either its exact source key
+/// or its canonical chapter number key (`ch:<num>`), so downloads remain
+/// visible and usable even after switching sources.
+bool isChapterDownloaded(
+  DEpisode episode,
+  Set<String> downloadedKeys, {
+  String? title,
+}) {
+  if (downloadedKeys.isEmpty) return false;
+  if (downloadedKeys.contains(chapterKey(episode))) return true;
+  final canonical = canonicalChapterNumberKey(episode, title: title);
+  return canonical != null && downloadedKeys.contains(canonical);
+}
+
+/// Counts distinct downloaded chapters, avoiding double-counting when both an
+/// exact source URL key and its canonical `ch:<num>` alias are stored.
+int countOfflineChapters(Set<String> downloadedKeys) {
+  if (downloadedKeys.isEmpty) return 0;
+  final canonicalCount =
+      downloadedKeys.where((k) => k.startsWith('ch:')).length;
+  final nonCanonicalCount =
+      downloadedKeys.where((k) => !k.startsWith('ch:')).length;
+  if (canonicalCount > 0 && nonCanonicalCount > 0) {
+    return nonCanonicalCount > canonicalCount ? nonCanonicalCount : canonicalCount;
+  }
+  return downloadedKeys.length;
+}
+
 final _canonicalReadKeyPattern = RegExp(r'^ch:(\d+(?:\.\d+)?)$');
 
 /// Advances a contiguous read watermark using [chaptersRead] plus explicit

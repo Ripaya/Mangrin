@@ -206,7 +206,11 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
                           title: widget.mediaTitle,
                         );
                         final isBm = widget.bookmarkedKeys.contains(key);
-                        final isDl = widget.downloadedKeys.contains(key);
+                        final isDl = isChapterDownloaded(
+                          ep,
+                          widget.downloadedKeys,
+                          title: widget.mediaTitle,
+                        );
                         return Material(
                           color: isCurrent
                               ? colors.primary.withValues(alpha: 0.16)

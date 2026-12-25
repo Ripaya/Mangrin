@@ -274,6 +274,7 @@ class ReaderController extends ChangeNotifier {
     if (nextIndex == null) return;
     final chapter = chapters[nextIndex];
     final key = chapterKey(chapter);
+    final canonical = canonicalChapterNumberKey(chapter, title: mediaTitle);
     if (_prefetchingChapters.contains(key)) return;
     _prefetchingChapters.add(key);
     unawaited(() async {
@@ -282,6 +283,7 @@ class ReaderController extends ChangeNotifier {
           final downloaded = await _downloads.isChapterDownloadedOnDisk(
             mediaId!,
             key,
+            canonicalKey: canonical,
           );
           if (_disposed || downloaded) return;
         }
@@ -314,9 +316,15 @@ class ReaderController extends ChangeNotifier {
     _challengeSourceId = null;
     _notify();
 
-    // 1. Offline local files (CBZ / folder) always load first.
+    // 1. Offline local files (CBZ / folder) always load first — including
+    // chapters downloaded from a different source via canonicalKey fallback.
     if (mediaId != null) {
-      final local = await _downloads.loadLocalChapterPages(mediaId!, key);
+      final canonical = canonicalChapterNumberKey(chapter, title: mediaTitle);
+      final local = await _downloads.loadLocalChapterPages(
+        mediaId!,
+        key,
+        canonicalKey: canonical,
+      );
       if (_disposed || token != _loadToken) return;
       if (local != null && local.isNotEmpty) {
         _currentChapterIndex = index;

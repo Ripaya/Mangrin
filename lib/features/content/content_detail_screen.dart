@@ -14,6 +14,7 @@ import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/models/source_models.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/services/chapter_download_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/stack_content_cache.dart';
@@ -125,6 +126,75 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     );
   }
 
+  Future<bool> _tryOpenOfflineDownloads({
+    required bool openReaderDirectly,
+  }) async {
+    final offline = await ChapterDownloadService.shared.listDownloadedEpisodes(
+      widget.media.id,
+      title: widget.media.title,
+    );
+    if (offline.isEmpty || !mounted) return false;
+    final scope = MangrinShellScope.maybeOf(context);
+    final prefs = scope?.prefs;
+    const offlineSource = Source(
+      id: 'offline',
+      name: 'Offline Downloads',
+      baseUrl: '',
+      itemType: ItemType.manga,
+    );
+    _pullUpProgress.value = 0.0;
+    _navigatingToChapters = true;
+    setState(() {
+      _fetchingChapters = false;
+      _chaptersError = false;
+    });
+    showMangrinSnackBar(
+      context,
+      'Opened ${offline.length} downloaded chapter${offline.length == 1 ? '' : 's'} offline',
+    );
+    try {
+      if (openReaderDirectly) {
+        final currentState = widget.library.stateFor(widget.media.id);
+        final ctrl = ReadingSessionLauncher.buildController(
+          media: widget.media,
+          source: offlineSource,
+          orderedChapters: offline,
+          initialChapterIndex: nextUnreadChapterIndex(
+            offline,
+            currentState?.chaptersRead ?? 0,
+            chapterReadWatermark: currentState?.chapterReadWatermark,
+            readKeys: currentState?.readChapterKeys ?? const {},
+            unreadKeys: currentState?.unreadChapterKeys ?? const {},
+            title: widget.media.title,
+          ),
+          library: widget.library,
+          prefs: prefs,
+          anilistAuth: scope?.anilistAuth,
+          pageLoader: (_) async => const [],
+        );
+        await ReaderScreen.open(
+          context,
+          title: widget.media.title,
+          controller: ctrl,
+        );
+      } else {
+        await ChaptersScreen.open(
+          context,
+          media: widget.media,
+          library: widget.library,
+          chapters: offline,
+          source: offlineSource,
+          prefs: prefs,
+          anilistAuth: scope?.anilistAuth,
+          refreshOnOpen: false,
+        );
+      }
+    } finally {
+      if (mounted) _navigatingToChapters = false;
+    }
+    return true;
+  }
+
   Future<void> _triggerLoadChapters({
     bool openReaderDirectly = false,
     String? overrideSourceId,
@@ -142,7 +212,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     final prefs = scope?.prefs;
     final mahomiEnabled = prefs?.mahomiEnabled ?? true;
     if (!mahomiEnabled) {
-      if (mounted) {
+      final openedOffline = await _tryOpenOfflineDownloads(
+        openReaderDirectly: openReaderDirectly,
+      );
+      if (!openedOffline && mounted) {
         showMangrinSnackBar(context, 'Mahomi is turned off');
       }
       return;
@@ -490,6 +563,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         } finally {
           if (mounted) _navigatingToChapters = false;
         }
+        return;
+      }
+      if (await _tryOpenOfflineDownloads(
+        openReaderDirectly: openReaderDirectly,
+      )) {
         return;
       }
       _pullUpProgress.value = 0.0;
