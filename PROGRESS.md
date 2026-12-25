@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.2-alpha` • App ID: `manga.grin`
+## Current Version: `0.3.3-alpha+17` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -46,6 +46,8 @@
 - [x] Multi-chapter reader byte cache (LRU bounded by chapters/bytes) with next-chapter prefetch
 - [x] Mahomi bundle refresh single-flight; automatic one-shot retry after signing key rotation
 - [x] WebView credential capture: Set-Cookie parsing (Domain/Expires/Max-Age), per-host cookie sync, persisted WebView user-agent override
+- [x] Release signing, version & stability pass (`0.3.2-alpha+16`): Gradle release signing wired to `android/key.properties` (+ `minimize_apk.sh` release signing & `zipalign`), PKCS12 `keyPassword` fix, `CookieStore` domain-validated expiry/pruning & `_CookieAwareTransport` full `Set-Cookie` parsing, Mahomi bundle origin cache invalidation & WebView solved check, `advanceChapterReadWatermark` unread guard, `MalRssSource` UTF-8 + dedupe, CBZ isolate encoding & orphaned `.part` cleanup, `TrackingSyncService` set equality merge, silent `updateMediaMetadata` preventing duplicate 36h diff alerts, Reader focal double-tap zoom across paged/continuous modes + pan-safe paging + custom cover persistence, Chapters progress bar/empty state/scanlator continuation fix, Reader jump sheet search & auto-scroll, You reading stats row, Settings `Download ahead` control, dark-mode `onSecondary`/`secondaryInk` contrast fixes, and carousel parallax/micro-animations
+- [x] On-device source signing key generation: native isolated Android WebView extractor (`SourceKeyExtractor.kt` + `com.mangrin/source_keys` channel), Dart `MangafireKeyExtractor`, atomic `FileSourceKeyStore` with `.bak` recovery, `SelfHealingSourceKeyProvider` blending local vs bundle keys (preferring fresher timestamps, auto-creating keys on missing/rotated keys with bundle fallback), `MahomiScreen` key status + manual regenerate button, and `DataSecurityScreen` cleanup on Delete All Data
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

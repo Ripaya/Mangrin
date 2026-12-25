@@ -163,22 +163,27 @@ class _MangrinShellState extends State<MangrinShell> {
                       child: IgnorePointer(
                         ignoring: !showNav,
                         child: AnimatedSlide(
-                          offset: showNav ? Offset.zero : const Offset(0, 1.6),
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
-                          child: AnimatedOpacity(
-                            opacity: showNav ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 180),
-                            child: MangrinFloatingNavBar(
-                              currentTab: _currentTab,
-                              youPfpBytes: widget.prefs.pfpBytes,
-                              onTabSelected: (tab) {
-                                if (tab == _currentTab) return;
-                                setState(() {
-                                  _currentTab = tab;
-                                  _navVisible = true;
-                                });
-                              },
+                          offset: showNav ? Offset.zero : const Offset(0, 1.5),
+                          duration: const Duration(milliseconds: 260),
+                          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                          child: AnimatedScale(
+                            scale: showNav ? 1.0 : 0.94,
+                            duration: const Duration(milliseconds: 220),
+                            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                            child: AnimatedOpacity(
+                              opacity: showNav ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 180),
+                              child: MangrinFloatingNavBar(
+                                currentTab: _currentTab,
+                                youPfpBytes: widget.prefs.pfpBytes,
+                                onTabSelected: (tab) {
+                                  if (tab == _currentTab) return;
+                                  setState(() {
+                                    _currentTab = tab;
+                                    _navVisible = true;
+                                  });
+                                },
+                              ),
                             ),
                           ),
                         ),
@@ -211,12 +216,17 @@ class _SmoothTabSlot extends StatelessWidget {
       child: AnimatedOpacity(
         opacity: active ? 1.0 : 0.0,
         duration: MangrinSpecs.fastAnim,
-        curve: Curves.easeOutCubic,
-        child: AnimatedScale(
-          scale: active ? 1.0 : 0.985,
+        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+        child: AnimatedSlide(
+          offset: active ? Offset.zero : const Offset(0, 0.012),
           duration: MangrinSpecs.fastAnim,
-          curve: Curves.easeOutCubic,
-          child: child,
+          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+          child: AnimatedScale(
+            scale: active ? 1.0 : 0.985,
+            duration: MangrinSpecs.fastAnim,
+            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+            child: child,
+          ),
         ),
       ),
     );
