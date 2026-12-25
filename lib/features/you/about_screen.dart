@@ -29,11 +29,11 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String _description =
       'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery, MyAnimeList RSS news, Mahomi chapter sources, and a gesture-driven reader.';
   static const List<String> _changelogItems = [
+    'Focal double-tap zoom across all reader modes with pan-safe paging',
+    'Release-signed builds, stricter cookie expiry/domain handling & sync fixes',
+    'Chapter jump search, live progress summary, and Reading stats on You tab',
+    'Improved dark-mode contrast, custom covers across Stack, and smooth motion',
     'Chapter-release notifications via Mahomi with Settings controls',
-    'Mahomi source module with automatic bundle updates & WebView verification',
-    'History timeline with visited, read, and tracked events',
-    'Three-mode app backgrounds, readers settings, trailers, and downloads',
-    'Refreshed Manga-M Grin brand icon, banners, and monochrome icon',
   ];
   static const String _mahomiModuleTitle = 'Mahomi Module';
   static const String _mahomiModuleDescription =
@@ -254,6 +254,16 @@ class _AboutScreenState extends State<AboutScreen> {
                                     label: AppConstants.appVersion,
                                     bg: colors.primary.withValues(alpha: 0.14),
                                     fg: colors.primary,
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onLongPress: () => _copyText(
+                                    '${AppConstants.buildNumber}',
+                                  ),
+                                  child: _InfoPill(
+                                    label: 'Build ${AppConstants.buildNumber}',
+                                    bg: colors.tertiary.withValues(alpha: 0.16),
+                                    fg: colors.onBackground,
                                   ),
                                 ),
                                 GestureDetector(

@@ -94,9 +94,41 @@ class ReaderController extends ChangeNotifier {
   final Map<String, List<PageUrl>> _chapterPagesCache = {};
   final Map<String, Future<List<PageUrl>>> _pageRequests = {};
   final Set<String> _prefetchingChapters = {};
+  final Set<String> _reportedReadKeys = {};
   bool _disposed = false;
   int _loadToken = 0;
   int _pageTurnCounter = 0;
+
+  void _maybeReportChapterRead() {
+    final chapter = currentChapter;
+    if (chapter == null || _pages.isEmpty) return;
+    final key = chapterKey(chapter);
+    final reachedThreshold =
+        _pages.length <= 1 ||
+        (_currentPageIndex > 0 &&
+            (_currentPageIndex + 1) / _pages.length >= 0.5);
+    if (!reachedThreshold) return;
+    if (_reportedReadKeys.contains(key)) {
+      if (mediaId != null && library != null) {
+        final entry = library!.stateFor(mediaId!);
+        final markedRead = entry != null &&
+            isChapterMarkedRead(
+              chapter,
+              chaptersRead: entry.chaptersRead,
+              chapterReadWatermark: entry.chapterReadWatermark,
+              readKeys: entry.readChapterKeys,
+              unreadKeys: entry.unreadChapterKeys,
+              title: mediaTitle,
+            );
+        if (markedRead) return;
+        _reportedReadKeys.remove(key);
+      } else {
+        return;
+      }
+    }
+    _reportedReadKeys.add(key);
+    onChapterChanged?.call(chapter);
+  }
 
   int get currentChapterIndex => _currentChapterIndex;
   int get currentPageIndex => _currentPageIndex;
@@ -112,6 +144,8 @@ class ReaderController extends ChangeNotifier {
   bool get isUsingLocalPages => _localPages != null;
   int get pageTurnCounter => _pageTurnCounter;
   ReaderChapterCache get cache => _cache;
+  double get readingProgress =>
+      _pages.isEmpty ? 0.0 : ((_currentPageIndex + 1) / _pages.length).clamp(0.0, 1.0);
 
   DEpisode? get currentChapter =>
       chapters.isEmpty ? null : chapters[_currentChapterIndex];
@@ -192,7 +226,11 @@ class ReaderController extends ChangeNotifier {
       try {
         final raw = pageLoader != null
             ? await pageLoader!(chapter)
-            : await MahomiService.shared.getChapterPages(chapter);
+            : await MahomiService.shared.getChapterPages(
+                chapter,
+                prefs: prefs,
+                sourceId: MahomiService.sourceIdFromExtension(source.id),
+              );
         if (_disposed) return const <PageUrl>[];
         final fetched = raw
             .where((p) => p.url.trim().isNotEmpty)
@@ -277,7 +315,7 @@ class ReaderController extends ChangeNotifier {
           _cache.putBytes(_pages[i].url, local[i]);
         }
         _loading = false;
-        onChapterChanged?.call(chapter);
+        _maybeReportChapterRead();
         _notify();
         _prefetchNextChapter();
         return;
@@ -290,10 +328,11 @@ class ReaderController extends ChangeNotifier {
       if (_disposed || token != _loadToken) return;
       final fetched = rawPages.where((p) => p.url.trim().isNotEmpty).toList();
       if (fetched.isEmpty) {
-        _currentChapterIndex = index;
-        _pages = const [];
-        _localPages = null;
-        _cache.activateChapter(key);
+        if (_pages.isEmpty) {
+          _currentChapterIndex = index;
+          _localPages = null;
+          _cache.activateChapter(key);
+        }
         _error = 'No pages found for this chapter.';
       } else {
         _currentChapterIndex = index;
@@ -303,25 +342,27 @@ class ReaderController extends ChangeNotifier {
         _cache.activateChapter(key);
         _cache.preloadAhead(_pages, 0, count: _settings.preloadPages);
         _loading = false;
-        onChapterChanged?.call(chapter);
+        _maybeReportChapterRead();
         _notify();
         _prefetchNextChapter();
       }
     } on MahomiChallengeException catch (e) {
       if (_disposed || token != _loadToken) return;
-      _currentChapterIndex = index;
-      _pages = const [];
-      _localPages = null;
-      _cache.activateChapter(key);
+      if (_pages.isEmpty) {
+        _currentChapterIndex = index;
+        _localPages = null;
+        _cache.activateChapter(key);
+      }
       _challengeBlocked = true;
       _challengeSourceId = e.sourceId;
       _error = e.message;
     } catch (e) {
       if (_disposed || token != _loadToken) return;
-      _currentChapterIndex = index;
-      _pages = const [];
-      _localPages = null;
-      _cache.activateChapter(key);
+      if (_pages.isEmpty) {
+        _currentChapterIndex = index;
+        _localPages = null;
+        _cache.activateChapter(key);
+      }
       _error = _describeError(e);
     } finally {
       if (!_disposed && token == _loadToken && _loading) {
@@ -418,6 +459,7 @@ class ReaderController extends ChangeNotifier {
     if (clamped == _currentPageIndex) return;
     _currentPageIndex = clamped;
     _pageTurnCounter++;
+    _maybeReportChapterRead();
     if (!isUsingLocalPages && _settings.preloadPages > 0) {
       _cache.preloadAhead(_pages, clamped + 1, count: _settings.preloadPages);
     }

@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/chapter_utils.dart';
 import '../../data/models/media_format.dart';
 import '../../data/models/publishing_status.dart';
 import '../../data/models/reading_status.dart';
@@ -202,14 +203,12 @@ class _StackTabViewState extends State<StackTabView> {
   int get _activeTriFilterCount =>
       _triFilters.values.where((v) => v != TriFilterState.off).length;
 
-  int _unreadCount(TrackedEntry e) {
-    if (e.unreadCount != null) return e.unreadCount!;
-    final total = e.media.totalChapters;
-    if (total != null && total > 0) {
-      return (total - e.chaptersRead).round().clamp(0, 99999);
-    }
-    return 0;
-  }
+  int _unreadCount(TrackedEntry e) => computeUnreadCount(
+        totalChapters: e.media.totalChapters,
+        chaptersRead: e.chaptersRead,
+        chapterReadWatermark: e.chapterReadWatermark,
+        explicitUnreadCount: e.unreadCount,
+      );
 
   bool _matchesTriFilter(String key, TriFilterState state, TrackedEntry e) {
     if (state == TriFilterState.off) return true;
@@ -464,7 +463,7 @@ class _StackTabViewState extends State<StackTabView> {
                                       color: state == TriFilterState.exclude
                                           ? colors.primary
                                           : (state == TriFilterState.include
-                                              ? Colors.black
+                                              ? colors.onSecondary
                                               : colors.onBackground),
                                     ),
                                   ),
@@ -928,10 +927,57 @@ class _StackTabViewState extends State<StackTabView> {
                         child: Center(
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(24, 24, 24, 110),
-                            child: Icon(
-                              Icons.layers_outlined,
-                              size: 42,
-                              color: colors.tertiary,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.layers_outlined,
+                                  size: 44,
+                                  color: colors.tertiary.withValues(alpha: 0.7),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  widget.library.entries.isEmpty
+                                      ? 'Your Stack is empty'
+                                      : 'No titles match these filters',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.onBackground,
+                                  ),
+                                ),
+                                if (widget.library.entries.isNotEmpty &&
+                                    (_activeTriFilterCount > 0 ||
+                                        _halfPillFormat != null ||
+                                        _selectedStatus != null ||
+                                        _selectedCustomCategory != null ||
+                                        searchMode)) ...[
+                                  const SizedBox(height: 10),
+                                  TextButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        _halfPillFormat = null;
+                                        _selectedStatus = null;
+                                        _selectedCustomCategory = null;
+                                        for (final k in _triFilters.keys) {
+                                          _triFilters[k] = TriFilterState.off;
+                                        }
+                                      });
+                                      if (searchMode) {
+                                        _searchController.clearAll();
+                                      }
+                                    },
+                                    child: Text(
+                                      'Clear filters',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),
@@ -1006,6 +1052,24 @@ class _StackTabViewState extends State<StackTabView> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.background.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '${_selectedIds.length}',
+                              style: TextStyle(
+                                color: colors.background,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
                           IconButton(
                             tooltip: 'Select All',
                             icon: Icon(
@@ -1118,7 +1182,7 @@ class _CategoryCapsuleChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: selected ? colors.background : Colors.black,
+                color: selected ? colors.background : colors.onSecondary,
               ),
             ),
           ),

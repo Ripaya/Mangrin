@@ -115,6 +115,13 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
           existing.copyWith(customTags: nextTags),
         );
       }
+      unawaited(
+        HistoryService.shared.recordTracked(
+          widget.media,
+          statusLabel: (existing?.status ?? ReadingStatus.planToRead).label,
+          incognito: widget.prefs?.incognitoMode ?? false,
+        ),
+      );
       if (mounted) Navigator.of(context).pop(ReadingStatus.planToRead);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -201,7 +208,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
     if (existing == null) {
       await widget.library.trackMedia(
         widget.media,
-        status: ReadingStatus.reading,
+        status: ReadingStatus.planToRead,
         customTags: [category],
       );
       await widget.library.addCustomCategory(category);
@@ -297,7 +304,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           onPressed: _saving ? null : _addToDefaultCategory,
                           style: FilledButton.styleFrom(
                             backgroundColor: colors.secondary,
-                            foregroundColor: Colors.black,
+                            foregroundColor: colors.onSecondary,
                             shape: const StadiumBorder(),
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
@@ -389,7 +396,9 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w700,
-                                    color: colors.onBackground,
+                                    color: active
+                                        ? colors.onSecondary
+                                        : colors.onBackground,
                                   ),
                                 ),
                               ),

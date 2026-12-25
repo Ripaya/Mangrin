@@ -142,4 +142,73 @@ void main() {
       isTrue,
     );
   });
+
+  test('deleteDownloadsForMedia cancels active tasks and deletes folder',
+      () async {
+    final fakeBytes = Uint8List.fromList(List.filled(64, 5));
+    final client = MockClient((_) async => http.Response.bytes(fakeBytes, 200));
+    final dl = ChapterDownloadService(
+      httpClient: client,
+      rootDirectoryOverride: tempDir,
+    );
+
+    final entry = await library.trackMedia(sampleMedia());
+    final ep = DEpisode(
+      episodeNumber: '1',
+      name: 'Chapter 1',
+      url: 'https://example.com/ch1',
+    );
+    await dl.enqueueChapter(
+      entry: entry,
+      episode: ep,
+      library: library,
+      prefs: prefs,
+      pageLoader: (_) async => [PageUrl('https://cdn.example/1.jpg')],
+    );
+    for (var i = 0; i < 40 && dl.activeCount > 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    expect(await dl.isChapterDownloadedOnDisk('anilist:101', ep.url!), isTrue);
+
+    await dl.deleteDownloadsForMedia('anilist:101');
+    expect(await dl.isChapterDownloadedOnDisk('anilist:101', ep.url!), isFalse);
+  });
+
+  test('cancelAll prevents in-flight download from completing on disk',
+      () async {
+    final client = MockClient((_) async {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      return http.Response.bytes(Uint8List.fromList(List.filled(64, 9)), 200);
+    });
+    final dl = ChapterDownloadService(
+      httpClient: client,
+      rootDirectoryOverride: tempDir,
+    );
+
+    final entry = await library.trackMedia(sampleMedia());
+    final ep = DEpisode(
+      episodeNumber: '2',
+      name: 'Chapter 2',
+      url: 'https://example.com/ch2',
+    );
+    await dl.enqueueChapter(
+      entry: entry,
+      episode: ep,
+      library: library,
+      prefs: prefs,
+      pageLoader: (_) async => [
+        PageUrl('https://cdn.example/1.jpg'),
+        PageUrl('https://cdn.example/2.jpg'),
+      ],
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    dl.cancelAll();
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+
+    expect(await dl.isChapterDownloadedOnDisk('anilist:101', ep.url!), isFalse);
+    expect(
+      library.entryFor('anilist:101')!.downloadedChapterKeys,
+      isNot(contains(ep.url)),
+    );
+  });
 }

@@ -174,12 +174,16 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
       text: TextSpan(text: widget.underlineFromPrefix, style: baseStyle),
       textDirection: TextDirection.ltr,
     )..layout();
+    final prefixWidth = prefixPainter.width;
+    prefixPainter.dispose();
 
     final fullWord = '${widget.primaryPrefix}${widget.contrastSuffix}';
     final fullPainter = TextPainter(
       text: TextSpan(text: fullWord, style: baseStyle),
       textDirection: TextDirection.ltr,
     )..layout();
+    final fullWidth = fullPainter.width;
+    fullPainter.dispose();
 
     return Semantics(
       label: fullWord,
@@ -208,10 +212,10 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
             animation: _controller,
             builder: (context, _) {
               return CustomPaint(
-                size: Size(fullPainter.width, 8),
+                size: Size(fullWidth, 8),
                 painter: SquiggleWavePainter(
-                  startX: prefixPainter.width,
-                  endX: fullPainter.width,
+                  startX: prefixWidth,
+                  endX: fullWidth,
                   phase: _controller.value * 2 * math.pi,
                   color: widget.underlineColor,
                 ),

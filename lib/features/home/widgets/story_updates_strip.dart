@@ -81,68 +81,101 @@ class StoryUpdatesStrip extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          width: 70,
-                          height: 70,
-                          padding: const EdgeInsets.all(2.5),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(22),
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: allSeen
-                                  ? [
-                                      colors.tertiary.withValues(alpha: 0.45),
-                                      colors.tertiary.withValues(alpha: 0.25),
-                                    ]
-                                  : hasNews
-                                      ? [colors.primary, colors.secondary]
-                                      : [colors.primary, colors.tertiary],
-                            ),
-                          ),
-                          child: Container(
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: colors.background,
-                              borderRadius: BorderRadius.circular(19),
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(17),
-                              child: ColorFiltered(
-                                colorFilter: allSeen
-                                    ? const ColorFilter.matrix(<double>[
-                                        0.2126, 0.7152, 0.0722, 0, 0,
-                                        0.2126, 0.7152, 0.0722, 0, 0,
-                                        0.2126, 0.7152, 0.0722, 0, 0,
-                                        0, 0, 0, 0.72, 0,
-                                      ])
-                                    : const ColorFilter.mode(
-                                        Colors.transparent,
-                                        BlendMode.dst,
-                                      ),
-                                child: media.coverUrl != null &&
-                                        media.coverUrl!.isNotEmpty
-                                    ? MangrinNetworkImage(
-                                        url: media.coverUrl,
-                                        fit: BoxFit.cover,
-                                        fallbackColor: colors.surfaceElevated,
-                                      )
-                                    : Container(
-                                        color: colors.surfaceElevated,
-                                        alignment: Alignment.center,
-                                        child: Text(
-                                          media.title.isNotEmpty
-                                              ? media.title.characters.first
-                                                  .toUpperCase()
-                                              : 'M',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            color: colors.onBackground,
-                                          ),
-                                        ),
-                                      ),
+                        AnimatedScale(
+                          scale: allSeen ? 0.94 : 1.0,
+                          duration: MangrinSpecs.fastAnim,
+                          curve: Curves.easeOutCubic,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Container(
+                                width: 70,
+                                height: 70,
+                                padding: const EdgeInsets.all(2.5),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(22),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: allSeen
+                                        ? [
+                                            colors.tertiary
+                                                .withValues(alpha: 0.45),
+                                            colors.tertiary
+                                                .withValues(alpha: 0.25),
+                                          ]
+                                        : hasNews
+                                            ? [colors.primary, colors.secondary]
+                                            : [colors.primary, colors.tertiary],
+                                  ),
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    color: colors.background,
+                                    borderRadius: BorderRadius.circular(19),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(17),
+                                    child: ColorFiltered(
+                                      colorFilter: allSeen
+                                          ? const ColorFilter.matrix(<double>[
+                                              0.2126, 0.7152, 0.0722, 0, 0,
+                                              0.2126, 0.7152, 0.0722, 0, 0,
+                                              0.2126, 0.7152, 0.0722, 0, 0,
+                                              0, 0, 0, 0.72, 0,
+                                            ])
+                                          : const ColorFilter.mode(
+                                              Colors.transparent,
+                                              BlendMode.dst,
+                                            ),
+                                      child: media.coverUrl != null &&
+                                              media.coverUrl!.isNotEmpty
+                                          ? MangrinNetworkImage(
+                                              url: media.coverUrl,
+                                              fit: BoxFit.cover,
+                                              fallbackColor:
+                                                  colors.surfaceElevated,
+                                            )
+                                          : Container(
+                                              color: colors.surfaceElevated,
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                media.title.isNotEmpty
+                                                    ? media
+                                                        .title.characters.first
+                                                        .toUpperCase()
+                                                    : 'M',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.onBackground,
+                                                ),
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
+                              if (!allSeen)
+                                Positioned(
+                                  top: -2,
+                                  right: -2,
+                                  child: Container(
+                                    width: 14,
+                                    height: 14,
+                                    decoration: BoxDecoration(
+                                      color: hasNews
+                                          ? colors.secondary
+                                          : colors.primary,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: colors.background,
+                                        width: 2,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 6),

@@ -244,4 +244,80 @@ void main() {
     expect(MahomiService.sourceIdFromExtension('mahomi:'), isNull);
     expect(MahomiService.sourceIdFromExtension('other:abc'), isNull);
   });
+
+  test('updateMediaMetadata updates metadata without bumping updatedAt',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:99', title: 'Old Title', totalChapters: 10);
+    await repo.trackMedia(media, status: ReadingStatus.reading, chaptersRead: 5);
+    final originalUpdatedAt = repo.entryFor(media.id)!.updatedAt;
+
+    await repo.updateMediaMetadata(
+      media.copyWith(title: 'New Title', totalChapters: 12),
+    );
+
+    final updated = repo.entryFor(media.id)!;
+    expect(updated.media.title, 'New Title');
+    expect(updated.media.totalChapters, 12);
+    expect(updated.updatedAt, originalUpdatedAt);
+  });
+
+  test('incrementChapter keeps chapterReadWatermark aligned with chaptersRead',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:120', totalChapters: 10);
+    await repo.trackMedia(media, status: ReadingStatus.reading, chaptersRead: 0);
+    final updated = await repo.incrementChapter(media.id, delta: 3);
+    expect(updated?.chaptersRead, 3);
+    expect(updated?.chapterReadWatermark, 3);
+  });
+
+  test('saveChapterBinding does not overwrite authoritative totalChapters',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:121', totalChapters: 200);
+    await repo.trackMedia(media, status: ReadingStatus.reading);
+    await repo.saveChapterBinding(
+      media: media,
+      sourceExtensionId: 'mahomi:mangafire',
+      matchedSourceId: 'mf-1',
+      confirmedChapterCount: 198,
+    );
+    expect(repo.entryFor(media.id)?.media.totalChapters, 200);
+  });
+
+  test('removeFromStack keeps control state when only numeric progress exists',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:122', totalChapters: 20);
+    await repo.trackMedia(media, status: ReadingStatus.reading, chaptersRead: 7);
+    await repo.removeFromStack(media.id, keepControlState: true);
+    expect(repo.entryFor(media.id), isNull);
+    final state = repo.stateFor(media.id);
+    expect(state, isNotNull);
+    expect(state?.inStack, isFalse);
+    expect(state?.chaptersRead, 7);
+  });
+
+  test('removeEntry and bulkRemove invoke download cleanup callback', () async {
+    final deletedIds = <String>[];
+    final repo = LibraryRepository(
+      onRemoveDownloads: (id) async => deletedIds.add(id),
+    );
+    await repo.load();
+    final m1 = testMedia(id: 'anilist:201', totalChapters: 10);
+    final m2 = testMedia(id: 'anilist:202', totalChapters: 10);
+    final m3 = testMedia(id: 'anilist:203', totalChapters: 10);
+    await repo.trackMedia(m1);
+    await repo.trackMedia(m2);
+    await repo.trackMedia(m3);
+
+    await repo.removeEntry(m1.id);
+    await repo.bulkRemove({m2.id, m3.id});
+    expect(deletedIds, containsAll([m1.id, m2.id, m3.id]));
+  });
 }

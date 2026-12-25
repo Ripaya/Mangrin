@@ -14,7 +14,6 @@ import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
-import '../../data/services/history_service.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/stack_content_cache.dart';
@@ -24,8 +23,8 @@ import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../stack/widgets/downloads_queue_sheet.dart';
 import 'models/reader_settings.dart';
-import 'reader_controller.dart';
 import 'reader_screen.dart';
+import 'services/reading_session_launcher.dart';
 
 /// Chapters view with pull-to-refresh, per-title language override, scanlator
 /// filter, missing-chapter gap notices, configurable swipe left/right actions,
@@ -210,6 +209,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     String? overrideSourceId,
     String? overrideLanguage,
     String? overrideScanlator,
+    bool clearScanlator = false,
     bool? overrideStickToScanlator,
     String? forcedMatchedId,
     String? forcedMatchedUrl,
@@ -235,10 +235,12 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
         overrideLanguage ?? state?.preferredLanguage ?? _activeLanguage;
     final requestPreferenceLanguage =
         overrideLanguage ?? state?.preferredLanguage;
-    final requestScanlator =
-        overrideScanlator ?? _selectedScanlator ?? state?.preferredScanlator;
-    final requestPreferenceScanlator =
-        overrideScanlator ?? state?.preferredScanlator;
+    final requestScanlator = clearScanlator
+        ? null
+        : (overrideScanlator ?? _selectedScanlator ?? state?.preferredScanlator);
+    final requestPreferenceScanlator = clearScanlator
+        ? null
+        : (overrideScanlator ?? state?.preferredScanlator);
     final requestStick =
         overrideStickToScanlator ?? state?.stickToScanlator ?? false;
     final requestMatchedId = dropMatch
@@ -417,15 +419,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     await onPicked(picked);
   }
 
-  List<DEpisode> _canonicalAscendingChapters() {
-    final copy = List<DEpisode>.from(_chapters);
-    copy.sort((a, b) {
-      final na = parseEpisodeNumber(a, title: widget.media.title) ?? 0;
-      final nb = parseEpisodeNumber(b, title: widget.media.title) ?? 0;
-      return na.compareTo(nb);
-    });
-    return copy;
-  }
+  List<DEpisode> _canonicalAscendingChapters() =>
+      sortChaptersAscending(_chapters, title: widget.media.title);
 
   Future<void> _markChaptersRead(
     Set<String> keys, {
@@ -468,7 +463,6 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     var watermark = existing.chapterReadWatermark ?? existing.chaptersRead;
     var maxNumMarked = 0.0;
     for (final n in readNums) {
-      if (n > progress) progress = n;
       if (n > maxNumMarked) maxNumMarked = n;
     }
 
@@ -476,8 +470,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final mergedUnreadKeys = {...existing.unreadChapterKeys}
       ..removeAll(effectiveKeys);
 
-    if (updateWatermark && maxNumMarked > watermark) {
-      watermark = maxNumMarked;
+    if (updateWatermark && maxNumMarked > 0) {
+      if (maxNumMarked > watermark) watermark = maxNumMarked;
+      if (maxNumMarked > progress) progress = maxNumMarked;
     } else if (readNums.isNotEmpty || mergedReadKeys.isNotEmpty) {
       watermark = advanceChapterReadWatermark(
         currentWatermark: watermark,
@@ -485,6 +480,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
         readKeys: mergedReadKeys,
         unreadKeys: mergedUnreadKeys,
       );
+      if (watermark > progress) progress = watermark;
     }
 
     final nextStatus = (existing.inStack &&
@@ -528,13 +524,35 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     if (keys.isEmpty) return;
     final entry = await _ensureEntry();
     final effectiveKeys = Set<String>.from(keys);
+    double? lowestUnreadNum;
     for (final ep in _chapters) {
       if (!keys.contains(chapterKey(ep))) continue;
+      final numVal = parseEpisodeNumber(ep, title: widget.media.title);
+      if (numVal != null &&
+          (lowestUnreadNum == null || numVal < lowestUnreadNum)) {
+        lowestUnreadNum = numVal;
+      }
       final nk = canonicalChapterNumberKey(ep, title: widget.media.title);
       if (nk != null) effectiveKeys.add(nk);
     }
+    var nextWatermark = entry.chapterReadWatermark;
+    if (lowestUnreadNum != null &&
+        nextWatermark != null &&
+        lowestUnreadNum <= nextWatermark + 1e-9) {
+      // Lower the contiguous watermark to the highest chapter strictly below
+      // the newly-unread chapter so progress reflects the gap.
+      var lowered = 0.0;
+      for (final ep in _chapters) {
+        final n = parseEpisodeNumber(ep, title: widget.media.title);
+        if (n != null && n < lowestUnreadNum - 1e-9 && n > lowered) {
+          lowered = n;
+        }
+      }
+      nextWatermark = lowered;
+    }
     await widget.library.upsertControlState(
       entry.copyWith(
+        chapterReadWatermark: nextWatermark,
         readChapterKeys: {...entry.readChapterKeys}..removeAll(effectiveKeys),
         unreadChapterKeys: {...entry.unreadChapterKeys, ...effectiveKeys},
       ),
@@ -543,7 +561,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
 
   Future<void> _markPreviousRead(DEpisode targetEp) async {
     final ordered = _canonicalAscendingChapters();
-    final idx = ordered.indexOf(targetEp);
+    final targetKey = chapterKey(targetEp);
+    final idx = ordered.indexWhere((ep) => chapterKey(ep) == targetKey);
     if (idx < 0) return;
     final keys = {for (var i = 0; i <= idx; i++) chapterKey(ordered[i])};
     await _markChaptersRead(keys, updateWatermark: true);
@@ -772,6 +791,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           overrideSourceId: sourceId,
           overrideLanguage: language,
           overrideScanlator: scanlator,
+          clearScanlator: scanlator == null,
           overrideStickToScanlator: stickToScanlator,
           forcedMatchedId: manualMatch?.id,
           forcedMatchedUrl: manualMatch?.url,
@@ -996,28 +1016,19 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final ordered = _canonicalAscendingChapters();
     final targetKey = chapterKey(episode);
     final initialIdx = ordered.indexWhere((e) => chapterKey(e) == targetKey);
-    final tracked = widget.library.stateFor(widget.media.id);
-    final baseSettings = prefs?.readerSettings ?? const ReaderSettings();
-    final effectiveSettings = tracked?.perSeriesReaderSettings != null
-        ? ReaderSettings.fromJson(
-            tracked!.perSeriesReaderSettings,
-            fallback: baseSettings,
-          )
-        : baseSettings;
-
-    final ctrl = ReaderController(
+    final ctrl = ReadingSessionLauncher.buildController(
+      media: widget.media,
       source: activeSource,
-      chapters: ordered,
+      orderedChapters: ordered,
       initialChapterIndex: initialIdx >= 0 ? initialIdx : 0,
-      initialSettings: effectiveSettings,
-      hasSeriesOverride: tracked?.perSeriesReaderSettings != null,
-      mediaId: widget.media.id,
-      mediaTitle: widget.media.title,
       library: widget.library,
       prefs: prefs,
+      anilistAuth: auth,
+      downloads: _downloads,
       pageLoader: (activeSource.id?.startsWith('mahomi') ?? false)
           ? _mahomiPageLoader(activeSource.id, prefs)
           : null,
+      downloadPageLoader: _downloadPageLoader(prefs),
       primaryScanlator: _primaryScanlator,
       primaryScanlatorMaxChapter: _primaryScanlatorMaxChapter,
       continuationScanlators: _continuationScanlators,
@@ -1034,86 +1045,40 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       ),
       onContinueWithScanlator: (nextScanlator) async {
         final st = widget.library.stateFor(widget.media.id);
+        final prevLimit = _primaryScanlatorMaxChapter;
         if (st != null) {
           await widget.library.upsertControlState(
             st.copyWith(stickToScanlator: false),
           );
         }
-        if (mounted) Navigator.of(context).pop();
+        if (mounted && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
         await _refreshChapters(
           overrideStickToScanlator: false,
+          clearScanlator: true,
           forceRefresh: true,
         );
         if (mounted && _chapters.isNotEmpty) {
-          final ordered = [..._chapters].reversed.toList();
-          final nextIdx = ordered.indexWhere(
-            (c) =>
-                (c.scanlator ?? '').trim().toLowerCase() ==
-                nextScanlator.trim().toLowerCase(),
-          );
-          _openReader(ordered[nextIdx >= 0 ? nextIdx : 0]);
-        }
-      },
-      onChapterChanged: (ep) {
-        final chapterNumber =
-            parseEpisodeNumber(ep, title: widget.media.title);
-        if (chapterNumber != null) {
-          unawaited(
-            TrackingSyncService.syncReadingProgress(
-              mediaId: widget.media.id,
-              chaptersRead: chapterNumber,
-              chapterKey: chapterKey(ep),
-              syncDuplicateNumbers: prefs?.autoMarkDuplicateChapters ?? true,
-              library: widget.library,
-              prefs: prefs,
-              anilistAuth: auth,
-            ),
-          );
-        }
-        if (prefs != null) {
-          unawaited(
-            _downloads.applyAutoDeleteAfterRead(
-              mediaId: widget.media.id,
-              readKey: chapterKey(ep),
-              orderedChapters: ordered,
-              library: widget.library,
-              prefs: prefs,
-            ),
-          );
-          if (prefs.downloadAheadCount > 0) {
-            final idx = ordered.indexWhere((c) => chapterKey(c) == chapterKey(ep));
-            final current = widget.library.stateFor(widget.media.id);
-            if (idx >= 0 && current != null) {
-              final ahead = ordered
-                  .skip(idx + 1)
-                  .take(prefs.downloadAheadCount)
-                  .toList();
-              unawaited(
-                _downloads.enqueueMultiple(
-                  entry: current,
-                  episodes: ahead,
-                  library: widget.library,
-                  prefs: prefs,
-                  pageLoader: _downloadPageLoader(prefs),
-                ),
-              );
+          final asc = _canonicalAscendingChapters();
+          var nextIdx = asc.indexWhere((c) {
+            final scanMatch = (c.scanlator ?? '').trim().toLowerCase() ==
+                nextScanlator.trim().toLowerCase();
+            final numVal = parseEpisodeNumber(c, title: widget.media.title);
+            if (prevLimit != null && numVal != null) {
+              return scanMatch && numVal > prevLimit + 1e-6;
             }
+            return scanMatch;
+          });
+          if (nextIdx < 0 && prevLimit != null) {
+            nextIdx = asc.indexWhere((c) {
+              final numVal = parseEpisodeNumber(c, title: widget.media.title);
+              return numVal != null && numVal > prevLimit + 1e-6;
+            });
           }
+          _openReader(asc[nextIdx >= 0 ? nextIdx : asc.length - 1]);
         }
       },
-    );
-    final openedEp = ctrl.currentChapter;
-    final openedNum = openedEp != null
-        ? parseEpisodeNumber(openedEp, title: widget.media.title)
-        : null;
-    unawaited(
-      HistoryService.shared.recordRead(
-        widget.media,
-        chapterLabel: openedEp?.name,
-        chapterNumber: openedNum,
-        incognito:
-            MangrinShellScope.maybeOf(context)?.prefs?.incognitoMode ?? false,
-      ),
     );
     ReaderScreen.open(
       context,
@@ -1214,6 +1179,26 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           }
 
           final rows = _buildRowsWithGaps(visible, hideGaps: hideGaps);
+          final unreadTotal = countUnreadChapters(
+            _chapters,
+            chaptersRead: chaptersReadCount,
+            chapterReadWatermark: chapterWatermark,
+            readKeys: readKeys,
+            unreadKeys: unreadKeys,
+            title: widget.media.title,
+          );
+          final readTotal = (_chapters.length - unreadTotal).clamp(0, _chapters.length);
+          final readFraction = _chapters.isEmpty
+              ? 0.0
+              : (readTotal / _chapters.length).clamp(0.0, 1.0);
+          final isDark = Theme.of(context).brightness == Brightness.dark;
+          final isDefaultTertiary = colors.tertiary.toARGB32() ==
+              MangrinColors.brandTertiary.toARGB32();
+          final headerBg = isDefaultTertiary
+              ? (isDark ? const Color(0xFF161614) : const Color(0xFFECEAE4))
+              : colors.tertiary;
+          final headerFg =
+              isDefaultTertiary ? colors.onBackground : colors.onTertiary;
 
           return Stack(
             children: [
@@ -1221,7 +1206,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                 children: [
                   CustomPaint(
                     painter: InvertedCapsulePainter(
-                      color: colors.tertiary,
+                      color: headerBg,
                       curveRadius: MangrinSpecs.compactHeaderCurveRadius,
                     ),
                     child: Padding(
@@ -1240,10 +1225,14 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             child: InkWell(
                               onTap: () => Navigator.of(context).pop(),
                               customBorder: const CircleBorder(),
-                              child: const SizedBox(
+                              child: SizedBox(
                                 width: 42,
                                 height: 42,
-                                child: Icon(Icons.arrow_back_rounded, size: 20),
+                                child: Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 20,
+                                  color: colors.onBackground,
+                                ),
                               ),
                             ),
                           ),
@@ -1256,7 +1245,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w800,
-                                color: colors.onBackground,
+                                color: headerFg,
                               ),
                             ),
                           ),
@@ -1267,7 +1256,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               label: Text('${_downloads.activeCount}'),
                               child: Icon(
                                 Icons.download_for_offline_rounded,
-                                color: colors.onBackground,
+                                color: headerFg,
                               ),
                             ),
                             onPressed: () => DownloadsQueueSheet.show(
@@ -1281,9 +1270,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                     ),
                   ),
 
-                  // Top snapped pill + Filter/Sort/Lang/Display bar
+                  // Top snapped pill + live progress summary
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                     child: Column(
                       children: [
                         SizedBox(
@@ -1306,12 +1295,12 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       prefs,
                                       anilistAuth,
                                     ),
-                                    child: const Tooltip(
+                                    child: Tooltip(
                                       message: 'Menu',
                                       child: Center(
                                         child: Icon(
                                           Icons.menu_rounded,
-                                          color: Colors.black,
+                                          color: colors.onSecondary,
                                           size: 24,
                                         ),
                                       ),
@@ -1345,19 +1334,21 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       );
                                       _openReader(ordered[idx]);
                                     },
-                                    child: const Center(
+                                    child: Center(
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(
+                                          const Icon(
                                             Icons.menu_book_rounded,
                                             color: Colors.white,
                                             size: 19,
                                           ),
-                                          SizedBox(width: 8),
+                                          const SizedBox(width: 8),
                                           Text(
-                                            'Read',
-                                            style: TextStyle(
+                                            readTotal > 0 && unreadTotal > 0
+                                                ? 'Continue'
+                                                : 'Read',
+                                            style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 15.5,
                                               fontWeight: FontWeight.w800,
@@ -1372,6 +1363,49 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             ],
                           ),
                         ),
+                        if (_chapters.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Text(
+                                unreadTotal == 0
+                                    ? 'All caught up'
+                                    : '$unreadTotal unread · ${_chapters.length} total',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.mutedInk,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (downloadedKeys.isNotEmpty)
+                                Text(
+                                  '${downloadedKeys.length} offline',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.secondaryInk,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(end: readFraction),
+                              duration: MangrinSpecs.normalAnim,
+                              curve: Curves.easeOutCubic,
+                              builder: (_, val, _) => LinearProgressIndicator(
+                                value: val,
+                                minHeight: 4,
+                                backgroundColor:
+                                    colors.tertiary.withValues(alpha: 0.18),
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1386,7 +1420,56 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             color: colors.primary,
                             onRefresh: () =>
                                 _refreshChapters(forceRefresh: true),
-                            child: ListView.separated(
+                            child: rows.isEmpty
+                                ? ListView(
+                                    physics:
+                                        const AlwaysScrollableScrollPhysics(
+                                      parent: BouncingScrollPhysics(),
+                                    ),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      24,
+                                      96,
+                                      24,
+                                      48,
+                                    ),
+                                    children: [
+                                      Icon(
+                                        Icons.filter_alt_off_rounded,
+                                        size: 40,
+                                        color: colors.tertiary
+                                            .withValues(alpha: 0.6),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        _filter == 'All'
+                                            ? 'No chapters found'
+                                            : 'No $_filter chapters',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: colors.onBackground,
+                                        ),
+                                      ),
+                                      if (_filter != 'All') ...[
+                                        const SizedBox(height: 10),
+                                        Center(
+                                          child: TextButton(
+                                            onPressed: () =>
+                                                setState(() => _filter = 'All'),
+                                            child: Text(
+                                              'Clear filter',
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                color: colors.primary,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  )
+                                : ListView.separated(
                               physics: const AlwaysScrollableScrollPhysics(
                                 parent: BouncingScrollPhysics(),
                               ),
@@ -1499,7 +1582,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                   : isBookmarked
                                       ? Icon(
                                           Icons.bookmark_rounded,
-                                          color: colors.secondary,
+                                          color: colors.secondaryInk,
                                         )
                                       : null,
                               title: Text(
@@ -1558,7 +1641,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     Icon(
                                       Icons.download_done_rounded,
                                       size: 18,
-                                      color: colors.secondary,
+                                      color: colors.secondaryInk,
                                     ),
                                   PopupMenuButton<String>(
                                     onSelected: (act) {

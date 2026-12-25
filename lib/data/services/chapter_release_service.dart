@@ -472,6 +472,12 @@ class ChapterReleaseService extends ChangeNotifier {
   /// actively being read on AniList.
   bool _matchesStatus(TrackedEntry entry, Set<ReadingStatus> statuses) {
     if (statuses.contains(entry.status)) return true;
+    // Respect explicit local terminal states even if an isolated tracker
+    // state in Specific mode is still marked Reading.
+    if (entry.status == ReadingStatus.completed ||
+        entry.status == ReadingStatus.dropped) {
+      return false;
+    }
     for (final state in entry.trackerStates.values) {
       if (statuses.contains(state.status)) return true;
     }

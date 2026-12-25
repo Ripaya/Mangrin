@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../core/utils/chapter_utils.dart';
 import '../../core/utils/network_error_utils.dart';
 import '../models/publishing_status.dart';
@@ -21,6 +23,58 @@ class TrackingSyncResult {
 /// and connected external services (e.g. AniList).
 class TrackingSyncService {
   const TrackingSyncService._();
+
+  static final Map<String, Future<void>> _perMediaQueue = {};
+
+  /// Serializes async read/sync mutations per [mediaId] so rapid chapter turns
+  /// and manual saves cannot race each other across network requests.
+  static Future<T> _runSerialized<T>(
+    String mediaId,
+    Future<T> Function() action,
+  ) {
+    final prev = _perMediaQueue[mediaId] ?? Future<void>.value();
+    final completer = Completer<T>();
+    final next = prev.catchError((_) {}).then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    _perMediaQueue[mediaId] = next;
+    next.whenComplete(() {
+      if (identical(_perMediaQueue[mediaId], next)) {
+        _perMediaQueue.remove(mediaId);
+      }
+    });
+    return completer.future;
+  }
+
+  static ({Set<String> read, Set<String> unread}) _mergeKeySets({
+    required Set<String> baseRead,
+    required Set<String> baseUnread,
+    required Set<String> editedRead,
+    required Set<String> editedUnread,
+    required Set<String> latestRead,
+    required Set<String> latestUnread,
+  }) {
+    final addedRead = editedRead.difference(baseRead);
+    final removedRead = baseRead.difference(editedRead);
+    final addedUnread = editedUnread.difference(baseUnread);
+    final removedUnread = baseUnread.difference(editedUnread);
+
+    final mergedRead = {...latestRead}
+      ..removeAll(removedRead)
+      ..addAll(addedRead);
+    final mergedUnread = {...latestUnread}
+      ..removeAll(removedUnread)
+      ..addAll(addedUnread);
+
+    // Explicit latest edits win over conflicting keys from the older snapshot.
+    mergedRead.removeAll(addedUnread);
+    mergedUnread.removeAll(addedRead);
+    return (read: mergedRead, unread: mergedUnread);
+  }
 
   static int? parseAniListMediaId(String mediaId) {
     if (mediaId.startsWith('anilist:')) {
@@ -224,6 +278,25 @@ class TrackingSyncService {
     required AppPreferencesRepository? prefs,
     required AniListAuthService? anilistAuth,
     String targetService = 'Local',
+  }) {
+    return _runSerialized(
+      entry.id,
+      () => _saveAndSyncEntryLocked(
+        entry: entry,
+        library: library,
+        prefs: prefs,
+        anilistAuth: anilistAuth,
+        targetService: targetService,
+      ),
+    );
+  }
+
+  static Future<TrackingSyncResult> _saveAndSyncEntryLocked({
+    required TrackedEntry entry,
+    required LibraryRepository library,
+    required AppPreferencesRepository? prefs,
+    required AniListAuthService? anilistAuth,
+    String targetService = 'Local',
   }) async {
     final mode = prefs?.trackingMode ?? TrackingMode.global;
     final exceptions = prefs?.specificExceptions ?? const <String>{};
@@ -234,7 +307,51 @@ class TrackingSyncService {
     // strictly locally and never synced to external tracking services.
     if (targetService != 'AniList' &&
         isInDefaultUntrackedCategory(entry, prefs)) {
-      await library.upsertEntry(entry);
+      var localEntry = _applyAutoComplete(entry, prefs);
+      final latest = library.stateFor(entry.id);
+      if (latest != null && latest.updatedAt != entry.updatedAt) {
+        final keys = _mergeKeySets(
+          baseRead: entry.readChapterKeys,
+          baseUnread: entry.unreadChapterKeys,
+          editedRead: localEntry.readChapterKeys,
+          editedUnread: localEntry.unreadChapterKeys,
+          latestRead: latest.readChapterKeys,
+          latestUnread: latest.unreadChapterKeys,
+        );
+        final latestAhead = latest.chaptersRead > localEntry.chaptersRead;
+        final mergedChaptersRead =
+            latestAhead ? latest.chaptersRead : localEntry.chaptersRead;
+        var mergedWatermark = localEntry.chapterReadWatermark ?? 0;
+        final latestWatermark = latest.chapterReadWatermark ?? 0;
+        if (latestWatermark > mergedWatermark) mergedWatermark = latestWatermark;
+        mergedWatermark = advanceChapterReadWatermark(
+          currentWatermark: mergedWatermark,
+          chaptersRead: mergedChaptersRead,
+          readKeys: keys.read,
+          unreadKeys: keys.unread,
+        );
+        localEntry = localEntry.copyWith(
+          status: latestAhead
+              ? _highestStatus(localEntry.status, latest.status)
+              : localEntry.status,
+          chaptersRead: mergedChaptersRead,
+          chapterReadWatermark:
+              mergedWatermark > 0 ? mergedWatermark : localEntry.chapterReadWatermark,
+          readChapterKeys: keys.read,
+          unreadChapterKeys: keys.unread,
+          downloadedChapterKeys: latest.downloadedChapterKeys,
+          bookmarkedChapterKeys: latest.bookmarkedChapterKeys,
+          preferredLanguage: latest.preferredLanguage,
+          preferredScanlator: latest.preferredScanlator,
+          stickToScanlator: latest.stickToScanlator,
+          matchedSourceId: latest.matchedSourceId,
+          matchedUrl: latest.matchedUrl,
+          matchedTitle: latest.matchedTitle,
+          matchedSlug: latest.matchedSlug,
+          perSeriesReaderSettings: latest.perSeriesReaderSettings,
+        );
+      }
+      await library.upsertEntry(localEntry);
       return const TrackingSyncResult(synced: true);
     }
 
@@ -270,7 +387,7 @@ class TrackingSyncService {
           isHidden: intendedState.isHidden,
         );
         if (result.synced) {
-          final saved = library.entryFor(entry.id) ?? next;
+          final saved = library.stateFor(entry.id) ?? next;
           await library.upsertEntry(
             saved.copyWith(
               trackerStates: {...saved.trackerStates, 'AniList': intendedState},
@@ -298,7 +415,7 @@ class TrackingSyncService {
           isHidden: entry.isHidden,
         );
         if (result.synced) {
-          final latest = library.entryFor(entry.id) ?? entry;
+          final latest = library.stateFor(entry.id) ?? entry;
           final localState = TrackerServiceState(
             service: 'AniList',
             status: latest.status,
@@ -379,7 +496,7 @@ class TrackingSyncService {
       }
     }
 
-    final latest = library.entryFor(entry.id);
+    final latest = library.stateFor(entry.id);
     if (latest != null && latest.updatedAt != entry.updatedAt) {
       // Merge concurrent local progress (e.g. reader chapter changes racing a
       // manual save) without regressing chaptersRead, watermark, keys, or
@@ -394,12 +511,16 @@ class TrackingSyncService {
       final mergedChaptersRead = latestAhead
           ? latest.chaptersRead
           : resolved.chaptersRead;
-      final mergedReadKeys = latest.readChapterKeys != entry.readChapterKeys
-          ? {...resolved.readChapterKeys, ...latest.readChapterKeys}
-          : resolved.readChapterKeys;
-      final mergedUnreadKeys = latest.unreadChapterKeys != entry.unreadChapterKeys
-          ? {...latest.unreadChapterKeys}
-          : resolved.unreadChapterKeys;
+      final keys = _mergeKeySets(
+        baseRead: entry.readChapterKeys,
+        baseUnread: entry.unreadChapterKeys,
+        editedRead: resolved.readChapterKeys,
+        editedUnread: resolved.unreadChapterKeys,
+        latestRead: latest.readChapterKeys,
+        latestUnread: latest.unreadChapterKeys,
+      );
+      final mergedReadKeys = keys.read;
+      final mergedUnreadKeys = keys.unread;
       var mergedWatermark = resolved.chapterReadWatermark ?? 0;
       final latestWatermark = latest.chapterReadWatermark ?? 0;
       if (preserveConcurrentProgress && latestWatermark > mergedWatermark) {
@@ -462,96 +583,97 @@ class TrackingSyncService {
     required LibraryRepository library,
     required AppPreferencesRepository? prefs,
     required AniListAuthService? anilistAuth,
-  }) async {
+  }) {
     if (!chaptersRead.isFinite || chaptersRead < 0) {
-      return const TrackingSyncResult();
+      return Future.value(const TrackingSyncResult());
     }
     // Incognito Mode pauses progress, lastReadAt, and external AniList sync.
     if (prefs?.incognitoMode == true) {
-      return const TrackingSyncResult();
+      return Future.value(const TrackingSyncResult());
     }
-    final existing = library.stateFor(mediaId);
-    if (existing == null) return const TrackingSyncResult();
+    return _runSerialized(mediaId, () async {
+      final existing = library.stateFor(mediaId);
+      if (existing == null) return const TrackingSyncResult();
 
-    final progressed = chaptersRead > existing.chaptersRead + 1e-9;
-    final key = chapterKey?.trim();
-    final hasKey = key != null && key.isNotEmpty;
-    final numKey = syncDuplicateNumbers
-        ? canonicalNumberKey(chaptersRead)
-        : null;
-    final marksNewReadKey =
-        (hasKey &&
-            (!existing.readChapterKeys.contains(key) ||
-                existing.unreadChapterKeys.contains(key))) ||
-        (numKey != null &&
-            (!existing.readChapterKeys.contains(numKey) ||
-                existing.unreadChapterKeys.contains(numKey)));
-    final promotesStatus =
-        existing.inStack &&
-        existing.status == ReadingStatus.planToRead &&
-        chaptersRead > 0;
+      final progressed = chaptersRead > existing.chaptersRead + 1e-9;
+      final key = chapterKey?.trim();
+      final hasKey = key != null && key.isNotEmpty;
+      final numKey = syncDuplicateNumbers
+          ? canonicalNumberKey(chaptersRead)
+          : null;
+      final marksNewReadKey =
+          (hasKey &&
+              (!existing.readChapterKeys.contains(key) ||
+                  existing.unreadChapterKeys.contains(key))) ||
+          (numKey != null &&
+              (!existing.readChapterKeys.contains(numKey) ||
+                  existing.unreadChapterKeys.contains(numKey)));
+      final promotesStatus =
+          existing.inStack &&
+          existing.status == ReadingStatus.planToRead &&
+          chaptersRead > 0;
 
-    final readKeys = {...existing.readChapterKeys};
-    final unreadKeys = {...existing.unreadChapterKeys};
-    if (hasKey) {
-      readKeys.add(key);
-      unreadKeys.remove(key);
-    }
-    if (numKey != null) {
-      readKeys.add(numKey);
-      unreadKeys.remove(numKey);
-    }
+      final readKeys = {...existing.readChapterKeys};
+      final unreadKeys = {...existing.unreadChapterKeys};
+      if (hasKey) {
+        readKeys.add(key);
+        unreadKeys.remove(key);
+      }
+      if (numKey != null) {
+        readKeys.add(numKey);
+        unreadKeys.remove(numKey);
+      }
 
-    final effectiveProgress = progressed ? chaptersRead : existing.chaptersRead;
-    // Advance the contiguous watermark using both the new chapter and any
-    // canonical read keys already tracked (across scanlators/sources). This
-    // repairs stale watermarks once a gap is filled and keeps cross-source
-    // read state consistent.
-    final prevWatermark =
-        existing.chapterReadWatermark ?? existing.chaptersRead;
-    final nextWatermark = advanceChapterReadWatermark(
-      currentWatermark: prevWatermark,
-      chaptersRead: effectiveProgress,
-      readKeys: readKeys,
-      unreadKeys: unreadKeys,
-    );
-    final watermarkChanged =
-        nextWatermark > (existing.chapterReadWatermark ?? 0) + 1e-9 ||
-        (existing.chapterReadWatermark == null && nextWatermark > 0);
+      final effectiveProgress = progressed ? chaptersRead : existing.chaptersRead;
+      // Advance the contiguous watermark using both the new chapter and any
+      // canonical read keys already tracked (across scanlators/sources). This
+      // repairs stale watermarks once a gap is filled and keeps cross-source
+      // read state consistent.
+      final prevWatermark = existing.chapterReadWatermark ?? 0.0;
+      final nextWatermark = advanceChapterReadWatermark(
+        currentWatermark: prevWatermark,
+        chaptersRead: effectiveProgress,
+        readKeys: readKeys,
+        unreadKeys: unreadKeys,
+      );
+      final watermarkChanged =
+          nextWatermark > (existing.chapterReadWatermark ?? 0) + 1e-9 ||
+          (existing.chapterReadWatermark == null && nextWatermark > 0);
 
-    if (!progressed &&
-        !marksNewReadKey &&
-        !promotesStatus &&
-        !watermarkChanged) {
-      return const TrackingSyncResult();
-    }
+      if (!progressed &&
+          !marksNewReadKey &&
+          !promotesStatus &&
+          !watermarkChanged) {
+        return const TrackingSyncResult();
+      }
 
-    final updated = existing.copyWith(
-      chaptersRead: effectiveProgress,
-      chapterReadWatermark: nextWatermark,
-      status: promotesStatus ? ReadingStatus.reading : existing.status,
-      readChapterKeys: readKeys,
-      unreadChapterKeys: unreadKeys,
-      lastReadAt: DateTime.now(),
-    );
+      final updated = existing.copyWith(
+        chaptersRead: effectiveProgress,
+        chapterReadWatermark: nextWatermark,
+        status: promotesStatus ? ReadingStatus.reading : existing.status,
+        readChapterKeys: readKeys,
+        unreadChapterKeys: unreadKeys,
+        lastReadAt: DateTime.now(),
+      );
 
-    // Non-Stack entries stay strictly local and never sync to AniList.
-    if (!existing.inStack) {
-      await library.upsertControlState(updated);
-      return const TrackingSyncResult();
-    }
+      // Non-Stack entries stay strictly local and never sync to AniList.
+      if (!existing.inStack) {
+        await library.upsertControlState(updated);
+        return const TrackingSyncResult();
+      }
 
-    if (!progressed && !promotesStatus) {
-      await library.upsertEntry(updated);
-      return const TrackingSyncResult();
-    }
-    return saveAndSyncEntry(
-      entry: updated,
-      library: library,
-      prefs: prefs,
-      anilistAuth: anilistAuth,
-      targetService: 'Local',
-    );
+      if (!progressed && !promotesStatus) {
+        await library.upsertEntry(updated);
+        return const TrackingSyncResult();
+      }
+      return _saveAndSyncEntryLocked(
+        entry: updated,
+        library: library,
+        prefs: prefs,
+        anilistAuth: anilistAuth,
+        targetService: 'Local',
+      );
+    });
   }
 
   /// Removes an entry locally and keeps local state consistent.

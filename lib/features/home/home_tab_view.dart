@@ -69,10 +69,14 @@ class _HomeTabViewState extends State<HomeTabView> {
     if (widget.library.entries.isEmpty || fetchedItems.isEmpty) return;
     final byId = {for (final item in fetchedItems) item.id: item};
     final newEvents = <MediaUpdateEvent>[];
+    final toSyncMeta = <MediaItem>[];
     for (final entry in widget.library.entries) {
       final latest = byId[entry.media.id];
       if (latest == null) continue;
       final diffs = MediaUpdateEvent.diff(entry.media, latest);
+      if (diffs.isNotEmpty) {
+        toSyncMeta.add(latest);
+      }
       for (final d in diffs) {
         final exists = _updateEvents.any(
           (e) => e.mediaId == d.mediaId && e.message == d.message,
@@ -82,6 +86,11 @@ class _HomeTabViewState extends State<HomeTabView> {
           newEvents.add(d);
         }
       }
+    }
+    // Persist the updated AniList snapshot silently (without bumping updatedAt)
+    // so the same diff alert does not re-fire every 36 hours.
+    for (final latest in toSyncMeta) {
+      unawaited(widget.library.updateMediaMetadata(latest));
     }
     if (newEvents.isNotEmpty) {
       unawaited(_persistUpdateEvents());
@@ -102,8 +111,8 @@ class _HomeTabViewState extends State<HomeTabView> {
       if (raw == null || raw.isEmpty) return;
       final now = DateTime.now();
       final list = (jsonDecode(raw) as List<dynamic>)
-          .whereType<Map<String, dynamic>>()
-          .map(MediaUpdateEvent.fromJson)
+          .whereType<Map>()
+          .map((m) => MediaUpdateEvent.fromJson(Map<String, dynamic>.from(m)))
           .where(
             (e) => now.difference(e.detectedAt) <= const Duration(hours: 36),
           )
@@ -299,7 +308,9 @@ class _HomeTabViewState extends State<HomeTabView> {
         }
         if (q.isEmpty) return true;
         return item.title.toLowerCase().contains(q) ||
-            (item.subtitle?.toLowerCase().contains(q) ?? false);
+            (item.subtitle?.toLowerCase().contains(q) ?? false) ||
+            item.synonyms.any((s) => s.toLowerCase().contains(q)) ||
+            item.genres.any((g) => g.toLowerCase().contains(q));
       }).toList();
       if (sortOption == 'Score') {
         fallback.sort(

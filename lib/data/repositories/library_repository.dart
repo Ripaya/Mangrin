@@ -9,13 +9,20 @@ import '../models/media_item.dart';
 import '../models/publishing_status.dart';
 import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
+import '../services/chapter_download_service.dart';
 import '../services/stack_content_cache.dart';
 
 /// Local-first reading tracker repository persisted via SharedPreferences.
 class LibraryRepository extends ChangeNotifier {
-  LibraryRepository({this._prefs});
+  LibraryRepository({
+    this._prefs,
+    this._onRemoveDownloads,
+  });
 
   SharedPreferences? _prefs;
+  final Future<void> Function(String mediaId)? _onRemoveDownloads;
+  Future<void>? _persistInFlight;
+  bool _persistDirty = false;
   List<TrackedEntry> _entries = [];
   List<String> _customCategories = [];
   ThemeMode _themeMode = ThemeMode.system;
@@ -253,9 +260,12 @@ class LibraryRepository extends ChangeNotifier {
     double? latestChapterNumber,
   }) async {
     final existing = stateFor(media.id) ?? await ensureState(media);
-    final nextMedia = confirmedChapterCount != null &&
-            confirmedChapterCount > 0 &&
-            confirmedChapterCount != existing.media.totalChapters
+    final hasAuthoritativeTotal =
+        existing.media.totalChapters != null &&
+        existing.media.totalChapters! > 0;
+    final nextMedia = !hasAuthoritativeTotal &&
+            confirmedChapterCount != null &&
+            confirmedChapterCount > 0
         ? existing.media.copyWith(totalChapters: confirmedChapterCount)
         : existing.media;
     final hasMatchId =
@@ -349,6 +359,7 @@ class LibraryRepository extends ChangeNotifier {
 
     final updated = existing.copyWith(
       chaptersRead: nextChapter,
+      chapterReadWatermark: nextChapter,
       status: nextStatus,
       updatedAt: DateTime.now(),
     );
@@ -356,11 +367,31 @@ class LibraryRepository extends ChangeNotifier {
     return updated;
   }
 
+  /// Inserts or replaces multiple entries in a single notification and disk
+  /// write, avoiding write amplification during bulk imports.
+  Future<void> upsertBatch(List<TrackedEntry> entries) async {
+    if (entries.isEmpty) return;
+    final now = DateTime.now();
+    final byId = <String, TrackedEntry>{
+      for (final e in _entries) e.id: e,
+    };
+    for (final entry in entries) {
+      byId[entry.id] = entry.copyWith(updatedAt: now);
+    }
+    _entries = byId.values.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    notifyListeners();
+    await _persistLibrary();
+  }
+
   Future<void> removeEntry(String mediaId) async {
     _entries = _entries.where((e) => e.id != mediaId).toList();
     notifyListeners();
     await _persistLibrary();
     await StackContentCache.shared.remove(mediaId);
+    final cleanup =
+        _onRemoveDownloads ?? ChapterDownloadService.shared.deleteDownloadsForMedia;
+    await cleanup(mediaId);
   }
 
   /// Removes [mediaId] from the Stack while optionally preserving its local
@@ -375,7 +406,9 @@ class LibraryRepository extends ChangeNotifier {
       await removeEntry(mediaId);
       return;
     }
-    final hasState = existing.readChapterKeys.isNotEmpty ||
+    final hasState = existing.chaptersRead > 0 ||
+        (existing.chapterReadWatermark ?? 0) > 0 ||
+        existing.readChapterKeys.isNotEmpty ||
         existing.unreadChapterKeys.isNotEmpty ||
         existing.downloadedChapterKeys.isNotEmpty ||
         existing.bookmarkedChapterKeys.isNotEmpty ||
@@ -443,12 +476,57 @@ class LibraryRepository extends ChangeNotifier {
     await _persistLibrary();
   }
 
+  /// Silently refreshes stored metadata for [latest] without bumping
+  /// `updatedAt` so Stack sort order does not churn while stale AniList diff
+  /// alerts never repeat every 36 hours.
+  Future<void> updateMediaMetadata(MediaItem latest) async {
+    final idx = _entries.indexWhere((e) => e.id == latest.id);
+    if (idx < 0) return;
+    final current = _entries[idx];
+    final prev = current.media;
+    final merged = prev.copyWith(
+      title: latest.title.trim().isNotEmpty ? latest.title : prev.title,
+      subtitle: latest.subtitle ?? prev.subtitle,
+      idMal: latest.idMal ?? prev.idMal,
+      synonyms: latest.synonyms.isNotEmpty ? latest.synonyms : prev.synonyms,
+      format: latest.format,
+      publishingStatus: latest.publishingStatus,
+      totalChapters: latest.totalChapters ?? prev.totalChapters,
+      coverUrl: latest.coverUrl ?? prev.coverUrl,
+      bannerUrl: latest.bannerUrl ?? prev.bannerUrl,
+      coverColorHex: latest.coverColorHex ?? prev.coverColorHex,
+      genres: latest.genres.isNotEmpty ? latest.genres : prev.genres,
+      tags: latest.tags.isNotEmpty ? latest.tags : prev.tags,
+      staff: latest.staff.isNotEmpty ? latest.staff : prev.staff,
+      externalLinks: latest.externalLinks.isNotEmpty
+          ? latest.externalLinks
+          : prev.externalLinks,
+      averageScore: latest.averageScore ?? prev.averageScore,
+      synopsis: latest.synopsis ?? prev.synopsis,
+      siteUrl: latest.siteUrl ?? prev.siteUrl,
+    );
+    final changed =
+        prev.title != merged.title ||
+        prev.publishingStatus != merged.publishingStatus ||
+        prev.totalChapters != merged.totalChapters ||
+        prev.format != merged.format ||
+        prev.averageScore != merged.averageScore ||
+        prev.coverUrl != merged.coverUrl ||
+        prev.bannerUrl != merged.bannerUrl;
+    if (!changed) return;
+    final copy = [..._entries];
+    copy[idx] = current.copyWith(media: merged);
+    _entries = copy;
+    notifyListeners();
+    await _persistLibrary();
+  }
+
   Future<void> bulkChangeCategory(Set<String> mediaIds, String category) async {
     if (mediaIds.isEmpty) return;
     await addCustomCategory(category);
     final now = DateTime.now();
     _entries = _entries.map((entry) {
-      if (!mediaIds.contains(entry.id)) return entry;
+      if (!entry.inStack || !mediaIds.contains(entry.id)) return entry;
       final next = entry.customTags.contains(category)
           ? entry.customTags
           : [...entry.customTags, category];
@@ -465,7 +543,7 @@ class LibraryRepository extends ChangeNotifier {
     if (mediaIds.isEmpty) return;
     final now = DateTime.now();
     _entries = _entries.map((entry) {
-      if (!mediaIds.contains(entry.id)) return entry;
+      if (!entry.inStack || !mediaIds.contains(entry.id)) return entry;
       return entry.copyWith(status: status, updatedAt: now);
     }).toList();
     notifyListeners();
@@ -474,11 +552,19 @@ class LibraryRepository extends ChangeNotifier {
 
   Future<void> bulkRemove(Set<String> mediaIds) async {
     if (mediaIds.isEmpty) return;
-    _entries = _entries.where((e) => !mediaIds.contains(e.id)).toList();
+    final removedCacheIds = <String>[];
+    _entries = _entries.where((e) {
+      if (!e.inStack || !mediaIds.contains(e.id)) return true;
+      removedCacheIds.add(e.id);
+      return false;
+    }).toList();
     notifyListeners();
     await _persistLibrary();
-    for (final id in mediaIds) {
+    final cleanup =
+        _onRemoveDownloads ?? ChapterDownloadService.shared.deleteDownloadsForMedia;
+    for (final id in removedCacheIds) {
       await StackContentCache.shared.remove(id);
+      await cleanup(id);
     }
   }
 
@@ -516,8 +602,10 @@ class LibraryRepository extends ChangeNotifier {
         ),
         status: ReadingStatus.reading,
         chaptersRead: 1132,
+        chapterReadWatermark: 1132,
         rating: 9.5,
         customTags: const ['Weekly'],
+        addedAt: now.subtract(const Duration(hours: 2)),
         updatedAt: now.subtract(const Duration(hours: 2)),
       ),
       TrackedEntry(
@@ -535,8 +623,10 @@ class LibraryRepository extends ChangeNotifier {
         ),
         status: ReadingStatus.completed,
         chaptersRead: 200,
+        chapterReadWatermark: 200,
         rating: 8.5,
         customTags: const ['Action'],
+        addedAt: now.subtract(const Duration(days: 1)),
         updatedAt: now.subtract(const Duration(days: 1)),
       ),
       TrackedEntry(
@@ -552,8 +642,10 @@ class LibraryRepository extends ChangeNotifier {
         ),
         status: ReadingStatus.onHold,
         chaptersRead: 145,
+        chapterReadWatermark: 145,
         notes: 'Webtoon Originals edition',
         customTags: const ['Sunday'],
+        addedAt: now.subtract(const Duration(days: 2)),
         updatedAt: now.subtract(const Duration(days: 2)),
       ),
       TrackedEntry(
@@ -569,7 +661,9 @@ class LibraryRepository extends ChangeNotifier {
         ),
         status: ReadingStatus.planToRead,
         chaptersRead: 0,
+        chapterReadWatermark: 0,
         customTags: const ['Backlog'],
+        addedAt: now.subtract(const Duration(days: 3)),
         updatedAt: now.subtract(const Duration(days: 3)),
       ),
     ];
@@ -591,9 +685,27 @@ class LibraryRepository extends ChangeNotifier {
   }
 
   Future<void> _persistLibrary() async {
-    _prefs ??= await SharedPreferences.getInstance();
-    final encoded = jsonEncode(_entries.map((e) => e.toJson()).toList());
-    await _prefs!.setString(AppConstants.libraryStorageKey, encoded);
+    if (_persistInFlight != null) {
+      _persistDirty = true;
+      await _persistInFlight;
+      return;
+    }
+    Future<void> drain() async {
+      _prefs ??= await SharedPreferences.getInstance();
+      do {
+        _persistDirty = false;
+        final encoded = jsonEncode(_entries.map((e) => e.toJson()).toList());
+        await _prefs!.setString(AppConstants.libraryStorageKey, encoded);
+      } while (_persistDirty);
+    }
+
+    final future = drain();
+    _persistInFlight = future;
+    try {
+      await future;
+    } finally {
+      _persistInFlight = null;
+    }
   }
 
   Future<void> _persistTheme() async {

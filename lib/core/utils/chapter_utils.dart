@@ -70,6 +70,30 @@ String formatChapterValue(double? value) => formatChapterNumber(value);
 String chapterKey(DEpisode episode) =>
     episode.url ?? episode.name ?? episode.episodeNumber;
 
+/// Returns a new list of [chapters] sorted in canonical ascending order
+/// (`old → new`). Unparseable chapters (`null`) are placed at the end in their
+/// original relative order instead of being treated as chapter `0`.
+List<DEpisode> sortChaptersAscending(
+  List<DEpisode> chapters, {
+  String? title,
+}) {
+  if (chapters.length <= 1) return List<DEpisode>.from(chapters);
+  final indexed = <({int index, double? num, DEpisode ep})>[
+    for (var i = 0; i < chapters.length; i++)
+      (index: i, num: parseEpisodeNumber(chapters[i], title: title), ep: chapters[i]),
+  ];
+  indexed.sort((a, b) {
+    final na = a.num;
+    final nb = b.num;
+    if (na == null && nb == null) return a.index.compareTo(b.index);
+    if (na == null) return 1;
+    if (nb == null) return -1;
+    final cmp = na.compareTo(nb);
+    return cmp != 0 ? cmp : a.index.compareTo(b.index);
+  });
+  return [for (final item in indexed) item.ep];
+}
+
 /// Returns chapters in canonical ascending order up to and including the
 /// highest-ranked chapter present in [selectedKeys].
 ///
@@ -118,24 +142,66 @@ final _canonicalReadKeyPattern = RegExp(r'^ch:(\d+(?:\.\d+)?)$');
 /// canonical `ch:<num>` read keys. It stops at the first gap and skips any
 /// chapter explicitly marked unread, so out-of-order reads never falsely mark
 /// earlier chapters as read.
+///
+/// When [availableNumbers] is supplied (from the loaded chapter list), gap
+/// detection uses the actual chapters present rather than assuming a fixed
+/// `1.0` step — so missing chapters (e.g. Ch 12 → Ch 14) do not freeze the
+/// watermark, and unread decimals (e.g. Ch 12.5) are not silently skipped.
 double advanceChapterReadWatermark({
   required double currentWatermark,
   required double chaptersRead,
   required Set<String> readKeys,
   required Set<String> unreadKeys,
+  List<double>? availableNumbers,
 }) {
   var watermark = currentWatermark.isFinite && currentWatermark > 0
       ? currentWatermark
       : 0.0;
-  if (chaptersRead.isFinite &&
-      chaptersRead > watermark + 1e-9 &&
-      chaptersRead <= watermark + 1.0 + 1e-9) {
-    watermark = chaptersRead;
-  }
-
   final unreadCanonical = <String>{
     for (final raw in unreadKeys) raw.trim().toLowerCase(),
   };
+  final readCanonical = <String>{
+    for (final raw in readKeys) raw.trim().toLowerCase(),
+  };
+  final unreadNumbers = <double>[];
+  for (final raw in unreadCanonical) {
+    final match = _canonicalReadKeyPattern.firstMatch(raw);
+    if (match == null) continue;
+    final val = double.tryParse(match.group(1)!);
+    if (val != null && val.isFinite) unreadNumbers.add(val);
+  }
+  bool hasUnreadBetween(double from, double to) {
+    for (final u in unreadNumbers) {
+      if (u > from + 1e-9 && u <= to + 1e-9) return true;
+    }
+    return false;
+  }
+
+  if (availableNumbers != null && availableNumbers.isNotEmpty) {
+    final sortedAvailable = availableNumbers
+        .where((n) => n.isFinite && n > 0)
+        .toList()
+      ..sort();
+    for (final value in sortedAvailable) {
+      if (value <= watermark + 1e-9) continue;
+      final canonical = 'ch:${formatChapterNumber(value)}';
+      if (unreadCanonical.contains(canonical)) break;
+      final isRead =
+          readCanonical.contains(canonical) || value <= chaptersRead + 1e-9;
+      if (!isRead) break;
+      watermark = value;
+    }
+    return watermark;
+  }
+
+  if (chaptersRead.isFinite &&
+      chaptersRead > watermark + 1e-9 &&
+      chaptersRead <= watermark + 1.0 + 1e-9) {
+    if (!hasUnreadBetween(watermark, chaptersRead)) {
+      watermark = chaptersRead;
+    }
+  }
+
   final candidates = <double>[];
   for (final raw in readKeys) {
     final match = _canonicalReadKeyPattern.firstMatch(raw.trim().toLowerCase());
@@ -150,11 +216,26 @@ double advanceChapterReadWatermark({
   candidates.sort();
   for (final value in candidates) {
     if (value > watermark + 1.0 + 1e-9) break;
-    final canonical = 'ch:${formatChapterNumber(value)}';
-    if (unreadCanonical.contains(canonical)) continue;
+    if (hasUnreadBetween(watermark, value)) break;
     watermark = value;
   }
   return watermark;
+}
+
+/// Computes the displayed unread count for a tracked entry consistently across
+/// Stack filters, sorting, cards, and list rows.
+int computeUnreadCount({
+  int? totalChapters,
+  required double chaptersRead,
+  double? chapterReadWatermark,
+  int? explicitUnreadCount,
+}) {
+  if (explicitUnreadCount != null) return explicitUnreadCount;
+  if (totalChapters != null && totalChapters > 0) {
+    final baseline = chapterReadWatermark ?? chaptersRead;
+    return (totalChapters - baseline).round().clamp(0, 99999);
+  }
+  return 0;
 }
 
 /// Returns a human-readable upload/added date label for [rawDate], supporting

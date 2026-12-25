@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
@@ -16,11 +17,9 @@ import '../../data/repositories/library_repository.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/stack_content_cache.dart';
-import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
-import '../reader/models/reader_settings.dart';
-import '../reader/reader_controller.dart';
 import '../reader/reader_screen.dart';
+import '../reader/services/reading_session_launcher.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_image.dart';
@@ -285,21 +284,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         final currentState =
             widget.library.stateFor(widget.media.id) ?? state;
         // Canonical ascending order so Prev/Next arrows always match direction.
-        final ordered = [...chapters]..sort((a, b) {
-            final na = parseEpisodeNumber(a, title: confirmedMedia.title) ?? 0;
-            final nb = parseEpisodeNumber(b, title: confirmedMedia.title) ?? 0;
-            return na.compareTo(nb);
-          });
-        final baseSettings = prefs?.readerSettings ?? const ReaderSettings();
-        final effectiveSettings = currentState?.perSeriesReaderSettings != null
-            ? ReaderSettings.fromJson(
-                currentState!.perSeriesReaderSettings,
-                fallback: baseSettings,
-              )
-            : baseSettings;
-        final ctrl = ReaderController(
+        final ordered = sortChaptersAscending(
+          chapters,
+          title: confirmedMedia.title,
+        );
+        final ctrl = ReadingSessionLauncher.buildController(
+          media: confirmedMedia,
           source: matchedSource,
-          chapters: ordered,
+          orderedChapters: ordered,
           initialChapterIndex: nextUnreadChapterIndex(
             ordered,
             currentState?.chaptersRead ?? 0,
@@ -308,12 +300,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             unreadKeys: currentState?.unreadChapterKeys ?? const {},
             title: confirmedMedia.title,
           ),
-          initialSettings: effectiveSettings,
-          hasSeriesOverride: currentState?.perSeriesReaderSettings != null,
-          mediaId: confirmedMedia.id,
-          mediaTitle: confirmedMedia.title,
           library: widget.library,
           prefs: prefs,
+          anilistAuth: scope?.anilistAuth,
           pageLoader: (episode) => MahomiService.shared.getChapterPages(
             episode,
             prefs: prefs,
@@ -342,41 +331,15 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             }
             if (mounted) {
               _navigatingToChapters = false;
-              Navigator.of(context).pop();
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
               await _triggerLoadChapters(
                 openReaderDirectly: true,
                 overrideStickToScanlator: false,
               );
             }
           },
-          onChapterChanged: (ep) {
-            final chapterNumber =
-                parseEpisodeNumber(ep, title: confirmedMedia.title);
-            if (chapterNumber == null) return;
-            unawaited(
-              TrackingSyncService.syncReadingProgress(
-                mediaId: confirmedMedia.id,
-                chaptersRead: chapterNumber,
-                chapterKey: chapterKey(ep),
-                syncDuplicateNumbers: prefs?.autoMarkDuplicateChapters ?? true,
-                library: widget.library,
-                prefs: prefs,
-                anilistAuth: scope?.anilistAuth,
-              ),
-            );
-          },
-        );
-        final openedEp = ctrl.currentChapter;
-        final openedNum = openedEp != null
-            ? parseEpisodeNumber(openedEp, title: confirmedMedia.title)
-            : null;
-        unawaited(
-          HistoryService.shared.recordRead(
-            confirmedMedia,
-            chapterLabel: openedEp?.name,
-            chapterNumber: openedNum,
-            incognito: prefs?.incognitoMode ?? false,
-          ),
         );
         try {
           await ReaderScreen.open(
@@ -554,10 +517,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   Future<void> _openManualMatchPicker({bool openReaderDirectly = false}) async {
     final queryCtrl = TextEditingController(text: widget.media.title);
     var loading = true;
+    var started = false;
+    var sheetOpen = true;
     var candidates = <MahomiSearchCandidate>[];
     String? err;
 
     Future<void> search(StateSetter setModalState) async {
+      if (!sheetOpen) return;
       setModalState(() {
         loading = true;
         err = null;
@@ -567,11 +533,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           widget.media,
           customQuery: queryCtrl.text.trim(),
         );
+        if (!sheetOpen) return;
         setModalState(() {
           candidates = list;
           loading = false;
         });
       } catch (e) {
+        if (!sheetOpen) return;
         setModalState(() {
           err = mahomiErrorMessage(e);
           loading = false;
@@ -585,9 +553,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
-          if (loading && candidates.isEmpty && err == null) {
+          if (!started) {
+            started = true;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              search(setModalState);
+              if (sheetOpen) search(setModalState);
             });
           }
           return Padding(
@@ -664,6 +633,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         },
       ),
     );
+    sheetOpen = false;
     queryCtrl.dispose();
     if (chosen == null || !mounted) return;
     await _triggerLoadChapters(
@@ -917,9 +887,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final media = widget.media;
     final topPad = MediaQuery.paddingOf(context).top;
-    final hasBanner = media.bannerUrl != null && media.bannerUrl!.isNotEmpty;
     final dominant = _resolveDominantColor(colors);
 
     return Scaffold(
@@ -927,7 +895,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       body: ListenableBuilder(
         listenable: widget.library,
         builder: (context, _) {
-          final tracked = widget.library.entryFor(media.id);
+          final state = widget.library.stateFor(widget.media.id);
+          final media = state?.media ?? widget.media;
+          final tracked = state?.inStack == true ? state : null;
+          final hasBanner = media.bannerUrl != null && media.bannerUrl!.isNotEmpty;
           final synopsisText = TextUtils.cleanHtmlText(media.synopsis ?? '');
           final isLongDesc = synopsisText.length > 170;
 
@@ -983,6 +954,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                   SliverToBoxAdapter(
                     child: _PosterAndCoverHero(
                       media: media,
+                      customCoverPath: state?.customCoverPath,
                       hasBanner: hasBanner,
                       dominantColor: dominant,
                       topPad: topPad,
@@ -1141,6 +1113,40 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           ),
                         ),
                         const SizedBox(height: 16),
+                        if (tracked != null &&
+                            tracked.progressFraction != null) ...[
+                          const SizedBox(height: 12),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(
+                                end: tracked.progressFraction!,
+                              ),
+                              duration: MangrinSpecs.normalAnim,
+                              curve: Curves.easeOutCubic,
+                              builder: (_, val, _) => LinearProgressIndicator(
+                                value: val,
+                                minHeight: 5,
+                                backgroundColor:
+                                    colors.tertiary.withValues(alpha: 0.18),
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              '${formatChapterNumber(tracked.chaptersRead)} / ${media.totalChapters} read',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: colors.mutedInk,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         // Rating, Status & Chapter Count side by side
                         Row(
                           children: [
@@ -1480,10 +1486,12 @@ class _PosterAndCoverHero extends StatelessWidget {
     required this.hasBanner,
     required this.dominantColor,
     required this.topPad,
+    this.customCoverPath,
     this.trailerEnabled = false,
   });
 
   final MediaItem media;
+  final String? customCoverPath;
   final bool hasBanner;
   final Color dominantColor;
   final double topPad;
@@ -1628,11 +1636,22 @@ class _PosterAndCoverHero extends StatelessWidget {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(19.5),
-                child: MangrinNetworkImage(
-                  url: media.coverUrl,
-                  fit: BoxFit.cover,
-                  fallbackColor: dominantColor.withValues(alpha: 0.35),
-                ),
+                child: (customCoverPath != null &&
+                        customCoverPath!.trim().isNotEmpty)
+                    ? Image.file(
+                        File(customCoverPath!),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => MangrinNetworkImage(
+                          url: media.coverUrl,
+                          fit: BoxFit.cover,
+                          fallbackColor: dominantColor.withValues(alpha: 0.35),
+                        ),
+                      )
+                    : MangrinNetworkImage(
+                        url: media.coverUrl,
+                        fit: BoxFit.cover,
+                        fallbackColor: dominantColor.withValues(alpha: 0.35),
+                      ),
               ),
             ),
           ),
@@ -1685,10 +1704,18 @@ class _ContentMorphHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDefaultTertiary =
+        colors.tertiary.toARGB32() == MangrinColors.brandTertiary.toARGB32();
+    final headerBg = isDefaultTertiary
+        ? (isDark ? const Color(0xFF161614) : const Color(0xFFECEAE4))
+        : colors.tertiary;
+    final headerFg =
+        isDefaultTertiary ? colors.onBackground : colors.onTertiary;
     const curveRadius = 24.0;
     return CustomPaint(
       painter: InvertedCapsulePainter(
-        color: colors.tertiary,
+        color: headerBg,
         curveRadius: curveRadius,
       ),
       child: Padding(
@@ -1703,7 +1730,7 @@ class _ContentMorphHeader extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: colors.onBackground,
+                  color: headerFg,
                 ),
               ),
             ),
@@ -1839,12 +1866,12 @@ class _SnappedActionPill extends StatelessWidget {
                   topRight: Radius.circular(9),
                   bottomRight: Radius.circular(9),
                 ),
-                child: const Tooltip(
+                child: Tooltip(
                   message: 'Menu',
                   child: Center(
                     child: Icon(
                       Icons.menu_rounded,
-                      color: Colors.black,
+                      color: colors.onSecondary,
                       size: 24,
                     ),
                   ),

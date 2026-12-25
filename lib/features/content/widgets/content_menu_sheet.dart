@@ -470,12 +470,13 @@ class _ContentMenuSheetState extends State<ContentMenuSheet> {
     setState(() => _applyingSource = true);
     try {
       final record = await _ensureControlRecord();
+      final prevSourceId = _extractRawSourceId(record.sourceExtensionId);
       final effectiveSourceId = manualMatch?.sourceId ?? _selectedSourceId;
       final sourceExtId = effectiveSourceId != null
           ? 'mahomi:$effectiveSourceId'
           : null;
       final sourceChanged =
-          effectiveSourceId != _selectedSourceId && manualMatch == null;
+          effectiveSourceId != prevSourceId && manualMatch == null;
       final shouldClearMatch = clearManualMatch || sourceChanged;
       final updated = record.copyWith(
         sourceExtensionId: sourceExtId,
@@ -1349,7 +1350,7 @@ class _ContentMenuSheetState extends State<ContentMenuSheet> {
                   onPressed: _addToStack,
                   style: FilledButton.styleFrom(
                     backgroundColor: colors.secondary,
-                    foregroundColor: Colors.black,
+                    foregroundColor: colors.onSecondary,
                     shape: const StadiumBorder(),
                   ),
                   icon: const Icon(Icons.add_rounded, size: 18),
@@ -1661,7 +1662,7 @@ class _ContentMenuSheetState extends State<ContentMenuSheet> {
           ),
           child: Row(
             children: [
-              Icon(Icons.download_done_rounded, color: colors.secondary),
+              Icon(Icons.download_done_rounded, color: colors.secondaryInk),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -1976,7 +1977,7 @@ class _ContentMenuSheetState extends State<ContentMenuSheet> {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: active ? Colors.black : colors.onBackground,
+                    color: active ? colors.onSecondary : colors.onBackground,
                   ),
                 ),
               ),
@@ -2132,7 +2133,7 @@ class _PresetButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final bg = highlight ? colors.secondary : colors.surfaceElevated;
-    final fg = highlight ? Colors.black : colors.onBackground;
+    final fg = highlight ? colors.onSecondary : colors.onBackground;
     return Material(
       color: bg,
       borderRadius: BorderRadius.circular(16),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
+import '../../core/utils/text_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
@@ -213,12 +214,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   String _relativeTime(DateTime time) {
     final diff = DateTime.now().difference(time);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
-    if (diff.inDays < 1) return '${diff.inHours}h ago';
-    if (diff.inDays == 1) return 'Yesterday';
-    if (diff.inDays < 7) return '${diff.inDays}d ago';
-    return '${time.year}-${time.month.toString().padLeft(2, '0')}-${time.day.toString().padLeft(2, '0')}';
+    if (!diff.isNegative && diff.inDays == 1) return 'Yesterday';
+    final formatted = TextUtils.formatRelativeTime(time);
+    return formatted.isEmpty ? 'Just now' : formatted;
   }
 
   @override
@@ -323,7 +321,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             HistoryEventType.visited => colors.tertiary,
                           };
 
-                          return Material(
+                          return AnimatedScale(
+                            scale: selected ? 0.98 : 1.0,
+                            duration: MangrinSpecs.fastAnim,
+                            curve: Curves.easeOutCubic,
+                            child: Material(
                             color: selected
                                 ? colors.primary.withValues(alpha: 0.14)
                                 : colors.surfaceElevated,
@@ -395,7 +397,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                     color: entry.type ==
                                                             HistoryEventType
                                                                 .tracked
-                                                        ? colors.onBackground
+                                                        ? colors.secondaryInk
                                                         : badgeColor,
                                                   ),
                                                 ),
@@ -442,6 +444,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 ),
                               ),
                             ),
+                          ),
                           );
                         },
                       ),
