@@ -17,6 +17,7 @@ import '../models/tracked_entry.dart';
 import '../repositories/app_preferences_repository.dart';
 import '../repositories/library_repository.dart';
 import 'mahomi_service.dart';
+import 'update_events_service.dart';
 
 /// Loads chapter lists for a title using the same preference-aware Mahomi path
 /// as the reader. Injectable for deterministic tests.
@@ -427,6 +428,9 @@ class ChapterReleaseService extends ChangeNotifier {
       }
 
       if (alerts.isNotEmpty) {
+        try {
+          await UpdateEventsService.shared.recordChapterReleases(alerts);
+        } catch (_) {}
         try {
           await _notifier(alerts);
         } catch (_) {}

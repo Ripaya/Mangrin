@@ -35,9 +35,15 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
 
+    companion object {
+        const val EXTRA_NOTIFICATION_PAYLOAD = "mangrin_notification_payload"
+    }
+
     private var volumeKeysEnabled = false
     private var volumeEventSink: EventChannel.EventSink? = null
     private var downloadActionSink: EventChannel.EventSink? = null
+    private var notificationTapSink: EventChannel.EventSink? = null
+    private var pendingNotificationPayload: String? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var pendingWebViewResult: MethodChannel.Result? = null
     private var sourceKeyExtractor: SourceKeyExtractor? = null
@@ -94,11 +100,23 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DownloadForegroundService.ensureChannels(this)
+        captureNotificationPayload(intent, emitLive = false)
         flutterEngine.platformViewsController.registry
             .registerViewFactory(
                 "manga.grin/trailer_view",
                 TrailerWebViewFactory(flutterEngine.dartExecutor.binaryMessenger)
             )
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "manga.grin/notification_taps")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    notificationTapSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    notificationTapSink = null
+                }
+            })
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "manga.grin/volume_keys")
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -387,11 +405,20 @@ class MainActivity : FlutterFragmentActivity() {
                         val title = call.argument<String>("title") ?: "Mangrin"
                         val body = call.argument<String>("body") ?: ""
                         val groupKey = call.argument<String>("groupKey")
+                        val payload = call.argument<String>("payload")
                         try {
-                            result.success(showSimpleNotification(channelId, id, title, body, groupKey))
+                            result.success(
+                                showSimpleNotification(channelId, id, title, body, groupKey, payload),
+                            )
                         } catch (_: Exception) {
                             result.success(false)
                         }
+                    }
+
+                    "consumeInitialNotificationPayload" -> {
+                        val payload = pendingNotificationPayload
+                        pendingNotificationPayload = null
+                        result.success(payload)
                     }
 
                     "updateDownloadNotification" -> {
@@ -493,12 +520,31 @@ class MainActivity : FlutterFragmentActivity() {
         return if (cleaned.length > 96) cleaned.takeLast(96) else cleaned
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationPayload(intent, emitLive = true)
+    }
+
+    private fun captureNotificationPayload(sourceIntent: Intent?, emitLive: Boolean) {
+        val raw = sourceIntent?.getStringExtra(EXTRA_NOTIFICATION_PAYLOAD)
+        if (raw.isNullOrBlank()) return
+        sourceIntent.removeExtra(EXTRA_NOTIFICATION_PAYLOAD)
+        val sink = notificationTapSink
+        if (emitLive && sink != null) {
+            runOnUiThread { sink.success(raw) }
+        } else {
+            pendingNotificationPayload = raw
+        }
+    }
+
     override fun onDestroy() {
         pendingGalleryResult?.success(false)
         pendingGalleryResult = null
         pendingGallerySave = null
         volumeEventSink = null
         downloadActionSink = null
+        notificationTapSink = null
         if (DownloadNotificationReceiver.listener === notificationActionListener) {
             DownloadNotificationReceiver.listener = null
         }
@@ -578,6 +624,7 @@ class MainActivity : FlutterFragmentActivity() {
         title: String,
         body: String,
         groupKey: String?,
+        payload: String?,
     ): Boolean {
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -596,7 +643,11 @@ class MainActivity : FlutterFragmentActivity() {
             return false
         }
         val openIntent = Intent(this, MainActivity::class.java).apply {
+            action = "manga.grin.OPEN_NOTIFICATION_$id"
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!payload.isNullOrBlank()) {
+                putExtra(EXTRA_NOTIFICATION_PAYLOAD, payload)
+            }
         }
         val openPending = PendingIntent.getActivity(
             this,
@@ -614,6 +665,7 @@ class MainActivity : FlutterFragmentActivity() {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(openPending)
             .setAutoCancel(true)
         if (!groupKey.isNullOrBlank()) {

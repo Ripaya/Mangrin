@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'core/constants/app_constants.dart';
 import 'core/crash/crash_guard.dart';
 import 'core/navigation/trailer_route_observer.dart';
+import 'core/services/native_platform_service.dart';
+import 'core/services/notification_service.dart';
 import 'core/theme/mangrin_theme.dart';
 import 'data/repositories/app_preferences_repository.dart';
 import 'data/repositories/library_repository.dart';
@@ -13,9 +15,11 @@ import 'data/repositories/metadata_repository.dart';
 import 'data/repositories/news_repository.dart';
 import 'data/services/anilist_auth_service.dart';
 import 'data/services/app_lock_service.dart';
+import 'data/services/chapter_download_service.dart';
 import 'data/services/chapter_release_service.dart';
 import 'data/services/history_service.dart';
 import 'data/services/mahomi_service.dart';
+import 'data/services/update_events_service.dart';
 import 'features/shell/mangrin_shell.dart';
 import 'features/shell/mangrin_shell_scope.dart';
 import 'features/you/app_lock_screen.dart';
@@ -38,6 +42,8 @@ Future<void> main() async {
         prefs.load(),
         anilistAuth.load(),
         HistoryService.shared.load(),
+        UpdateEventsService.shared.load(),
+        ChapterDownloadService.shared.restoreQueue(),
       ]);
       // Make sure the Mahomi bundle (and its sources) is available before a
       // chapter check, otherwise every title fails against an empty source list.
@@ -149,16 +155,39 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
       CrashRouteObserver(CrashGuard.instance);
   late final AniListAuthService _anilistAuth =
       widget.anilistAuth ?? AniListAuthService();
+  StreamSubscription<String>? _notifSub;
+  NotificationRoute? _queuedNotification;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _unlocked = !widget.prefs.isLockEnabled;
+    _notifSub = NativePlatformService.instance.notificationTapEvents.listen(
+      _onNotificationPayload,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(
+        NativePlatformService.instance
+            .consumeInitialNotificationPayload()
+            .then(_onNotificationPayload),
+      );
+    });
+  }
+
+  void _onNotificationPayload(String? raw) {
+    final route = NotificationRoute.tryParse(raw);
+    if (route == null || !mounted) return;
+    if (widget.prefs.isLockEnabled && !_unlocked) {
+      _queuedNotification = route;
+      return;
+    }
+    _filterBridge.enqueueNotificationRoute(route);
   }
 
   @override
   void dispose() {
+    _notifSub?.cancel();
     _filterBridge.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -237,7 +266,18 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
                 ? AppLockScreen(
                     prefs: widget.prefs,
                     authenticator: widget.authenticator,
-                    onUnlocked: () => setState(() => _unlocked = true),
+                    onUnlocked: () {
+                      setState(() => _unlocked = true);
+                      final pending = _queuedNotification;
+                      _queuedNotification = null;
+                      if (pending != null) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) {
+                            _filterBridge.enqueueNotificationRoute(pending);
+                          }
+                        });
+                      }
+                    },
                   )
                 : MangrinShell(
                     library: widget.library,

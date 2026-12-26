@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../shell/widgets/mangrin_image.dart';
+import '../../shell/widgets/mangrin_motion.dart';
 import 'story_viewer_screen.dart';
 
 /// Horizontal Instagram-story-style squircle strip for tracked Stack updates & news.
@@ -48,12 +49,10 @@ class StoryUpdatesStrip extends StatelessWidget {
             colors: colors,
           )
         else
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 102, maxHeight: 132),
-            child: SizedBox(
-              height: (102 * MediaQuery.textScalerOf(context).scale(1.0))
-                  .clamp(102.0, 132.0),
-              child: ListView.separated(
+          SizedBox(
+            height: (104 * MediaQuery.textScalerOf(context).scale(1.0))
+                .clamp(104.0, 140.0),
+            child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 18),
               itemCount: bundles.length,
@@ -68,7 +67,9 @@ class StoryUpdatesStrip extends StatelessWidget {
                     ) ??
                     false;
 
-                return GestureDetector(
+                return MangrinPressScale(
+                  pressedScale: 0.92,
+                  child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => StoryViewerScreen.open(
                     context,
@@ -193,10 +194,10 @@ class StoryUpdatesStrip extends StatelessWidget {
                       ],
                     ),
                   ),
+                  ),
                 );
               },
               ),
-            ),
           ),
       ],
     );

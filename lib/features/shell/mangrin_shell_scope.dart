@@ -1,15 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/services/notification_service.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 
-/// Shared bridge placed above `MaterialApp` so any pushed route (such as
-/// `ContentDetailScreen`) can jump back to Home Search with a genre/tag applied
-/// and access shared app services.
+/// Shared bridge placed above `MaterialApp` so pushed routes and notification
+/// taps can drive tab switches, Home search filters, Story viewer launches,
+/// and the downloads queue without tightly coupling screens.
 class HomeFilterBridge extends ChangeNotifier {
   String? pendingGenre;
   String? pendingTag;
+  int? pendingTabIndex;
+  bool pendingOpenDownloadsQueue = false;
+  NotificationRoute? pendingNotification;
 
   void openHomeFilter({String? genre, String? tag}) {
     pendingGenre = genre;
@@ -17,9 +21,28 @@ class HomeFilterBridge extends ChangeNotifier {
     notifyListeners();
   }
 
+  void openTab(int tabIndex) {
+    pendingTabIndex = tabIndex;
+    notifyListeners();
+  }
+
+  void openDownloadsQueue() {
+    pendingTabIndex = 1; // Stack tab
+    pendingOpenDownloadsQueue = true;
+    notifyListeners();
+  }
+
+  void enqueueNotificationRoute(NotificationRoute route) {
+    pendingNotification = route;
+    notifyListeners();
+  }
+
   void clearPending() {
     pendingGenre = null;
     pendingTag = null;
+    pendingTabIndex = null;
+    pendingOpenDownloadsQueue = false;
+    pendingNotification = null;
   }
 }
 

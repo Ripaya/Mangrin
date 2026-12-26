@@ -90,7 +90,12 @@ class DownloadForegroundService : Service() {
             ensureChannels(context)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
+                action = "manga.grin.OPEN_DOWNLOADS_QUEUE"
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(
+                    MainActivity.EXTRA_NOTIFICATION_PAYLOAD,
+                    """{"type":"downloads_queue"}""",
+                )
             }
             val openPending = PendingIntent.getActivity(
                 context,

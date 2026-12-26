@@ -1,14 +1,23 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
 
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../data/models/news_item.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
+import '../../data/services/update_events_service.dart';
+import '../content/content_detail_screen.dart';
 import '../home/home_tab_view.dart';
+import '../home/widgets/story_viewer_screen.dart';
 import '../stack/stack_tab_view.dart';
+import '../stack/widgets/downloads_queue_sheet.dart';
 import '../you/you_tab_view.dart';
 import 'mangrin_shell_scope.dart';
 import 'widgets/header_search_controller.dart';
@@ -55,6 +64,9 @@ class _MangrinShellState extends State<MangrinShell> {
   void initState() {
     super.initState();
     widget.filterBridge?.addListener(_onExternalHomeFilter);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onExternalHomeFilter();
+    });
   }
 
   void _onExternalHomeFilter() {
@@ -62,9 +74,147 @@ class _MangrinShellState extends State<MangrinShell> {
     if (bridge == null) return;
     final g = bridge.pendingGenre;
     final t = bridge.pendingTag;
-    if (g == null && t == null) return;
+    final tabIdx = bridge.pendingTabIndex;
+    final openQueue = bridge.pendingOpenDownloadsQueue;
+    final notif = bridge.pendingNotification;
+    if (g == null && t == null && tabIdx == null && !openQueue && notif == null) {
+      return;
+    }
     bridge.clearPending();
-    _openHomeWithFilter(genre: g, tag: t);
+    if (g != null || t != null) {
+      _openHomeWithFilter(genre: g, tag: t);
+    } else if (tabIdx != null) {
+      final safeIdx = tabIdx.clamp(0, MangrinTab.values.length - 1);
+      setState(() {
+        _currentTab = MangrinTab.values[safeIdx];
+        _navVisible = true;
+      });
+    }
+    if (openQueue) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        DownloadsQueueSheet.show(
+          context,
+          library: widget.library,
+          prefs: widget.prefs,
+        );
+      });
+    }
+    if (notif != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_handleNotificationRoute(notif));
+      });
+    }
+  }
+
+  Future<void> _handleNotificationRoute(NotificationRoute route) async {
+    if (!mounted) return;
+    switch (route.type) {
+      case 'downloads_queue':
+        setState(() {
+          _currentTab = MangrinTab.stack;
+          _navVisible = true;
+        });
+        await DownloadsQueueSheet.show(
+          context,
+          library: widget.library,
+          prefs: widget.prefs,
+        );
+      case 'chapters_multi':
+        setState(() {
+          _currentTab = MangrinTab.stack;
+          _navVisible = true;
+        });
+      case 'chapters':
+      case 'update':
+      case 'downloads':
+        final mediaId = route.mediaId;
+        if (mediaId == null || mediaId.isEmpty) {
+          setState(() {
+            _currentTab = MangrinTab.home;
+            _navVisible = true;
+          });
+          return;
+        }
+        final entry = widget.library.stateFor(mediaId);
+        if (entry != null) {
+          await ContentDetailScreen.open(
+            context,
+            media: entry.media,
+            library: widget.library,
+            openChaptersOnStart:
+                route.type == 'chapters' || route.type == 'downloads',
+          );
+        } else {
+          setState(() {
+            _currentTab = MangrinTab.home;
+            _navVisible = true;
+          });
+        }
+      case 'updates_multi':
+      case 'news':
+      case 'news_multi':
+        setState(() {
+          _currentTab = MangrinTab.home;
+          _navVisible = true;
+        });
+        await UpdateEventsService.shared.load();
+        await widget.newsRepository.loadDiskCache();
+        if (!mounted) return;
+        final bundles = StoryBundle.buildFrom(
+          stackEntries: widget.library.entries,
+          newsFeed: widget.newsRepository.cachedItems ?? const [],
+          updateEvents: UpdateEventsService.shared.events,
+          expireUpdates: widget.prefs.autoExpireUpdates,
+        );
+        if (bundles.isNotEmpty) {
+          var targetIdx = -1;
+          if (route.mediaId != null && route.mediaId!.isNotEmpty) {
+            targetIdx = bundles.indexWhere(
+              (b) => b.entry.media.id == route.mediaId,
+            );
+          }
+          if (targetIdx < 0 && route.url != null && route.url!.isNotEmpty) {
+            targetIdx = bundles.indexWhere(
+              (b) => b.panels.any((p) => p.news?.url == route.url),
+            );
+          }
+          if (targetIdx >= 0 || route.type == 'updates_multi') {
+            await StoryViewerScreen.open(
+              context,
+              bundles: bundles,
+              initialIndex: targetIdx >= 0 ? targetIdx : 0,
+              prefs: widget.prefs,
+            );
+            return;
+          }
+        }
+        if (route.title != null && route.title!.isNotEmpty) {
+          await StoryViewerScreen.openStandaloneNews(
+            context,
+            news: NewsItem(
+              id: route.url ?? route.title!,
+              title: route.title!,
+              summary: route.summary ?? '',
+              url: route.url ?? '',
+              category: 'News',
+              sourceName: 'MAL',
+              imageUrl: route.imageUrl,
+              publishedAt: route.publishedAt ?? DateTime.now(),
+            ),
+            prefs: widget.prefs,
+          );
+          return;
+        }
+        final url = route.url;
+        if (url != null && url.isNotEmpty) {
+          final uri = Uri.tryParse(url);
+          if (uri != null &&
+              (uri.scheme == 'https' || uri.scheme == 'http')) {
+            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          }
+        }
+    }
   }
 
   @override

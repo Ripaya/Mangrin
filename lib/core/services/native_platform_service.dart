@@ -15,9 +15,12 @@ class NativePlatformService {
       EventChannel('manga.grin/volume_keys');
   static const EventChannel _downloadActionsChannel =
       EventChannel('manga.grin/download_actions');
+  static const EventChannel _notificationTapsChannel =
+      EventChannel('manga.grin/notification_taps');
 
   Stream<String>? _volumeKeyStream;
   Stream<String>? _downloadActionStream;
+  Stream<String>? _notificationTapStream;
 
   bool get _isAndroid {
     try {
@@ -71,6 +74,30 @@ class NativePlatformService {
             e is String && (e == 'pause' || e == 'resume' || e == 'cancel'))
         .cast<String>();
     return _downloadActionStream!;
+  }
+
+  /// Broadcast stream emitting raw JSON payloads when the user taps a
+  /// notification while the app is running.
+  Stream<String> get notificationTapEvents {
+    if (!_isAndroid) return const Stream<String>.empty();
+    _notificationTapStream ??= _notificationTapsChannel
+        .receiveBroadcastStream()
+        .where((e) => e is String && e.isNotEmpty)
+        .cast<String>();
+    return _notificationTapStream!;
+  }
+
+  /// Returns and clears the notification payload that cold-started the app.
+  Future<String?> consumeInitialNotificationPayload() async {
+    if (!_isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'consumeInitialNotificationPayload',
+      );
+      return (raw != null && raw.trim().isNotEmpty) ? raw : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<bool> isWifiConnected() async {
@@ -157,6 +184,7 @@ class NativePlatformService {
     required String title,
     required String body,
     String? groupKey,
+    String? payload,
   }) async {
     if (!_isAndroid) return false;
     try {
@@ -166,6 +194,7 @@ class NativePlatformService {
         'title': title,
         'body': body,
         'groupKey': ?groupKey,
+        'payload': ?payload,
       });
       return ok ?? false;
     } catch (_) {

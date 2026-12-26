@@ -1,11 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/constants/app_constants.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
@@ -16,6 +13,7 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
+import '../../data/services/update_events_service.dart';
 import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -63,12 +61,12 @@ class _HomeTabViewState extends State<HomeTabView> {
   List<MediaItem> _newItems = const [];
   List<NewsItem> _newsFeed = const [];
   int _refreshCycle = 0;
-  final List<MediaUpdateEvent> _updateEvents = [];
+  final UpdateEventsService _updateEvents = UpdateEventsService.shared;
 
   void _collectMetadataDiffs(List<MediaItem> fetchedItems) {
     if (widget.library.entries.isEmpty || fetchedItems.isEmpty) return;
     final byId = {for (final item in fetchedItems) item.id: item};
-    final newEvents = <MediaUpdateEvent>[];
+    final candidateEvents = <MediaUpdateEvent>[];
     final toSyncMeta = <MediaItem>[];
     for (final entry in widget.library.entries) {
       final latest = byId[entry.media.id];
@@ -76,15 +74,7 @@ class _HomeTabViewState extends State<HomeTabView> {
       final diffs = MediaUpdateEvent.diff(entry.media, latest);
       if (diffs.isNotEmpty) {
         toSyncMeta.add(latest);
-      }
-      for (final d in diffs) {
-        final exists = _updateEvents.any(
-          (e) => e.mediaId == d.mediaId && e.message == d.message,
-        );
-        if (!exists) {
-          _updateEvents.add(d);
-          newEvents.add(d);
-        }
+        candidateEvents.addAll(diffs);
       }
     }
     // Persist the updated AniList snapshot silently (without bumping updatedAt)
@@ -92,52 +82,57 @@ class _HomeTabViewState extends State<HomeTabView> {
     for (final latest in toSyncMeta) {
       unawaited(widget.library.updateMediaMetadata(latest));
     }
-    if (newEvents.isNotEmpty) {
-      unawaited(_persistUpdateEvents());
+    if (candidateEvents.isNotEmpty) {
       final titlesById = {for (final item in fetchedItems) item.id: item.title};
-      unawaited(
-        NotificationService.shared.notifyUpdates(
-          newEvents,
-          titlesById: titlesById,
-        ),
-      );
+      unawaited(() async {
+        final added = await _updateEvents.addEvents(candidateEvents);
+        if (added.isNotEmpty) {
+          await NotificationService.shared.notifyUpdates(
+            added,
+            titlesById: titlesById,
+          );
+        }
+      }());
     }
   }
 
-  Future<void> _loadPersistedUpdateEvents() async {
-    try {
-      final sp = await SharedPreferences.getInstance();
-      final raw = sp.getString(AppConstants.updateEventsStorageKey);
-      if (raw == null || raw.isEmpty) return;
-      final now = DateTime.now();
-      final list = (jsonDecode(raw) as List<dynamic>)
-          .whereType<Map>()
-          .map((m) => MediaUpdateEvent.fromJson(Map<String, dynamic>.from(m)))
-          .where(
-            (e) => now.difference(e.detectedAt) <= const Duration(hours: 36),
-          )
-          .toList();
-      _updateEvents
-        ..clear()
-        ..addAll(list);
-    } catch (_) {}
-  }
-
-  Future<void> _persistUpdateEvents() async {
-    try {
-      final sp = await SharedPreferences.getInstance();
-      final now = DateTime.now();
-      final fresh = _updateEvents
-          .where(
-            (e) => now.difference(e.detectedAt) <= const Duration(hours: 36),
-          )
-          .map((e) => e.toJson())
-          .toList();
-      await sp.setString(
-        AppConstants.updateEventsStorageKey,
-        jsonEncode(fresh),
+  void _dispatchMatchingNewsNotifications(
+    List<NewsItem> newsFeed, {
+    required bool isInitialSeed,
+  }) {
+    if (!(widget.prefs?.enableMalNews ?? true) || newsFeed.isEmpty) return;
+    final stack = widget.library.entries;
+    if (stack.isEmpty) return;
+    final matched = <NewsItem>[];
+    final mediaIdByNewsKey = <String, String>{};
+    final now = DateTime.now();
+    for (final item in newsFeed) {
+      final pub = item.publishedAt;
+      if (pub != null) {
+        final age = now.difference(pub);
+        if (age > StoryBundle.newsExpiry ||
+            age < -const Duration(hours: 12)) {
+          continue;
+        }
+      }
+      for (final entry in stack) {
+        if (StoryBundle.matchesNewsItem(entry.media, item)) {
+          final key = item.url.isNotEmpty ? item.url : item.title;
+          matched.add(item);
+          mediaIdByNewsKey[key] = entry.media.id;
+          break;
+        }
+      }
+    }
+    if (matched.isNotEmpty) {
+      unawaited(
+        NotificationService.shared.notifyNews(
+          matched,
+          isInitialSeed: isInitialSeed,
+          mediaIdByNewsKey: mediaIdByNewsKey,
+        ),
       );
-    } catch (_) {}
+    }
   }
 
   bool _searching = false;
@@ -341,7 +336,7 @@ class _HomeTabViewState extends State<HomeTabView> {
     );
 
     await Future.wait([
-      _loadPersistedUpdateEvents(),
+      _updateEvents.load(),
       widget.metadata.loadDiskCache(),
       widget.newsRepository.loadDiskCache(),
     ]);
@@ -491,14 +486,10 @@ class _HomeTabViewState extends State<HomeTabView> {
       _error = loadError;
     });
     if (loadError != null) return;
-    if ((widget.prefs?.enableMalNews ?? true) && _newsFeed.isNotEmpty) {
-      unawaited(
-        NotificationService.shared.notifyNews(
-          _newsFeed,
-          isInitialSeed: wasNewsEmpty,
-        ),
-      );
-    }
+    _dispatchMatchingNewsNotifications(
+      _newsFeed,
+      isInitialSeed: wasNewsEmpty,
+    );
 
     if (forceRefresh) _refreshCycle++;
     final wave2 = await Future.wait([
@@ -545,6 +536,7 @@ class _HomeTabViewState extends State<HomeTabView> {
       listenable: Listenable.merge([
         _searchController,
         widget.library,
+        _updateEvents,
         ?widget.prefs,
       ]),
       builder: (context, _) {
@@ -669,7 +661,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                         bundles: StoryBundle.buildFrom(
                           stackEntries: widget.library.entries,
                           newsFeed: enableNews ? _newsFeed : const [],
-                          updateEvents: _updateEvents,
+                          updateEvents: _updateEvents.events,
                           expireUpdates: expireUpdates,
                         ),
                         hasStackContent: widget.library.entries.isNotEmpty,

@@ -15,6 +15,9 @@ import '../../../data/models/tracked_entry.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/services/permission_control_service.dart';
 import '../../shell/widgets/brand_primitives.dart';
+import '../../../data/models/media_format.dart';
+import '../../../data/models/publishing_status.dart';
+import '../../../data/models/reading_status.dart';
 
 /// A single story slide (either an AniList metadata update or a MAL RSS news item).
 class StoryPanel {
@@ -67,11 +70,13 @@ class StoryBundle {
       final panels = <StoryPanel>[];
       final media = entry.media;
 
-      // 1. Real AniList metadata-change updates first (expire after 36 hours).
+      // 1. Real AniList metadata diffs & chapter releases (expire after 36 hours).
+      // Allow small negative clock skew so just-arrived events aren't hidden.
       final matchingEvents = updateEvents.where((e) {
         if (e.mediaId != media.id) return false;
         final age = reference.difference(e.detectedAt);
-        return !expireUpdates || (age <= updateExpiry && !age.isNegative);
+        return !expireUpdates ||
+            (age <= updateExpiry && age >= -const Duration(hours: 1));
       });
       for (final event in matchingEvents) {
         panels.add(StoryPanel.update(updateText: event.message));
@@ -80,9 +85,12 @@ class StoryBundle {
       // 2. MAL RSS news items strictly matching this title / MAL ID (expire after 50 hours).
       final matchedNews = newsFeed.where((n) {
         final pub = n.publishedAt;
-        if (pub == null) return false;
-        final newsAge = reference.difference(pub);
-        if (newsAge > newsExpiry || newsAge.isNegative) return false;
+        if (pub != null) {
+          final newsAge = reference.difference(pub);
+          if (newsAge > newsExpiry || newsAge < -const Duration(hours: 12)) {
+            return false;
+          }
+        }
         return matchesNewsItem(media, n);
       }).toList()
         ..sort((a, b) {
@@ -213,6 +221,40 @@ class StoryViewerScreen extends StatefulWidget {
     );
   }
 
+  /// Opens a standalone news item inside the story viewer (used when tapping
+  /// a news notification whose story isn't currently inside a Stack bundle).
+  static Future<void> openStandaloneNews(
+    BuildContext context, {
+    required NewsItem news,
+    AppPreferencesRepository? prefs,
+  }) {
+    final pseudoEntry = TrackedEntry(
+      media: MediaItem(
+        id: 'news:${news.id}',
+        source: news.sourceName.toLowerCase(),
+        title: news.category.isNotEmpty ? news.category : 'News',
+        format: MediaFormat.manga,
+        publishingStatus: PublishingStatus.releasing,
+        coverUrl: news.imageUrl,
+        bannerUrl: news.imageUrl,
+      ),
+      status: ReadingStatus.reading,
+      chaptersRead: 0,
+      updatedAt: news.publishedAt ?? DateTime.now(),
+    );
+    return open(
+      context,
+      bundles: [
+        StoryBundle(
+          entry: pseudoEntry,
+          panels: [StoryPanel.news(news: news)],
+        ),
+      ],
+      initialIndex: 0,
+      prefs: prefs,
+    );
+  }
+
   @override
   State<StoryViewerScreen> createState() => _StoryViewerScreenState();
 }
@@ -246,7 +288,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
     _squiggleController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2000),
-    )..repeat();
+    );
 
     if (widget.bundles.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -255,8 +297,22 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
       return;
     }
     _progressController.forward(from: 0);
-    _markCurrentPanelSeen();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAskNotifications());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _markCurrentPanelSeen();
+      _maybeAskNotifications();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (disableAnim && _squiggleController.isAnimating) {
+      _squiggleController.stop();
+    } else if (!disableAnim && !_squiggleController.isAnimating) {
+      _squiggleController.repeat();
+    }
   }
 
   Future<void> _maybeAskNotifications() async {
