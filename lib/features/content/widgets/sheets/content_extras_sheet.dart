@@ -182,7 +182,7 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: colors.tertiary,
+                  color: colors.mutedInk,
                 ),
               ),
               const SizedBox(height: 8),

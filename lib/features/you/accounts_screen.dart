@@ -271,7 +271,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                 ),
                                 trailing: Icon(
                                   Icons.chevron_right_rounded,
-                                  color: colors.tertiary,
+                                  color: colors.mutedInk,
                                 ),
                                 onTap: filteredSubHits[i].onTap,
                               ),
@@ -295,7 +295,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
-                            color: colors.tertiary,
+                            color: colors.mutedInk,
                           ),
                         ),
                       ),
@@ -375,7 +375,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
-                            color: colors.tertiary,
+                            color: colors.mutedInk,
                           ),
                         ),
                       ),
@@ -489,7 +489,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
-                            color: colors.tertiary,
+                            color: colors.mutedInk,
                           ),
                         ),
                       ),
@@ -582,13 +582,13 @@ class _AccountTile extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: colors.tertiary,
+            color: colors.mutedInk,
           ),
         ),
         trailing: Icon(
           item.enabled ? Icons.chevron_right_rounded : Icons.lock_outline_rounded,
           size: 20,
-          color: colors.tertiary,
+          color: colors.mutedInk,
         ),
       ),
     );

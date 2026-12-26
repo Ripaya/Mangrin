@@ -185,7 +185,7 @@ class _YouTabViewState extends State<YouTabView> {
                         onPressed: () => Navigator.of(context).pop(),
                         child: Text(
                           'Cancel',
-                          style: TextStyle(color: colors.tertiary),
+                          style: TextStyle(color: colors.mutedInk),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -295,12 +295,6 @@ class _YouTabViewState extends State<YouTabView> {
       ),
       _YouSearchItem(
         title: 'Auto-complete on finish',
-        section: 'Settings',
-        icon: Icons.tune_rounded,
-        onTap: openSettings,
-      ),
-      _YouSearchItem(
-        title: 'Default format',
         section: 'Settings',
         icon: Icons.tune_rounded,
         onTap: openSettings,
@@ -741,7 +735,7 @@ class _YouMenuButton extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: colors.tertiary,
+                      color: colors.mutedInk,
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -751,7 +745,7 @@ class _YouMenuButton extends StatelessWidget {
                       ? Icons.chevron_right_rounded
                       : Icons.lock_outline_rounded,
                   size: 20,
-                  color: colors.tertiary,
+                  color: colors.mutedInk,
                 ),
               ],
             ),

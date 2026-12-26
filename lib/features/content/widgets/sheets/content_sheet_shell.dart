@@ -179,8 +179,8 @@ class ContentSheetShell extends StatelessWidget {
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
                                     color: subtitleAccent
-                                        ? colors.primary
-                                        : colors.tertiary,
+                                        ? colors.primaryInk
+                                        : colors.mutedInk,
                                   ),
                                 ),
                               ],
@@ -192,7 +192,7 @@ class ContentSheetShell extends StatelessWidget {
                           onPressed: () => Navigator.of(context).pop(),
                           icon: Icon(
                             Icons.close_rounded,
-                            color: colors.tertiary,
+                            color: colors.mutedInk,
                           ),
                         ),
                       ],

@@ -119,63 +119,6 @@ extension _SettingsSectionsX on _SettingsScreenState {
                         }).toList(),
                       ),
                     ],
-                    const SizedBox(height: 14),
-                    Text(
-                      'App background',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: colors.mutedInk,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: AppBackgroundMode.values.map((mode) {
-                        final isLast = mode == AppBackgroundMode.values.last;
-                        return Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(right: isLast ? 0 : 8),
-                            child: _SegmentChip(
-                              label: mode == AppBackgroundMode.staticColor
-                                  ? 'Solid'
-                                  : (mode == AppBackgroundMode.vibrantGlow
-                                      ? 'Glow'
-                                      : 'Banner'),
-                              selected: widget.prefs.backgroundMode == mode,
-                              onTap: () => widget.prefs.setBackgroundMode(mode),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    if (widget.prefs.backgroundMode !=
-                        AppBackgroundMode.banner) ...[
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: const [
-                          '#98938B',
-                          '#E00001',
-                          '#2D3A3A',
-                          '#28385E',
-                          '#5E3040',
-                          '#4D5D38',
-                        ].map((hex) {
-                          final swatch =
-                              tryParseHexColor(hex) ?? colors.tertiary;
-                          final active =
-                              widget.prefs.backgroundHexColor.toUpperCase() ==
-                                  hex;
-                          return _BackgroundSwatchButton(
-                            color: swatch,
-                            active: active,
-                            onTap: () =>
-                                widget.prefs.setBackgroundHexColor(hex),
-                          );
-                        }).toList(),
-                      ),
-                    ],
                   ],
                 ),
               ),

@@ -243,7 +243,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                         fontWeight: FontWeight.w700,
                         color: failedForTitle.isNotEmpty
                             ? colors.primary
-                            : colors.tertiary,
+                            : colors.mutedInk,
                       ),
                     ),
                   ),
@@ -441,7 +441,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                                   icon: Icon(
                                     Icons.close_rounded,
                                     size: 16,
-                                    color: colors.tertiary,
+                                    color: colors.mutedInk,
                                   ),
                                   onPressed: () => _downloads.cancelTask(
                                     task.mediaId,
@@ -458,7 +458,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                                 fontSize: 11,
                                 color: task.status == DownloadTaskStatus.failed
                                     ? colors.primary
-                                    : colors.tertiary,
+                                    : colors.mutedInk,
                               ),
                             ),
                             const SizedBox(height: 4),

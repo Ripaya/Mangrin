@@ -122,41 +122,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
             ),
             (
               category: 'Reading',
-              title: 'Default format',
-              card: _SettingCard(
-                colors: colors,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Default format',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: colors.onBackground,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: MediaFormat.values.map((f) {
-                        final selected = widget.prefs.defaultFormat == f;
-                        return MangrinSelectChip(
-                          label: f.label,
-                          selected: selected,
-                          tone: MangrinTone.secondary,
-                          dense: true,
-                          onTap: () => widget.prefs.setDefaultFormat(f),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            (
-              category: 'Reading',
               title: 'Reader mode',
               card: _SettingCard(
                 colors: colors,

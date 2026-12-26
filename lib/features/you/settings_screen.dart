@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/chapter_utils.dart';
-import '../../data/models/media_format.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
@@ -132,7 +131,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       final checked = _releaseService.checkedCount.clamp(0, total == 0 ? 0 : total);
       return (
         text: total > 0 ? 'Checking $checked of $total…' : 'Checking…',
-        color: colors.tertiary,
+        color: colors.mutedInk,
       );
     }
     final lastResult = _releaseService.lastResult;
@@ -163,7 +162,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       );
     }
     if (lastAt == null) {
-      return (text: 'Not checked yet', color: colors.tertiary);
+      return (text: 'Not checked yet', color: colors.mutedInk);
     }
     final newCount = widget.prefs.lastChapterCheckNewChapters;
     final summary = newCount > 0

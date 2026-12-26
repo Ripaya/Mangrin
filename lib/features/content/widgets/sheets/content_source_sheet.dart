@@ -343,7 +343,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
-              color: colors.tertiary,
+              color: colors.mutedInk,
             ),
           ),
           const SizedBox(height: 6),
@@ -379,7 +379,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
-              color: colors.tertiary,
+              color: colors.mutedInk,
             ),
           ),
           const SizedBox(height: 6),
@@ -412,7 +412,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
-              color: colors.tertiary,
+              color: colors.mutedInk,
             ),
           ),
           const SizedBox(height: 6),
@@ -579,7 +579,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
               _selectedSourceId != null
                   ? 'No results on ${MahomiService.shared.sourceDisplayName(_selectedSourceId!)}.'
                   : 'No matching titles found.',
-              style: TextStyle(fontSize: 12, color: colors.tertiary),
+              style: TextStyle(fontSize: 12, color: colors.mutedInk),
             ),
           ],
           if (_candidates.isNotEmpty) ...[

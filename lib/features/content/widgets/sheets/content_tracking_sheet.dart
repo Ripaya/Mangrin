@@ -556,7 +556,7 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: colors.tertiary,
+                      color: colors.mutedInk,
                     ),
                   ),
                   Text(
