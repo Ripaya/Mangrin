@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +10,7 @@ import '../../../data/services/chapter_download_service.dart';
 
 /// Compact frosted bottom sheet showing the live chapter download queue
 /// without adding another top-level tab.
-class DownloadsQueueSheet extends StatelessWidget {
+class DownloadsQueueSheet extends StatefulWidget {
   const DownloadsQueueSheet({
     super.key,
     required this.downloads,
@@ -41,8 +42,27 @@ class DownloadsQueueSheet extends StatelessWidget {
   }
 
   @override
+  State<DownloadsQueueSheet> createState() => _DownloadsQueueSheetState();
+}
+
+class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.downloads.restoreQueue());
+  }
+
+  String _chapterLabel(ChapterDownloadTask task) {
+    final name = task.episode.name?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    final numStr = task.episode.episodeNumber.trim();
+    return numStr.isNotEmpty ? 'Ch. $numStr' : 'Chapter';
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final downloads = widget.downloads;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 24, 14, 14),
       child: ClipRRect(
@@ -65,6 +85,19 @@ class DownloadsQueueSheet extends StatelessWidget {
               listenable: downloads,
               builder: (context, _) {
                 final items = downloads.queue;
+                final hasActionable = downloads.hasActionableTasks;
+                final hasFailed = downloads.hasFailed;
+                final hasCompleted = items.any(
+                  (t) => t.status == DownloadTaskStatus.completed,
+                );
+                final showResume =
+                    downloads.isPaused ||
+                    (!items.any(
+                          (t) =>
+                              t.status == DownloadTaskStatus.queued ||
+                              t.status == DownloadTaskStatus.downloading,
+                        ) &&
+                        downloads.pausedCount > 0);
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -88,34 +121,35 @@ class DownloadsQueueSheet extends StatelessWidget {
                           ),
                         ),
                         const Spacer(),
-                        if (items.any((t) =>
-                            t.status == DownloadTaskStatus.completed))
+                        if (hasFailed)
+                          TextButton(
+                            onPressed: () => downloads.retryFailed(
+                              library: widget.library,
+                              prefs: widget.prefs,
+                            ),
+                            child: const Text('Retry failed'),
+                          ),
+                        if (hasCompleted)
                           TextButton(
                             onPressed: downloads.clearCompleted,
                             child: const Text('Clear done'),
                           ),
                         IconButton(
-                          tooltip: downloads.isPaused ? 'Resume' : 'Pause',
+                          tooltip: showResume ? 'Resume' : 'Pause',
                           icon: Icon(
-                            downloads.isPaused
+                            showResume
                                 ? Icons.play_arrow_rounded
                                 : Icons.pause_rounded,
-                            color: items.any((t) =>
-                                    t.status == DownloadTaskStatus.queued ||
-                                    t.status == DownloadTaskStatus.downloading ||
-                                    t.status == DownloadTaskStatus.paused)
+                            color: hasActionable
                                 ? colors.primary
                                 : colors.tertiary.withValues(alpha: 0.4),
                           ),
-                          onPressed: items.any((t) =>
-                                  t.status == DownloadTaskStatus.queued ||
-                                  t.status == DownloadTaskStatus.downloading ||
-                                  t.status == DownloadTaskStatus.paused)
+                          onPressed: hasActionable
                               ? () {
-                                  if (downloads.isPaused) {
+                                  if (showResume) {
                                     downloads.resumeAll(
-                                      library: library,
-                                      prefs: prefs,
+                                      library: widget.library,
+                                      prefs: widget.prefs,
                                     );
                                   } else {
                                     downloads.pauseAll();
@@ -123,6 +157,15 @@ class DownloadsQueueSheet extends StatelessWidget {
                                 }
                               : null,
                         ),
+                        if (hasActionable || hasFailed)
+                          IconButton(
+                            tooltip: 'Cancel all',
+                            icon: Icon(
+                              Icons.delete_sweep_rounded,
+                              color: colors.tertiary,
+                            ),
+                            onPressed: downloads.cancelAll,
+                          ),
                       ],
                     ),
                     if (items.isEmpty)
@@ -145,6 +188,17 @@ class DownloadsQueueSheet extends StatelessWidget {
                               const SizedBox(height: 8),
                           itemBuilder: (_, i) {
                             final task = items[i];
+                            final progressValue =
+                                task.status == DownloadTaskStatus.completed
+                                    ? 1.0
+                                    : task.status ==
+                                              DownloadTaskStatus.downloading
+                                          ? (task.totalPages > 0
+                                                ? task.progress
+                                                : null)
+                                          : (task.totalPages > 0
+                                                ? task.progress
+                                                : 0.0);
                             return Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
@@ -158,7 +212,7 @@ class DownloadsQueueSheet extends StatelessWidget {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          '${task.mediaTitle} • ${task.episode.name ?? 'Ch. ${task.episode.episodeNumber}'}',
+                                          '${task.mediaTitle} • ${_chapterLabel(task)}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -168,7 +222,28 @@ class DownloadsQueueSheet extends StatelessWidget {
                                           ),
                                         ),
                                       ),
+                                      if (task.status ==
+                                          DownloadTaskStatus.failed)
+                                        IconButton(
+                                          tooltip: 'Retry',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: Icon(
+                                            Icons.refresh_rounded,
+                                            size: 18,
+                                            color: colors.primary,
+                                          ),
+                                          onPressed: () => downloads.retryTask(
+                                            task.mediaId,
+                                            task.key,
+                                            library: widget.library,
+                                            prefs: widget.prefs,
+                                          ),
+                                        ),
                                       IconButton(
+                                        tooltip: task.status ==
+                                                DownloadTaskStatus.completed
+                                            ? 'Dismiss'
+                                            : 'Cancel',
                                         visualDensity: VisualDensity.compact,
                                         icon: Icon(
                                           task.status ==
@@ -178,7 +253,7 @@ class DownloadsQueueSheet extends StatelessWidget {
                                           size: 18,
                                           color: task.status ==
                                                   DownloadTaskStatus.completed
-                                              ? colors.secondary
+                                              ? colors.secondaryInk
                                               : colors.tertiary,
                                         ),
                                         onPressed: () => downloads.cancelTask(
@@ -193,12 +268,7 @@ class DownloadsQueueSheet extends StatelessWidget {
                                     borderRadius: BorderRadius.circular(99),
                                     child: LinearProgressIndicator(
                                       minHeight: 4,
-                                      value: task.status ==
-                                              DownloadTaskStatus.completed
-                                          ? 1.0
-                                          : (task.totalPages > 0
-                                              ? task.progress
-                                              : null),
+                                      value: progressValue,
                                       color: task.status ==
                                               DownloadTaskStatus.failed
                                           ? colors.primary
@@ -217,11 +287,16 @@ class DownloadsQueueSheet extends StatelessWidget {
                                             'Saved (${task.saveAsCbz ? 'CBZ' : 'Folder'})',
                                           DownloadTaskStatus.failed => 'Failed',
                                           DownloadTaskStatus.downloading =>
-                                            '${task.downloadedPages}/${task.totalPages} pages',
+                                            task.totalPages > 0
+                                                ? '${task.downloadedPages}/${task.totalPages} pages'
+                                                : 'Loading pages...',
                                         },
                                     style: TextStyle(
                                       fontSize: 11.5,
-                                      color: colors.tertiary,
+                                      color: task.status ==
+                                              DownloadTaskStatus.failed
+                                          ? colors.primary
+                                          : colors.tertiary,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),

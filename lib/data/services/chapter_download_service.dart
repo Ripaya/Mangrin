@@ -4,50 +4,22 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
-
-import '../models/source_models.dart';
-
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/services/native_platform_service.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../../core/utils/network_error_utils.dart';
+import '../models/source_models.dart';
 import '../models/tracked_entry.dart';
 import '../repositories/app_preferences_repository.dart';
 import '../repositories/library_repository.dart';
+import 'download_models.dart';
 import 'mahomi_service.dart';
 
-enum DownloadTaskStatus { queued, downloading, paused, completed, failed }
-
-class ChapterDownloadTask {
-  ChapterDownloadTask({
-    required this.mediaId,
-    required this.mediaTitle,
-    required this.episode,
-    required this.key,
-    required this.saveAsCbz,
-    this.status = DownloadTaskStatus.queued,
-    this.downloadedPages = 0,
-    this.totalPages = 0,
-    this.error,
-  });
-
-  final String mediaId;
-  final String mediaTitle;
-  final DEpisode episode;
-  final String key;
-  final bool saveAsCbz;
-  DownloadTaskStatus status;
-  int downloadedPages;
-  int totalPages;
-  String? error;
-
-  double get progress =>
-      totalPages <= 0 ? 0.0 : (downloadedPages / totalPages).clamp(0.0, 1.0);
-}
+export 'download_models.dart' show ChapterDownloadTask, DownloadTaskStatus;
 
 /// Real on-disk chapter downloader storing either `.cbz` archives or image
 /// folders under the app's documents directory, keeping
@@ -68,11 +40,14 @@ class ChapterDownloadService extends ChangeNotifier {
   bool _processing = false;
   bool _restartRequested = false;
   bool _paused = false;
+  bool _queueRestored = false;
+  Future<void>? _queuePersistInFlight;
+  bool _queuePersistDirty = false;
   final Set<String> _cancelledKeys = {};
   StreamSubscription<String>? _actionSub;
   LibraryRepository? _lastLibrary;
   AppPreferencesRepository? _lastPrefs;
-  Future<List<PageUrl>> Function(DEpisode)? _lastPageLoader;
+  static const int _maxConcurrentPages = 3;
 
   void _ensureNotificationListener() {
     if (_actionSub != null) return;
@@ -86,7 +61,6 @@ class ChapterDownloadService extends ChangeNotifier {
               resumeAll(
                 library: lib,
                 prefs: _lastPrefs,
-                pageLoader: _lastPageLoader,
               );
             }
           } else if (action == 'cancel') {
@@ -95,12 +69,84 @@ class ChapterDownloadService extends ChangeNotifier {
         });
   }
 
+  Future<File> _queueFile() async {
+    final root = await _downloadsRoot();
+    return File('${root.path}/queue.json');
+  }
+
+  /// Serializes writes to `queue.json` so rapid pause/cancel/retry calls
+  /// cannot race on the temporary `.part` file or resurrect a cleared queue.
+  Future<void> _persistQueue() async {
+    if (_queuePersistInFlight != null) {
+      _queuePersistDirty = true;
+      await _queuePersistInFlight;
+      return;
+    }
+    Future<void> drain() async {
+      do {
+        _queuePersistDirty = false;
+        try {
+          final pending = _queue
+              .where((t) => t.status != DownloadTaskStatus.completed)
+              .map((t) => t.toJson())
+              .toList(growable: false);
+          final file = await _queueFile();
+          if (pending.isEmpty) {
+            if (await file.exists()) await file.delete();
+            continue;
+          }
+          final tmp = File('${file.path}.part');
+          await tmp.writeAsString(jsonEncode(pending), flush: true);
+          await tmp.rename(file.path);
+        } catch (_) {}
+      } while (_queuePersistDirty);
+    }
+
+    final future = drain();
+    _queuePersistInFlight = future;
+    try {
+      await future;
+    } finally {
+      _queuePersistInFlight = null;
+    }
+  }
+
+  /// Restores any pending, paused, or failed tasks saved before an app restart.
+  /// Restored tasks start paused so startup never triggers unexpected network
+  /// usage.
+  Future<void> restoreQueue() async {
+    if (_queueRestored) return;
+    _queueRestored = true;
+    try {
+      final file = await _queueFile();
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! List) return;
+      var added = 0;
+      for (final raw in decoded) {
+        if (raw is! Map) continue;
+        final task = ChapterDownloadTask.fromJson(
+          Map<String, dynamic>.from(raw),
+        );
+        if (task == null) continue;
+        if (taskFor(task.mediaId, task.key) != null) continue;
+        _queue.add(task);
+        added++;
+      }
+      if (added > 0) {
+        _paused = _queue.any((t) => t.status == DownloadTaskStatus.paused);
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
   void cancelAll() {
     _paused = false;
     for (final t in _queue) {
       if (t.status == DownloadTaskStatus.queued ||
           t.status == DownloadTaskStatus.downloading ||
-          t.status == DownloadTaskStatus.paused) {
+          t.status == DownloadTaskStatus.paused ||
+          t.status == DownloadTaskStatus.failed) {
         _cancelledKeys.add(_taskId(t.mediaId, t.key));
       }
     }
@@ -108,15 +154,21 @@ class ChapterDownloadService extends ChangeNotifier {
       (t) =>
           t.status == DownloadTaskStatus.queued ||
           t.status == DownloadTaskStatus.downloading ||
-          t.status == DownloadTaskStatus.paused,
+          t.status == DownloadTaskStatus.paused ||
+          t.status == DownloadTaskStatus.failed,
     );
+    unawaited(_persistQueue());
     unawaited(NativePlatformService.instance.cancelDownloadNotification());
     notifyListeners();
   }
 
   /// Cancels any active/queued downloads for [mediaId] and deletes all
-  /// downloaded files stored on disk for that title.
-  Future<void> deleteDownloadsForMedia(String mediaId) async {
+  /// downloaded files stored on disk for that title (and clears
+  /// `downloadedChapterKeys` when [library] is provided).
+  Future<void> deleteDownloadsForMedia(
+    String mediaId, {
+    LibraryRepository? library,
+  }) async {
     var removedAny = false;
     for (final t in _queue) {
       if (t.mediaId == mediaId) {
@@ -126,6 +178,7 @@ class ChapterDownloadService extends ChangeNotifier {
     }
     _queue.removeWhere((t) => t.mediaId == mediaId);
     if (removedAny) {
+      unawaited(_persistQueue());
       _syncDownloadNotification();
       notifyListeners();
     }
@@ -135,6 +188,14 @@ class ChapterDownloadService extends ChangeNotifier {
         await dir.delete(recursive: true);
       }
     } catch (_) {}
+    if (library != null) {
+      final latest = library.stateFor(mediaId);
+      if (latest != null && latest.downloadedChapterKeys.isNotEmpty) {
+        await library.upsertControlState(
+          latest.copyWith(downloadedChapterKeys: const {}),
+        );
+      }
+    }
   }
 
   void _syncDownloadNotification({ChapterDownloadTask? current}) {
@@ -175,6 +236,18 @@ class ChapterDownloadService extends ChangeNotifier {
 
   List<ChapterDownloadTask> get queue => List.unmodifiable(_queue);
   bool get isPaused => _paused;
+  bool get hasFailed =>
+      _queue.any((t) => t.status == DownloadTaskStatus.failed);
+  int get failedCount =>
+      _queue.where((t) => t.status == DownloadTaskStatus.failed).length;
+  int get pausedCount =>
+      _queue.where((t) => t.status == DownloadTaskStatus.paused).length;
+  bool get hasActionableTasks => _queue.any(
+        (t) =>
+            t.status == DownloadTaskStatus.queued ||
+            t.status == DownloadTaskStatus.downloading ||
+            t.status == DownloadTaskStatus.paused,
+      );
   int get activeCount => _queue
       .where(
         (t) =>
@@ -183,9 +256,20 @@ class ChapterDownloadService extends ChangeNotifier {
       )
       .length;
 
-  ChapterDownloadTask? taskFor(String mediaId, String key) {
+  /// Looks up a task by exact [key], falling back to [canonicalKey] so status
+  /// indicators stay visible even after switching sources.
+  ChapterDownloadTask? taskFor(
+    String mediaId,
+    String key, {
+    String? canonicalKey,
+  }) {
     for (final t in _queue) {
       if (t.mediaId == mediaId && t.key == key) return t;
+    }
+    if (canonicalKey != null && canonicalKey.isNotEmpty) {
+      for (final t in _queue) {
+        if (t.mediaId == mediaId && t.canonicalKey == canonicalKey) return t;
+      }
     }
     return null;
   }
@@ -289,13 +373,30 @@ class ChapterDownloadService extends ChangeNotifier {
     required String key,
     required DEpisode episode,
     String? mediaTitle,
+    String? sourceId,
     required bool saveAsCbz,
   }) async {
     final index = await _readIndex(mediaId);
     final canonical = canonicalChapterNumberKey(episode, title: mediaTitle);
+    // Never replace an already-verified download for the same canonical chapter
+    // number from another source — the user must delete it first to swap.
+    if (canonical != null && canonical.isNotEmpty) {
+      for (final existing in index.values) {
+        if (existing['key'] == key) continue;
+        if (existing['canonicalKey'] == canonical) {
+          final existingKey = existing['key']?.toString();
+          if (existingKey != null &&
+              existingKey.isNotEmpty &&
+              await _hasExactFileOnDisk(mediaId, existingKey)) {
+            return;
+          }
+        }
+      }
+    }
     index[key] = {
       'key': key,
       'canonicalKey': ?canonical,
+      'sourceId': ?sourceId,
       'episodeNumber': episode.episodeNumber,
       'name': ?episode.name,
       'url': ?episode.url,
@@ -305,6 +406,75 @@ class ChapterDownloadService extends ChangeNotifier {
       'downloadedAt': DateTime.now().toIso8601String(),
     };
     await _writeIndex(mediaId, index);
+  }
+
+  /// Scans unindexed folder downloads on disk (e.g. from older app versions)
+  /// and backfills `index.json` with their canonical chapter keys so source
+  /// switches always detect and preserve them.
+  Future<Map<String, Map<String, dynamic>>> _backfillLegacyIndex(
+    String mediaId,
+    Map<String, Map<String, dynamic>> index, {
+    String? mediaTitle,
+  }) async {
+    var changed = false;
+    try {
+      final dir = await _mediaDir(mediaId);
+      if (!await dir.exists()) return index;
+      final knownHashes = <String>{
+        for (final k in index.keys) _chapterHash(k),
+      };
+      await for (final entity in dir.list()) {
+        if (entity is! Directory) continue;
+        final name = entity.path.split(Platform.pathSeparator).last;
+        if (name.endsWith('.part') || knownHashes.contains(name)) continue;
+        final metaFile = File('${entity.path}/meta.json');
+        if (!await metaFile.exists()) continue;
+        final files = await entity.list().toList();
+        if (!files.any((f) => f is File && _isImageFile(f.path))) continue;
+        final decoded = jsonDecode(await metaFile.readAsString());
+        if (decoded is! Map) continue;
+        final key = decoded['key']?.toString() ?? '';
+        if (key.isEmpty || index.containsKey(key)) continue;
+        final expectedHash = _chapterHash(key);
+        if (name != expectedHash) {
+          final canonicalDir = Directory('${dir.path}/$expectedHash');
+          if (!await canonicalDir.exists()) {
+            try {
+              await entity.rename(canonicalDir.path);
+            } catch (_) {
+              continue;
+            }
+          } else {
+            continue;
+          }
+        }
+        final epNum = decoded['number']?.toString() ?? '';
+        final epName = decoded['name']?.toString();
+        final ep = DEpisode(
+          episodeNumber: epNum,
+          name: epName,
+          url: key,
+        );
+        final canonical =
+            decoded['canonicalKey']?.toString() ??
+            canonicalChapterNumberKey(ep, title: mediaTitle);
+        index[key] = {
+          'key': key,
+          'canonicalKey': ?canonical,
+          'episodeNumber': epNum,
+          'name': ?epName,
+          'url': key,
+          'saveAsCbz': false,
+          'downloadedAt': DateTime.now().toIso8601String(),
+        };
+        knownHashes.add(expectedHash);
+        changed = true;
+      }
+      if (changed) {
+        await _writeIndex(mediaId, index);
+      }
+    } catch (_) {}
+    return index;
   }
 
   Future<bool> _hasExactFileOnDisk(String mediaId, String key) async {
@@ -332,9 +502,12 @@ class ChapterDownloadService extends ChangeNotifier {
   }) async {
     if (await _hasExactFileOnDisk(mediaId, key)) return key;
     if (canonicalKey == null || canonicalKey.isEmpty) return null;
-    final index = await _readIndex(mediaId);
-    for (final item in index.values) {
-      if (item['canonicalKey'] == canonicalKey) {
+
+    Future<String?> findByCanonical(
+      Map<String, Map<String, dynamic>> index,
+    ) async {
+      for (final item in index.values) {
+        if (item['canonicalKey'] != canonicalKey) continue;
         final storedKey = item['key']?.toString();
         if (storedKey != null &&
             storedKey.isNotEmpty &&
@@ -342,8 +515,14 @@ class ChapterDownloadService extends ChangeNotifier {
           return storedKey;
         }
       }
+      return null;
     }
-    return null;
+
+    var index = await _readIndex(mediaId);
+    final match = await findByCanonical(index);
+    if (match != null) return match;
+    index = await _backfillLegacyIndex(mediaId, index);
+    return findByCanonical(index);
   }
 
   /// Returns `true` if a real completed `.cbz` or verified page folder exists
@@ -361,6 +540,21 @@ class ChapterDownloadService extends ChangeNotifier {
     return resolved != null;
   }
 
+  /// Returns the exact count of verified downloaded chapters on disk for
+  /// [mediaId], avoiding double-counting when both exact and canonical keys
+  /// exist in `TrackedEntry.downloadedChapterKeys`.
+  Future<int> countDownloadedChapters(String mediaId) async {
+    final index = await _readIndex(mediaId);
+    if (index.isEmpty) return 0;
+    var count = 0;
+    for (final item in index.values) {
+      final storedKey = item['key']?.toString();
+      if (storedKey == null || storedKey.isEmpty) continue;
+      if (await _hasExactFileOnDisk(mediaId, storedKey)) count++;
+    }
+    return count;
+  }
+
   /// Lists all verified downloaded chapters stored on disk for [mediaId],
   /// sorted in canonical ascending order so they can be browsed and read 100%
   /// offline with no network or source binding.
@@ -368,7 +562,8 @@ class ChapterDownloadService extends ChangeNotifier {
     String mediaId, {
     String? title,
   }) async {
-    final index = await _readIndex(mediaId);
+    var index = await _readIndex(mediaId);
+    index = await _backfillLegacyIndex(mediaId, index, mediaTitle: title);
     if (index.isEmpty) return const [];
     final episodes = <DEpisode>[];
     for (final item in index.values) {
@@ -409,7 +604,12 @@ class ChapterDownloadService extends ChangeNotifier {
         }
       }
     } catch (_) {}
-    final index = await _readIndex(entry.id);
+    var index = await _readIndex(entry.id);
+    index = await _backfillLegacyIndex(
+      entry.id,
+      index,
+      mediaTitle: entry.media.title,
+    );
     final validCanonical = <String>{};
     var indexChanged = false;
     for (final mapKey in [...index.keys]) {
@@ -464,8 +664,8 @@ class ChapterDownloadService extends ChangeNotifier {
       try {
         final raw = await cbz.readAsBytes();
         final decodedPages = raw.length > 262144
-            ? await Isolate.run(() => _decodeCbzPages(raw))
-            : _decodeCbzPages(raw);
+            ? await Isolate.run(() => decodeCbzPages(raw))
+            : decodeCbzPages(raw);
         if (decodedPages != null && decodedPages.isNotEmpty) {
           return decodedPages;
         }
@@ -491,32 +691,6 @@ class ChapterDownloadService extends ChangeNotifier {
     return null;
   }
 
-  static List<int> _encodeCbz(List<({String name, Uint8List bytes})> entries) {
-    final archive = Archive();
-    for (final entry in entries) {
-      archive.addFile(ArchiveFile(entry.name, entry.bytes.length, entry.bytes));
-    }
-    return ZipEncoder().encode(archive);
-  }
-
-  static List<Uint8List>? _decodeCbzPages(Uint8List raw) {
-    final archive = ZipDecoder().decodeBytes(raw);
-    final imageFiles = archive.files.where((f) {
-      if (!f.isFile) return false;
-      final lower = f.name.toLowerCase();
-      return lower.endsWith('.jpg') ||
-          lower.endsWith('.jpeg') ||
-          lower.endsWith('.png') ||
-          lower.endsWith('.webp') ||
-          lower.endsWith('.gif') ||
-          lower.endsWith('.avif');
-    }).toList()..sort((a, b) => a.name.compareTo(b.name));
-    if (imageFiles.isEmpty) return null;
-    return imageFiles
-        .map((f) => Uint8List.fromList(f.content as List<int>))
-        .toList(growable: false);
-  }
-
   bool _isImageFile(String path) {
     final lower = path.toLowerCase();
     return lower.endsWith('.jpg') ||
@@ -527,85 +701,115 @@ class ChapterDownloadService extends ChangeNotifier {
         lower.endsWith('.avif');
   }
 
-  Future<void> enqueueChapter({
+  Future<bool> enqueueChapter({
     required TrackedEntry entry,
     required DEpisode episode,
     required LibraryRepository library,
     AppPreferencesRepository? prefs,
+    String? sourceId,
     Future<List<PageUrl>> Function(DEpisode)? pageLoader,
   }) async {
-    final key = chapterKey(episode);
-    final canonical = canonicalChapterNumberKey(episode, title: entry.media.title);
-    final existingKey = await resolveExistingDownloadKey(
-      entry.id,
-      key,
-      canonicalKey: canonical,
+    final added = await enqueueMultiple(
+      entry: entry,
+      episodes: [episode],
+      library: library,
+      prefs: prefs,
+      sourceId: sourceId,
+      pageLoader: pageLoader,
     );
-    if (existingKey != null) {
+    return added > 0;
+  }
+
+  Future<int> enqueueMultiple({
+    required TrackedEntry entry,
+    required List<DEpisode> episodes,
+    required LibraryRepository library,
+    AppPreferencesRepository? prefs,
+    String? sourceId,
+    Future<List<PageUrl>> Function(DEpisode)? pageLoader,
+  }) async {
+    if (episodes.isEmpty) return 0;
+    final resolvedSourceId =
+        sourceId ?? MahomiService.sourceIdFromExtension(entry.sourceExtensionId);
+    final saveAsCbz = prefs?.saveAsCbz ?? true;
+    final aliasKeys = <String>{};
+    var addedCount = 0;
+
+    for (final episode in episodes) {
+      final key = chapterKey(episode);
+      final canonical = canonicalChapterNumberKey(
+        episode,
+        title: entry.media.title,
+      );
+      final existingKey = await resolveExistingDownloadKey(
+        entry.id,
+        key,
+        canonicalKey: canonical,
+      );
+      if (existingKey != null) {
+        aliasKeys.add(existingKey);
+        if (canonical != null) aliasKeys.add(canonical);
+        continue;
+      }
+      final existing = taskFor(entry.id, key, canonicalKey: canonical);
+      if (existing != null &&
+          (existing.status == DownloadTaskStatus.queued ||
+              existing.status == DownloadTaskStatus.downloading ||
+              (_paused && existing.status == DownloadTaskStatus.paused))) {
+        continue;
+      }
+      _queue.removeWhere(
+        (t) =>
+            t.mediaId == entry.id &&
+            (t.key == key ||
+                (canonical != null && t.canonicalKey == canonical)),
+      );
+      _cancelledKeys.remove(_taskId(entry.id, key));
+      _queue.add(
+        ChapterDownloadTask(
+          mediaId: entry.id,
+          mediaTitle: entry.media.title,
+          episode: episode,
+          key: key,
+          canonicalKey: canonical,
+          sourceId: resolvedSourceId,
+          saveAsCbz: saveAsCbz,
+          pageLoader: pageLoader,
+          status: _paused ? DownloadTaskStatus.paused : DownloadTaskStatus.queued,
+        ),
+      );
+      addedCount++;
+    }
+
+    if (aliasKeys.isNotEmpty) {
       final latest = library.stateFor(entry.id) ?? entry;
-      final nextKeys = {
-        ...latest.downloadedChapterKeys,
-        existingKey,
-        ?canonical,
-      };
+      final nextKeys = {...latest.downloadedChapterKeys, ...aliasKeys};
       if (nextKeys.length != latest.downloadedChapterKeys.length) {
         await library.upsertControlState(
           latest.copyWith(downloadedChapterKeys: nextKeys),
         );
       }
-      return;
     }
-    final existing = taskFor(entry.id, key);
-    if (existing != null &&
-        (existing.status == DownloadTaskStatus.queued ||
-            existing.status == DownloadTaskStatus.downloading ||
-            (_paused && existing.status == DownloadTaskStatus.paused))) {
-      return;
-    }
-    _queue.removeWhere((t) => t.mediaId == entry.id && t.key == key);
-    _queue.add(
-      ChapterDownloadTask(
-        mediaId: entry.id,
-        mediaTitle: entry.media.title,
-        episode: episode,
-        key: key,
-        saveAsCbz: prefs?.saveAsCbz ?? true,
-        status: _paused ? DownloadTaskStatus.paused : DownloadTaskStatus.queued,
-      ),
-    );
-    notifyListeners();
-    if (!_paused) {
-      unawaited(
-        _processQueue(library: library, prefs: prefs, pageLoader: pageLoader),
-      );
-    }
-  }
 
-  Future<void> enqueueMultiple({
-    required TrackedEntry entry,
-    required List<DEpisode> episodes,
-    required LibraryRepository library,
-    AppPreferencesRepository? prefs,
-    Future<List<PageUrl>> Function(DEpisode)? pageLoader,
-  }) async {
-    for (final ep in episodes) {
-      await enqueueChapter(
-        entry: entry,
-        episode: ep,
-        library: library,
-        prefs: prefs,
-        pageLoader: pageLoader,
-      );
+    if (addedCount > 0) {
+      await _persistQueue();
+      notifyListeners();
+      if (!_paused) {
+        unawaited(_processQueue(library: library, prefs: prefs));
+      }
     }
+    return addedCount;
   }
 
   void pauseAll() {
     _paused = true;
     for (final t in _queue) {
-      if (t.status == DownloadTaskStatus.queued) {
+      if (t.status == DownloadTaskStatus.queued ||
+          t.status == DownloadTaskStatus.downloading) {
         t.status = DownloadTaskStatus.paused;
       }
     }
+    unawaited(_persistQueue());
     _syncDownloadNotification();
     notifyListeners();
   }
@@ -613,30 +817,90 @@ class ChapterDownloadService extends ChangeNotifier {
   void resumeAll({
     required LibraryRepository library,
     AppPreferencesRepository? prefs,
-    Future<List<PageUrl>> Function(DEpisode)? pageLoader,
   }) {
     _paused = false;
+    var changed = false;
     for (final t in _queue) {
       if (t.status == DownloadTaskStatus.paused ||
           t.status == DownloadTaskStatus.failed) {
         t.status = DownloadTaskStatus.queued;
+        t.downloadedPages = 0;
         t.error = null;
+        changed = true;
       }
     }
+    if (changed) unawaited(_persistQueue());
     _syncDownloadNotification();
     notifyListeners();
     if (_processing) {
       _restartRequested = true;
       return;
     }
-    unawaited(
-      _processQueue(library: library, prefs: prefs, pageLoader: pageLoader),
-    );
+    unawaited(_processQueue(library: library, prefs: prefs));
+  }
+
+  /// Retries a single failed or paused chapter download.
+  void retryTask(
+    String mediaId,
+    String key, {
+    required LibraryRepository library,
+    AppPreferencesRepository? prefs,
+  }) {
+    final task = taskFor(mediaId, key);
+    if (task == null || task.status == DownloadTaskStatus.completed) return;
+    _paused = false;
+    _cancelledKeys.remove(_taskId(task.mediaId, task.key));
+    task.status = DownloadTaskStatus.queued;
+    task.downloadedPages = 0;
+    task.totalPages = 0;
+    task.error = null;
+    unawaited(_persistQueue());
+    _syncDownloadNotification();
+    notifyListeners();
+    if (_processing) {
+      _restartRequested = true;
+      return;
+    }
+    unawaited(_processQueue(library: library, prefs: prefs));
+  }
+
+  /// Retries all failed chapter downloads in the queue.
+  void retryFailed({
+    required LibraryRepository library,
+    AppPreferencesRepository? prefs,
+  }) {
+    var count = 0;
+    for (final t in _queue) {
+      if (t.status == DownloadTaskStatus.failed) {
+        _cancelledKeys.remove(_taskId(t.mediaId, t.key));
+        t.status = DownloadTaskStatus.queued;
+        t.downloadedPages = 0;
+        t.totalPages = 0;
+        t.error = null;
+        count++;
+      }
+    }
+    if (count == 0) return;
+    _paused = false;
+    unawaited(_persistQueue());
+    _syncDownloadNotification();
+    notifyListeners();
+    if (_processing) {
+      _restartRequested = true;
+      return;
+    }
+    unawaited(_processQueue(library: library, prefs: prefs));
   }
 
   void cancelTask(String mediaId, String key) {
-    _cancelledKeys.add(_taskId(mediaId, key));
+    final existing = taskFor(mediaId, key);
+    if (existing != null &&
+        existing.status != DownloadTaskStatus.completed &&
+        existing.status != DownloadTaskStatus.failed) {
+      _cancelledKeys.add(_taskId(mediaId, key));
+    }
     _queue.removeWhere((t) => t.mediaId == mediaId && t.key == key);
+    unawaited(_persistQueue());
     _syncDownloadNotification();
     notifyListeners();
   }
@@ -704,47 +968,106 @@ class ChapterDownloadService extends ChangeNotifier {
     final entry = library.stateFor(mediaId);
     if (entry == null || entry.downloadedChapterKeys.isEmpty) return;
 
-    final sorted = [...orderedChapters]
-      ..sort((a, b) {
-        final na = parseEpisodeNumber(a) ?? double.infinity;
-        final nb = parseEpisodeNumber(b) ?? double.infinity;
-        return na.compareTo(nb);
-      });
+    final sorted = sortChaptersAscending(
+      orderedChapters,
+      title: entry.media.title,
+    );
     final idx = sorted.indexWhere((c) => chapterKey(c) == readKey);
     if (idx < 0) return;
 
-    final targets = <String>[];
+    final targets = <DEpisode>[];
     if (mode == AutoDeleteReadMode.onRead) {
-      targets.add(readKey);
+      targets.add(sorted[idx]);
     } else {
       final offset = mode == AutoDeleteReadMode.afterTwo ? 2 : 5;
       for (var i = 0; i <= idx - offset; i++) {
-        targets.add(chapterKey(sorted[i]));
+        targets.add(sorted[i]);
       }
     }
 
-    for (final k in targets) {
-      if (!entry.downloadedChapterKeys.contains(k)) continue;
-      if (prefs.autoDeleteProtectBookmarked &&
-          entry.bookmarkedChapterKeys.contains(k)) {
+    for (final ep in targets) {
+      final k = chapterKey(ep);
+      final canonical = canonicalChapterNumberKey(ep, title: entry.media.title);
+      if (!isChapterDownloaded(
+        ep,
+        entry.downloadedChapterKeys,
+        title: entry.media.title,
+      )) {
         continue;
       }
-      await deleteDownloadedChapter(mediaId: mediaId, key: k, library: library);
+      if (prefs.autoDeleteProtectBookmarked &&
+          (entry.bookmarkedChapterKeys.contains(k) ||
+              (canonical != null &&
+                  entry.bookmarkedChapterKeys.contains(canonical)))) {
+        continue;
+      }
+      await deleteDownloadedChapter(
+        mediaId: mediaId,
+        key: k,
+        canonicalKey: canonical,
+        library: library,
+      );
     }
+  }
+
+  Future<List<Uint8List>> _fetchAllPagesBounded({
+    required ChapterDownloadTask task,
+    required String tid,
+    required List<PageUrl> pages,
+  }) async {
+    final results = List<Uint8List?>.filled(pages.length, null);
+    var nextIndex = 0;
+    var completed = 0;
+    Object? firstError;
+
+    void ensureActive() {
+      if (_paused || _cancelledKeys.contains(tid) || !_queue.contains(task)) {
+        throw StateError('Download paused');
+      }
+    }
+
+    Future<void> worker() async {
+      while (firstError == null) {
+        ensureActive();
+        final i = nextIndex++;
+        if (i >= pages.length) return;
+        try {
+          final bytes = await _fetchPageBytes(pages[i]);
+          ensureActive();
+          results[i] = bytes;
+          completed++;
+          task.downloadedPages = completed;
+          _syncDownloadNotification(current: task);
+          notifyListeners();
+        } catch (e) {
+          firstError ??= e;
+          return;
+        }
+      }
+    }
+
+    final workerCount = pages.length < _maxConcurrentPages
+        ? pages.length
+        : _maxConcurrentPages;
+    await Future.wait([
+      for (var w = 0; w < workerCount; w++) worker(),
+    ]);
+    if (firstError != null) throw firstError!;
+    ensureActive();
+    return [for (final bytes in results) bytes!];
   }
 
   Future<void> _processQueue({
     required LibraryRepository library,
     AppPreferencesRepository? prefs,
-    Future<List<PageUrl>> Function(DEpisode)? pageLoader,
   }) async {
     _lastLibrary = library;
     _lastPrefs = prefs;
-    _lastPageLoader = pageLoader;
     _ensureNotificationListener();
     if (_processing || _paused) return;
     _processing = true;
     var completedInBatch = 0;
+    final completedMediaIds = <String>{};
     try {
       while (!_paused) {
         final nextIdx = _queue.indexWhere(
@@ -755,8 +1078,14 @@ class ChapterDownloadService extends ChangeNotifier {
         if (prefs?.downloadWifiOnly == true) {
           final wifi = await NativePlatformService.instance.isWifiConnected();
           if (!wifi) {
-            _queue[nextIdx].status = DownloadTaskStatus.paused;
-            _queue[nextIdx].error = 'Waiting for Wi-Fi';
+            _paused = true;
+            for (final t in _queue) {
+              if (t.status == DownloadTaskStatus.queued) {
+                t.status = DownloadTaskStatus.paused;
+                t.error = 'Waiting for Wi-Fi';
+              }
+            }
+            unawaited(_persistQueue());
             _syncDownloadNotification(current: _queue[nextIdx]);
             notifyListeners();
             break;
@@ -767,6 +1096,7 @@ class ChapterDownloadService extends ChangeNotifier {
         final tid = _taskId(task.mediaId, task.key);
         _cancelledKeys.remove(tid);
         task.status = DownloadTaskStatus.downloading;
+        task.downloadedPages = 0;
         task.error = null;
         _syncDownloadNotification(current: task);
         notifyListeners();
@@ -774,11 +1104,12 @@ class ChapterDownloadService extends ChangeNotifier {
         File? tmpCbz;
         Directory? tmpFolder;
         try {
-          final pages = pageLoader != null
-              ? await pageLoader(task.episode)
+          final pages = task.pageLoader != null
+              ? await task.pageLoader!(task.episode)
               : await MahomiService.shared.getChapterPages(
                   task.episode,
                   prefs: _lastPrefs,
+                  sourceId: task.sourceId,
                 );
           if (_paused ||
               _cancelledKeys.contains(tid) ||
@@ -796,33 +1127,25 @@ class ChapterDownloadService extends ChangeNotifier {
           final dir = await _mediaDir(task.mediaId);
           if (!await dir.exists()) await dir.create(recursive: true);
 
+          final downloadedBytes = await _fetchAllPagesBounded(
+            task: task,
+            tid: tid,
+            pages: pages,
+          );
+
           if (task.saveAsCbz) {
             final entries = <({String name, Uint8List bytes})>[];
             var totalBytes = 0;
             for (var i = 0; i < pages.length; i++) {
-              if (_paused ||
-                  _cancelledKeys.contains(tid) ||
-                  !_queue.contains(task)) {
-                throw StateError('Download paused');
-              }
-              final p = pages[i];
-              final bytes = await _fetchPageBytes(p);
-              if (_paused ||
-                  _cancelledKeys.contains(tid) ||
-                  !_queue.contains(task)) {
-                throw StateError('Download paused');
-              }
-              final ext = _extFromUrl(p.url);
+              final ext = _extFromUrl(pages[i].url);
               final name = '${(i + 1).toString().padLeft(4, '0')}.$ext';
+              final bytes = downloadedBytes[i];
               entries.add((name: name, bytes: bytes));
               totalBytes += bytes.length;
-              task.downloadedPages = i + 1;
-              _syncDownloadNotification(current: task);
-              notifyListeners();
             }
             final encoded = totalBytes > 512 * 1024
-                ? await Isolate.run(() => _encodeCbz(entries))
-                : _encodeCbz(entries);
+                ? await Isolate.run(() => encodeCbzArchive(entries))
+                : encodeCbzArchive(entries);
             final outFile = await _cbzFileFor(task.mediaId, task.key);
             tmpCbz = File('${outFile.path}.part');
             await tmpCbz.writeAsBytes(encoded, flush: true);
@@ -839,30 +1162,16 @@ class ChapterDownloadService extends ChangeNotifier {
             }
             await tmpFolder.create(recursive: true);
             for (var i = 0; i < pages.length; i++) {
-              if (_paused ||
-                  _cancelledKeys.contains(tid) ||
-                  !_queue.contains(task)) {
-                throw StateError('Download paused');
-              }
-              final p = pages[i];
-              final bytes = await _fetchPageBytes(p);
-              if (_paused ||
-                  _cancelledKeys.contains(tid) ||
-                  !_queue.contains(task)) {
-                throw StateError('Download paused');
-              }
-              final ext = _extFromUrl(p.url);
+              final ext = _extFromUrl(pages[i].url);
               final file = File(
                 '${tmpFolder.path}/${(i + 1).toString().padLeft(4, '0')}.$ext',
               );
-              await file.writeAsBytes(bytes, flush: true);
-              task.downloadedPages = i + 1;
-              _syncDownloadNotification(current: task);
-              notifyListeners();
+              await file.writeAsBytes(downloadedBytes[i], flush: true);
             }
             await File('${tmpFolder.path}/meta.json').writeAsString(
               jsonEncode({
                 'key': task.key,
+                if (task.canonicalKey != null) 'canonicalKey': task.canonicalKey,
                 'name': task.episode.name,
                 'number': task.episode.episodeNumber,
               }),
@@ -876,21 +1185,34 @@ class ChapterDownloadService extends ChangeNotifier {
             tmpFolder = null;
           }
 
+          if (_cancelledKeys.contains(tid) || !_queue.contains(task)) {
+            final cbz = await _cbzFileFor(task.mediaId, task.key);
+            if (await cbz.exists()) await cbz.delete().catchError((_) => cbz);
+            final folder = await _folderFor(task.mediaId, task.key);
+            if (await folder.exists()) {
+              await folder.delete(recursive: true).catchError((_) => folder);
+            }
+            throw StateError('Download cancelled');
+          }
+
           await _recordIndexEntry(
             mediaId: task.mediaId,
             key: task.key,
             episode: task.episode,
             mediaTitle: task.mediaTitle,
+            sourceId: task.sourceId,
             saveAsCbz: task.saveAsCbz,
           );
           task.status = DownloadTaskStatus.completed;
           completedInBatch++;
+          completedMediaIds.add(task.mediaId);
           final currentEntry = library.stateFor(task.mediaId);
           if (currentEntry != null) {
-            final canonical = canonicalChapterNumberKey(
-              task.episode,
-              title: task.mediaTitle,
-            );
+            final canonical = task.canonicalKey ??
+                canonicalChapterNumberKey(
+                  task.episode,
+                  title: task.mediaTitle,
+                );
             await library.upsertControlState(
               currentEntry.copyWith(
                 downloadedChapterKeys: {
@@ -901,6 +1223,7 @@ class ChapterDownloadService extends ChangeNotifier {
               ),
             );
           }
+          unawaited(_persistQueue());
           _syncDownloadNotification();
           notifyListeners();
         } catch (e) {
@@ -919,6 +1242,7 @@ class ChapterDownloadService extends ChangeNotifier {
           } else if (e.toString().contains('Download paused') && !_paused) {
             // Resumed while exiting previous iteration — requeue cleanly.
             task.status = DownloadTaskStatus.queued;
+            task.downloadedPages = 0;
             task.error = null;
           } else {
             task.status = DownloadTaskStatus.failed;
@@ -927,12 +1251,19 @@ class ChapterDownloadService extends ChangeNotifier {
               fallback: 'Download failed. Check your connection and retry.',
             );
           }
+          unawaited(_persistQueue());
           _syncDownloadNotification();
           notifyListeners();
         }
       }
       if (!_paused && completedInBatch > 0 && activeCount == 0) {
         unawaited(NativePlatformService.instance.cancelDownloadNotification());
+        final payload = completedMediaIds.length == 1
+            ? NotificationRoute(
+                type: 'downloads',
+                mediaId: completedMediaIds.first,
+              ).toPayload()
+            : const NotificationRoute(type: 'downloads_queue').toPayload();
         unawaited(
           NativePlatformService.instance.showNotification(
             channelId: 'mangrin_updates',
@@ -941,6 +1272,7 @@ class ChapterDownloadService extends ChangeNotifier {
             body: completedInBatch == 1
                 ? '1 chapter saved offline'
                 : '$completedInBatch chapters saved offline',
+            payload: payload,
           ),
         );
       }
@@ -950,13 +1282,7 @@ class ChapterDownloadService extends ChangeNotifier {
         _restartRequested = false;
         final lib = _lastLibrary;
         if (lib != null) {
-          unawaited(
-            _processQueue(
-              library: lib,
-              prefs: _lastPrefs,
-              pageLoader: _lastPageLoader,
-            ),
-          );
+          unawaited(_processQueue(library: lib, prefs: _lastPrefs));
         }
       }
     }

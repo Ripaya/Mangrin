@@ -8,6 +8,7 @@ import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/anilist_auth_service.dart';
 import '../../../data/services/chapter_download_service.dart';
 import '../../../data/services/history_service.dart';
+import '../../../data/services/mahomi_service.dart';
 import '../../../data/services/tracking_sync_service.dart';
 import '../models/reader_settings.dart';
 import '../reader_controller.dart';
@@ -75,6 +76,7 @@ class ReadingSessionLauncher {
         anilistAuth: anilistAuth,
         downloads: downloadService,
         downloadPageLoader: downloadPageLoader ?? pageLoader,
+        sourceId: MahomiService.sourceIdFromExtension(source.id),
       ),
     );
 
@@ -103,6 +105,7 @@ class ReadingSessionLauncher {
     required AniListAuthService? anilistAuth,
     required ChapterDownloadService downloads,
     required Future<List<PageUrl>> Function(DEpisode chapter)? downloadPageLoader,
+    String? sourceId,
   }) {
     final chapterNumber = parseEpisodeNumber(episode, title: media.title);
     if (chapterNumber != null) {
@@ -143,6 +146,7 @@ class ReadingSessionLauncher {
             episodes: ahead,
             library: library,
             prefs: prefs,
+            sourceId: sourceId,
             pageLoader: downloadPageLoader,
           ),
         );
