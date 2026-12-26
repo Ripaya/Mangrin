@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.3-alpha+17` • App ID: `manga.grin`
+## Current Version: `0.3.4-alpha+18` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -55,6 +55,8 @@
   - Android notification deep-linking (`MainActivity.kt`, `DownloadForegroundService.kt`, `NotificationRoute`, `manga.grin/notification_taps`) queued across App Lock, plus shared `UpdateEventsService` syncing chapter releases and news with the Home `Updates & News` squircle strip
   - Replaced monolithic `content_menu_sheet.dart` and orphaned `stack_entry_sheet.dart` with shared `ContentActionPill`, compact pull-up pill `ContentMenuLauncher`, and focused `widgets/sheets/*` popups synced via `StackContentCache` change notifications
   - Extracted `lib/data/services/mahomi/` submodules, `download_models.dart`, `content_source_dialogs.dart`, and `content_detail_components.dart`; polished motion curves (`MangrinMotion`) and press/tab animations
+
+- [x] File-size modularization & release build (`0.3.4-alpha+18`): split the 10 largest files (`mahomi_service.dart`, `chapters_screen.dart`, `reader_screen.dart`, `content_detail_screen.dart`, `settings_screen.dart`, `chapter_download_service.dart`, `app_preferences_repository.dart`, `stack_tab_view.dart`, `source_key_service.dart`, `media_collection_view.dart`) into cohesive submodules and `part` files so every Dart file stays under 1,000 lines; bumped version to `0.3.4-alpha+18` and compiled release APK
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

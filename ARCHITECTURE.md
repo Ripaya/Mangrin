@@ -18,7 +18,9 @@ lib/
 │   ├── repositories/             # LibraryRepository, AppPreferencesRepository, MetadataRepository, NewsRepository
 │   ├── services/                 # BinaryBackupCodec (.mgb), AppLockService, ChapterDownloadService,
 │   │   │                         # download_models.dart, UpdateEventsService, StackContentCache, MahomiService
-│   │   └── mahomi/               # mahomi_models.dart, mahomi_cache_codec.dart, mahomi_transports.dart, mahomi_adapters.dart
+│   │   └── mahomi/               # mahomi_models, mahomi_cache_codec, mahomi_transports, mahomi_adapters, mahomi_service_{bundle,matching,chapters}
+│   │   ├── downloads/            # chapter_download_storage.dart, chapter_download_worker.dart
+│   │   └── source_keys/          # source_key_models.dart, source_key_store.dart, source_key_extractor.dart
 │   └── sources/                  # AniListSource, MalRssSource, MangrinCustomSource
 └── features/
     ├── shell/
@@ -75,7 +77,7 @@ lib/
 2. **Stack** — Unified personal reading tracker & management hub across Manga, Manhwa, Webtoons, and Comics.
 3. **You** — Profile (PFP & name), Accounts & Sync (`AniListAuthService` + `TrackingSyncService`), Mahomi (`MahomiService`), Settings, Data & Security (`.mgb` selective backup/restore, lock, permissions, delete all), and About.
 
-## Reading, Sources & Sync (`0.3.3-alpha`)
+## Reading, Sources & Sync (`0.3.4-alpha`)
 - **Tracking Sync (`TrackingSyncService`):** Reconciles `TrackedEntry` (`status`, `chaptersRead`, `rating`, `rereads`, `startDate`, `endDate`, `notes`, `isHidden`, `sourcePinned`) between `LibraryRepository` and `AniListAuthService` (`SaveMediaListEntry`) using either `Global Tracking` (`Auto-Update (Highest)` / `Priority Update`) or `Specific Tracking` (isolated per-service panels + exception auto-shift). Reading start/end dates auto-set locally on progress/completion and backfill earlier real dates from AniList.
 - **Mahomi Sources (`MahomiService` + `lib/data/services/mahomi/`):** Integrates native Dart sources via `mahomi_plugin`, single-file `bundle.json` loading with atomic cache, domain-validated `CookieStore`, WebView challenge handling, and on-device signing key generation (`SourceKeyExtractor.kt` + `source_key_service.dart`). Pinned sources (`sourcePinned` / `strictSource: true`) are strictly honored without silent fallback; Auto manual search queries all sources in parallel while keeping each candidate's `sourceId`.
 - **Offline Downloads (`ChapterDownloadService` + `download_models.dart`):** Persists queue state atomically in serialized `queue.json` (restoring interrupted tasks as paused), isolates per-task `pageLoader` and `canonicalKey`, preserves verified offline downloads across source switches via canonical index + legacy folder backfill, and supports pause/resume/retry-failed/cancel-all.
