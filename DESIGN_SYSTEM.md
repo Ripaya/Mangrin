@@ -49,3 +49,6 @@ All UI components consume semantic tokens via `MangrinColors.of(context)` so fut
    - `MangrinPillButton`, `MangrinSelectChip`, `MangrinSegmentGroup`, `MangrinSectionCard`, `MangrinSectionHeader`, `MangrinSheetHandle`, and `MangrinBadge` standardize button, chip, segment, card, and badge styling app-wide.
 4. **Expanding Pill Action Menu (`ContentActionPill` + `ContentMenuLauncher`):**
    - Tapping the Menu button beside `Read` expands a staggered list of capsule buttons (`Source`, `Tracking`, `Downloads`, `Extras`) upward or downward from the pill; each capsule opens its dedicated frosted popup sheet.
+   - Both `ContentDetailScreen` (bottom) and `ChaptersScreen` (top) use the same hybrid inline + floating behavior.
+5. **Squiggle Progress Bar (`MangrinSquiggleProgressBar`):**
+   - Animated dual-layer sinusoidal active track inspired by the header wordmark wave, ending in a crisp progress head dot, pausing automatically at `0%`/`100%` or under reduced motion.

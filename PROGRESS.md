@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.5-alpha+19` • App ID: `manga.grin`
+## Current Version: `0.3.6-alpha+20` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -65,6 +65,15 @@
   - Redesigned app icon, adaptive icon, monochrome icon, `24dp` notification icon, and banners around a single mathematically symmetrical Manga-M Grin Crest (removed tilt, echo shadow, stray dot, and mismatched wink)
   - Fixed chapter count provenance (`b8dab8c`) so source-extracted totals update and yield cleanly to AniList
   - Enabled R8 (`isMinifyEnabled`), `isShrinkResources`, `useLegacyPackaging` compressed `.so`, `--split-debug-info`, compact in-app icons, and level-9 ZIP repack for minimal APK size
+
+- [x] M-heart face icon, trailer accuracy/40%-pause, squiggle progress, page-level tracker & consent pass (`0.3.6-alpha+20`):
+  - Redesigned app, monochrome, `24dp` notification, mipmap, and banner icons around Concept 4 (symmetrical crimson M-heart mask with hidden `"M"` brow, happy crescent eyes, and chartreuse grin)
+  - Fixed `TrailerService` matching (desktop Chrome UA, expanded official publisher list, stop-word filtering, synonym-aware scoring, format-aware queries, noise rejection, v2 cache key, session-only misses) and added `setPaused` WebView control pausing trailers whenever `>40%` clipped off-screen (`visibleFraction < 0.60`) or backgrounded
+  - Added `MangrinSquiggleProgressBar` (animated sinusoidal fill with glow + progress head dot) statically beneath the Read pill in Chapters View and across Content View & Stack cards
+  - Removed Downloads Queue button from Chapters View header and upgraded Chapters View to the hybrid inline+floating `[Menu | Read]` pill at the top
+  - Added page-level reading tracker (`lastPage*` fields on `TrackedEntry`, `savedPageForChapter`, `saveReadingPageProgress`, debounced saves, exact page resume across local/remote and continuous/paged modes, and automatic reset when source/language/scanlator/match changes)
+  - Enforced explicit user consent with stated reasons before auto-switching bound sources (`showSourceSwitchConsentDialog`), languages (`showMahomiLanguagePickerSheet`), or scanlators (`showScanlatorLimitDialog`), including cached direct-Read launch
+  - Removed `"App background"` and `"Default format"` settings (plus unused `_BackgroundSwatchButton` and deep-search entry) and upgraded remaining muted labels/icons to `colors.mutedInk` / `colors.primaryInk`
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)
