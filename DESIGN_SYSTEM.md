@@ -20,6 +20,11 @@ All UI components consume semantic tokens via `MangrinColors.of(context)` so fut
 | `background` | `#FFFFFF` | `#000000` | Root canvas, frosted glass tint base |
 | `onBackground` | `#000000` | `#FFFFFF` | `"rin"` wordmark letters, search icon, high-contrast foreground |
 | `surfaceElevated` | `#F5F4F2` | `#141413` | Curved cards & elevated tonal containers |
+| `surfaceControl` | `#EAE7E1` | `#262521` | Unselected chips, dropdown pills & controls inside cards |
+| `borderSubtle` | `#CEC9C0` | `#3E3B35` | Hairline borders around controls & sheets |
+| `primaryTint` / `primaryInk` | `#FCE6E6` / `#B00001` | `#3D1313` / `#FF7E7E` | Accessible tonal primary badges, destructive fills & text |
+| `secondaryTint` / `secondaryInk` | `#ECF2C6` / `#3F4904` | `#2E3512` / `#DCEB74` | Accessible chartreuse tonal badges & text |
+| `mutedInk` | `#524E47` | `#C4BFB7` | AA+ readable muted labels & captions |
 
 ---
 
@@ -40,3 +45,7 @@ All UI components consume semantic tokens via `MangrinColors.of(context)` so fut
    - Three tabs: **`Home`**, **`Stack`**, **`You`**.
    - Frosted-glass pill (`BackdropFilter` blur + translucent `background` + hairline `tertiary` border).
    - Inactive tabs display bold icons only; the active tab smoothly morphs its icon into its label inside an animated `primary` capsule.
+3. **Shared Controls (`lib/features/shell/widgets/mangrin_controls.dart`):**
+   - `MangrinPillButton`, `MangrinSelectChip`, `MangrinSegmentGroup`, `MangrinSectionCard`, `MangrinSectionHeader`, `MangrinSheetHandle`, and `MangrinBadge` standardize button, chip, segment, card, and badge styling app-wide.
+4. **Expanding Pill Action Menu (`ContentActionPill` + `ContentMenuLauncher`):**
+   - Tapping the Menu button beside `Read` expands a staggered list of capsule buttons (`Source`, `Tracking`, `Downloads`, `Extras`) upward or downward from the pill; each capsule opens its dedicated frosted popup sheet.

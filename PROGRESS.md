@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.4-alpha+18` • App ID: `manga.grin`
+## Current Version: `0.3.5-alpha+19` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -57,6 +57,14 @@
   - Extracted `lib/data/services/mahomi/` submodules, `download_models.dart`, `content_source_dialogs.dart`, and `content_detail_components.dart`; polished motion curves (`MangrinMotion`) and press/tab animations
 
 - [x] File-size modularization & release build (`0.3.4-alpha+18`): split the 10 largest files (`mahomi_service.dart`, `chapters_screen.dart`, `reader_screen.dart`, `content_detail_screen.dart`, `settings_screen.dart`, `chapter_download_service.dart`, `app_preferences_repository.dart`, `stack_tab_view.dart`, `source_key_service.dart`, `media_collection_view.dart`) into cohesive submodules and `part` files so every Dart file stays under 1,000 lines; bumped version to `0.3.4-alpha+18` and compiled release APK
+
+- [x] UI consistency, contrast, symmetrical icon & minimal APK pass (`0.3.5-alpha+19`):
+  - Replaced modal pill menu sheet with staggered expanding capsule buttons (`Source`, `Tracking`, `Downloads`, `Extras`) anchored straight to the Menu button beside `Read` (auto-expands upward/downward)
+  - Upgraded `MangrinColors` & `MangrinTheme` with `surfaceControl`, `borderSubtle`, `primaryTint`/`primaryInk`, `secondaryTint`/`secondaryInk`, sharper `mutedInk`, and full Material 3 component themes (`chipTheme`, `switchTheme`, `checkboxTheme`, `radioTheme`, buttons, dialogs, sheets, popups)
+  - Introduced shared `mangrin_controls.dart` (`MangrinPillButton`, `MangrinSelectChip`, `MangrinSegmentGroup`, `MangrinSectionCard`, `MangrinSectionHeader`, `MangrinSheetHandle`, `MangrinBadge`) and adopted them across Settings, Accounts, Stack, Chapters, Reader Settings, Mahomi, Content sheets, Downloads Queue, and About
+  - Redesigned app icon, adaptive icon, monochrome icon, `24dp` notification icon, and banners around a single mathematically symmetrical Manga-M Grin Crest (removed tilt, echo shadow, stray dot, and mismatched wink)
+  - Fixed chapter count provenance (`b8dab8c`) so source-extracted totals update and yield cleanly to AniList
+  - Enabled R8 (`isMinifyEnabled`), `isShrinkResources`, `useLegacyPackaging` compressed `.so`, `--split-debug-info`, compact in-app icons, and level-9 ZIP repack for minimal APK size
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

@@ -60,10 +60,10 @@ android {
 
     buildTypes {
         release {
-            // Keep R8 disabled so dynamically loaded Mihon/Aniyomi extension APKs
-            // (DexClassLoader + reflection) don't hit native NoClassDefFoundError.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // Enable R8 code & resource shrinking now that Mangrin uses the
+            // native Dart Mahomi module rather than dynamically loaded APKs.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -78,6 +78,7 @@ android {
 
     packaging {
         jniLibs {
+            useLegacyPackaging = true
             excludes += setOf(
                 "lib/x86/**",
                 "lib/x86_64/**",

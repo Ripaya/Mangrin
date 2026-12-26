@@ -98,7 +98,7 @@ out = apk_in + ".min"
 
 with zipfile.ZipFile(apk_in) as zin:
     infos = zin.infolist()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zout:
         for item in infos:
             src = os.path.join(extract_dir, item.filename)
             if os.path.isfile(src):
