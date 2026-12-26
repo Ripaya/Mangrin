@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/source_models.dart';
@@ -152,7 +153,7 @@ class CachedStackChapters {
 /// Disk-backed cache storing chapter lists, available languages, and scanlators
 /// for titles saved in the user's Stack so Stack content stays accessible offline
 /// and opens instantaneously.
-class StackContentCache {
+class StackContentCache extends ChangeNotifier {
   StackContentCache({Directory? rootDirectoryOverride})
       : _rootOverride = rootDirectoryOverride;
 
@@ -249,6 +250,7 @@ class StackContentCache {
       await tmp.writeAsString(jsonEncode(entry.toJson()), flush: true);
       await tmp.rename(file.path);
     } catch (_) {}
+    notifyListeners();
   }
 
   Future<void> remove(String mediaId) async {
@@ -258,6 +260,7 @@ class StackContentCache {
       final file = await _existingFileFor(mediaId);
       if (file != null && await file.exists()) await file.delete();
     } catch (_) {}
+    notifyListeners();
   }
 
   Future<void> clearAll() async {
@@ -267,5 +270,6 @@ class StackContentCache {
       final dir = await _existingDir();
       if (dir != null) await dir.delete(recursive: true);
     } catch (_) {}
+    notifyListeners();
   }
 }

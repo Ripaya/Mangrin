@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,21 +9,24 @@ import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/models/media_item.dart';
+import '../../data/models/reading_status.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/models/source_models.dart';
+import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/stack_content_cache.dart';
+import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
 import '../reader/reader_screen.dart';
 import '../reader/services/reading_session_launcher.dart';
 import '../shell/mangrin_shell_scope.dart';
-import '../shell/widgets/brand_primitives.dart';
-import '../shell/widgets/mangrin_image.dart';
-import 'widgets/content_menu_sheet.dart';
-import 'widgets/trailer_banner_player.dart';
+import 'widgets/content_action_pill.dart';
+import 'widgets/content_detail_components.dart';
+import 'widgets/content_menu_launcher.dart';
+import 'widgets/sheets/content_source_dialogs.dart';
 
 /// Redesigned Content View with morphing marquee header, dominant-color
 /// fallback poster, mesh-blurred poster-to-cover transition, staff dropdown,
@@ -35,19 +36,26 @@ class ContentDetailScreen extends StatefulWidget {
     super.key,
     required this.media,
     required this.library,
+    this.openChaptersOnStart = false,
   });
 
   final MediaItem media;
   final LibraryRepository library;
+  final bool openChaptersOnStart;
 
   static Future<void> open(
     BuildContext context, {
     required MediaItem media,
     required LibraryRepository library,
+    bool openChaptersOnStart = false,
   }) {
     return Navigator.of(context).push<void>(
       MangrinPageRoute<void>(
-        builder: (_) => ContentDetailScreen(media: media, library: library),
+        builder: (_) => ContentDetailScreen(
+          media: media,
+          library: library,
+          openChaptersOnStart: openChaptersOnStart,
+        ),
       ),
     );
   }
@@ -73,9 +81,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   CachedStackChapters? _cachedChapters;
 
   bool _cachedMatchesBinding(
-    CachedStackChapters cached,
+    CachedStackChapters? cached,
     TrackedEntry? state,
   ) {
+    if (cached == null) return false;
     final stateSource = MahomiService.sourceIdFromExtension(
       state?.sourceExtensionId,
     );
@@ -88,6 +97,48 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       return false;
     }
     return true;
+  }
+
+  CachedStackChapters? _matchingCached(TrackedEntry? state) =>
+      _cachedMatchesBinding(_cachedChapters, state) ? _cachedChapters : null;
+
+  void _syncCachedFromShared() {
+    final latest = StackContentCache.shared.peek(widget.media.id);
+    if (latest != null && mounted && !identical(latest, _cachedChapters)) {
+      setState(() => _cachedChapters = latest);
+    }
+  }
+
+  Future<void> _hydrateReadingDatesFromAniList() async {
+    if (!mounted) return;
+    final scope = MangrinShellScope.maybeOf(context);
+    final auth = scope?.anilistAuth;
+    final prefs = scope?.prefs;
+    if (auth == null || !auth.isLoggedIn) return;
+    if (prefs?.trackingMode == TrackingMode.specific) return;
+    final current = widget.library.stateFor(widget.media.id);
+    if (current == null || !current.inStack) return;
+    if (current.startDate != null && current.endDate != null) return;
+    if (TrackingSyncService.isInDefaultUntrackedCategory(current, prefs)) {
+      return;
+    }
+    final mediaId = TrackingSyncService.parseAniListMediaId(widget.media.id);
+    if (mediaId == null) return;
+    try {
+      final remote = await auth.fetchMediaListEntry(mediaId);
+      if (remote == null || !mounted) return;
+      final latest = widget.library.stateFor(widget.media.id);
+      if (latest == null || !latest.inStack) return;
+      final nextStart = latest.startDate ?? remote.startDate;
+      final nextEnd = latest.endDate ?? remote.endDate;
+      if (nextStart != latest.startDate || nextEnd != latest.endDate) {
+        await widget.library.upsertControlState(
+          latest.copyWith(startDate: nextStart, endDate: nextEnd),
+        );
+      }
+    } catch (_) {
+      // Best-effort silent hydration; offline reads remain unaffected.
+    }
   }
 
   Future<void> _openCachedChapters(
@@ -230,7 +281,142 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         forcedMatchedSlug != null ||
         forcedMatchedTitle != null ||
         clearManualMatch;
-    if (!openReaderDirectly && !hasExplicitRequest) {
+      if (openReaderDirectly && !hasExplicitRequest) {
+        final state = widget.library.stateFor(widget.media.id);
+        final cached =
+            StackContentCache.shared.peek(widget.media.id) ?? _cachedChapters;
+        final cachedMatching =
+            cached != null &&
+                cached.chapters.isNotEmpty &&
+                _cachedMatchesBinding(cached, state)
+            ? cached
+            : null;
+        if (cachedMatching != null) {
+          final ordered = sortChaptersAscending(
+            cachedMatching.chapters,
+            title: widget.media.title,
+          );
+          final nextIdx = nextUnreadChapterIndex(
+            ordered,
+            state?.chaptersRead ?? 0,
+            chapterReadWatermark: state?.chapterReadWatermark,
+            readKeys: state?.readChapterKeys ?? const {},
+            unreadKeys: state?.unreadChapterKeys ?? const {},
+            title: widget.media.title,
+          );
+          final targetEp = ordered[nextIdx];
+          final targetCanonical = canonicalChapterNumberKey(
+            targetEp,
+            title: widget.media.title,
+          );
+          final downloaded = await ChapterDownloadService.shared
+              .isChapterDownloadedOnDisk(
+                widget.media.id,
+                chapterKey(targetEp),
+                canonicalKey: targetCanonical,
+              );
+          if (downloaded && mounted) {
+            final source = Source(
+              id:
+                  cachedMatching.sourceId ??
+                  MahomiService.shared.createMahomiSource().id,
+              name: cachedMatching.sourceName ?? 'Offline Downloads',
+              baseUrl: cachedMatching.sourceBaseUrl ?? '',
+              lang: cachedMatching.language,
+              itemType: ItemType.manga,
+            );
+            _navigatingToChapters = true;
+            final ctrl = ReadingSessionLauncher.buildController(
+              media: state?.media ?? widget.media,
+              source: source,
+              orderedChapters: ordered,
+              initialChapterIndex: nextIdx,
+              library: widget.library,
+              prefs: prefs,
+              anilistAuth: scope?.anilistAuth,
+              pageLoader: (episode) => MahomiService.shared.getChapterPages(
+                episode,
+                prefs: prefs,
+                sourceId: MahomiService.sourceIdFromExtension(source.id),
+              ),
+              primaryScanlator: cachedMatching.primaryScanlator,
+              primaryScanlatorMaxChapter:
+                  cachedMatching.primaryScanlatorMaxChapter,
+              continuationScanlators: cachedMatching.continuationScanlators,
+            );
+            try {
+              await ReaderScreen.open(
+                context,
+                title: widget.media.title,
+                controller: ctrl,
+              );
+            } finally {
+              if (mounted) {
+                _navigatingToChapters = false;
+                _syncCachedFromShared();
+              }
+            }
+            return;
+          }
+        } else {
+          // Even without a chapter-list cache, if the next unread chapter is
+          // stored offline on disk, launch it immediately with zero network.
+          final offline = await ChapterDownloadService.shared
+              .listDownloadedEpisodes(
+                widget.media.id,
+                title: widget.media.title,
+              );
+          if (offline.isNotEmpty && mounted) {
+            final nextIdx = nextUnreadChapterIndex(
+              offline,
+              state?.chaptersRead ?? 0,
+              chapterReadWatermark: state?.chapterReadWatermark,
+              readKeys: state?.readChapterKeys ?? const {},
+              unreadKeys: state?.unreadChapterKeys ?? const {},
+              title: widget.media.title,
+            );
+            final ep = offline[nextIdx];
+            final epRead = isChapterMarkedRead(
+              ep,
+              chaptersRead: state?.chaptersRead ?? 0,
+              chapterReadWatermark: state?.chapterReadWatermark,
+              readKeys: state?.readChapterKeys ?? const {},
+              unreadKeys: state?.unreadChapterKeys ?? const {},
+              title: widget.media.title,
+            );
+            if (!epRead) {
+              const offlineSource = Source(
+                id: 'offline',
+                name: 'Offline Downloads',
+                baseUrl: '',
+                itemType: ItemType.manga,
+              );
+              _navigatingToChapters = true;
+              final ctrl = ReadingSessionLauncher.buildController(
+                media: state?.media ?? widget.media,
+                source: offlineSource,
+                orderedChapters: offline,
+                initialChapterIndex: nextIdx,
+                library: widget.library,
+                prefs: prefs,
+                anilistAuth: scope?.anilistAuth,
+                pageLoader: (_) async => const [],
+              );
+              try {
+                await ReaderScreen.open(
+                  context,
+                  title: widget.media.title,
+                  controller: ctrl,
+                );
+              } finally {
+                if (mounted) _navigatingToChapters = false;
+              }
+              return;
+            }
+          }
+        }
+      }
+      if (!openReaderDirectly && !hasExplicitRequest) {
       final state = widget.library.stateFor(widget.media.id);
       final cached =
           StackContentCache.shared.peek(widget.media.id) ?? _cachedChapters;
@@ -261,6 +447,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         state?.sourceExtensionId,
       );
       final rawSourceId = overrideSourceId ?? prevSourceId;
+      final strictSource =
+          overrideSourceId != null ||
+          (state?.sourcePinned == true && prevSourceId != null);
       final hasForcedMatch =
           forcedMatchedId != null && forcedMatchedId.trim().isNotEmpty;
       final rawSourceChanged =
@@ -287,6 +476,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       final result = await MahomiService.shared.loadChaptersForMedia(
         widget.media,
         forcedSourceId: rawSourceId,
+        strictSource: strictSource,
         overrideLanguage: requestPreferenceLanguage,
         preferredScanlator: requestPreferenceScanlator,
         stickToScanlator: effectiveStick,
@@ -310,42 +500,16 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           ? widget.media.copyWith(totalChapters: result.confirmedChapterCount)
           : widget.media;
 
-      final cached = CachedStackChapters(
-        chapters: chapters,
-        language: result.language,
-        availableLanguages: result.availableLanguages,
-        scanlators: result.scanlators,
-        cachedAt: DateTime.now(),
-        matchedId: result.matchedId,
-        matchedTitle: result.matchedTitle,
-        matchedUrl: result.matchedUrl,
-        matchedSlug: result.matchedSlug,
-        sourceId: matchedSource.id,
-        sourceName: matchedSource.name,
-        sourceBaseUrl: matchedSource.baseUrl,
-        primaryScanlator: result.primaryScanlator,
-        primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
-        continuationScanlators: result.continuationScanlators,
-        scanlatorChapterCounts: result.scanlatorChapterCounts,
-        confirmedChapterCount: result.confirmedChapterCount,
-        chapterCountFromSource: result.chapterCountFromSource,
-      );
-      _cachedChapters = cached;
-      unawaited(StackContentCache.shared.put(widget.media.id, cached));
-
-      await widget.library.saveChapterBinding(
+      final cached = await persistMahomiLoadResult(
         media: widget.media,
-        sourceExtensionId: matchedSource.id ?? 'mahomi',
+        result: result,
+        library: widget.library,
+        sourcePinned: strictSource,
         preferredLanguage: requestPreferenceLanguage,
         preferredScanlator: requestPreferenceScanlator,
         stickToScanlator: effectiveStick,
-        matchedSourceId: result.matchedId,
-        matchedTitle: result.matchedTitle,
-        matchedUrl: result.matchedUrl,
-        matchedSlug: result.matchedSlug,
-        confirmedChapterCount: result.confirmedChapterCount,
-        latestChapterNumber: result.sourceChapterCount?.toDouble(),
       );
+      _cachedChapters = cached;
 
       if (!mounted) return;
       _pullUpProgress.value = 0.0;
@@ -399,7 +563,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             final st = widget.library.stateFor(widget.media.id);
             if (st != null) {
               await widget.library.upsertControlState(
-                st.copyWith(stickToScanlator: false),
+                st.copyWith(
+                  stickToScanlator: false,
+                  clearPreferredScanlator: true,
+                ),
               );
             }
             if (mounted) {
@@ -421,7 +588,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             controller: ctrl,
           );
         } finally {
-          if (mounted) _navigatingToChapters = false;
+          if (mounted) {
+            _navigatingToChapters = false;
+            _syncCachedFromShared();
+          }
         }
       } else {
         try {
@@ -446,7 +616,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             chapterCountFromSource: result.chapterCountFromSource,
           );
         } finally {
-          if (mounted) _navigatingToChapters = false;
+          if (mounted) {
+            _navigatingToChapters = false;
+            _syncCachedFromShared();
+          }
         }
       }
     } on MahomiChallengeException catch (e) {
@@ -457,45 +630,26 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         _fetchingChapters = false;
         _chaptersError = true;
       });
-      final openWv = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Cloudflare / Bot Check'),
-          content: Text(e.message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Open WebView'),
-            ),
-          ],
-        ),
-      );
-      if (openWv == true) {
-        final ok = await MahomiService.shared.solveChallengeForSource(e.sourceId);
-        if (ok && mounted) {
-          await _triggerLoadChapters(
-            openReaderDirectly: openReaderDirectly,
-            overrideSourceId: overrideSourceId,
-            overrideLanguage: overrideLanguage,
-            overrideScanlator: overrideScanlator,
-            overrideStickToScanlator: overrideStickToScanlator,
-            forcedMatchedId: forcedMatchedId,
-            forcedMatchedUrl: forcedMatchedUrl,
-            forcedMatchedSlug: forcedMatchedSlug,
-            forcedMatchedTitle: forcedMatchedTitle,
-            clearManualMatch: clearManualMatch,
-          );
-        } else if (mounted) {
-          showMangrinSnackBar(
-            context,
-            'Verification was not completed',
-            isError: true,
-          );
-        }
+      final ok = await showMahomiChallengeDialog(context, e);
+      if (ok == true && mounted) {
+        await _triggerLoadChapters(
+          openReaderDirectly: openReaderDirectly,
+          overrideSourceId: overrideSourceId,
+          overrideLanguage: overrideLanguage,
+          overrideScanlator: overrideScanlator,
+          overrideStickToScanlator: overrideStickToScanlator,
+          forcedMatchedId: forcedMatchedId,
+          forcedMatchedUrl: forcedMatchedUrl,
+          forcedMatchedSlug: forcedMatchedSlug,
+          forcedMatchedTitle: forcedMatchedTitle,
+          clearManualMatch: clearManualMatch,
+        );
+      } else if (ok == false && mounted) {
+        showMangrinSnackBar(
+          context,
+          'Verification was not completed',
+          isError: true,
+        );
       }
     } on MahomiLanguageUnavailableException catch (e) {
       if (!mounted) return;
@@ -509,28 +663,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         showMangrinSnackBar(context, mahomiErrorMessage(e), isError: true);
         return;
       }
-      final picked = await showModalBottomSheet<String>(
-        context: context,
-        builder: (ctx) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              ListTile(
-                title: Text(
-                  'No "${e.requestedLanguage.toUpperCase()}" chapters. Choose language:',
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-              ),
-              for (final code in e.availableLanguages)
-                ListTile(
-                  title: Text(
-                    MahomiService.knownLanguages[code] ?? code.toUpperCase(),
-                  ),
-                  onTap: () => Navigator.of(ctx).pop(code),
-                ),
-            ],
-          ),
-        ),
+      final picked = await showMahomiLanguagePickerSheet(
+        context,
+        availableLanguages: e.availableLanguages,
+        title:
+            'No "${e.requestedLanguage.toUpperCase()}" chapters. Choose language:',
       );
       if (picked == null || !mounted) return;
       await _triggerLoadChapters(
@@ -547,10 +684,16 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      final cached = _cachedChapters ??
+      final state = widget.library.stateFor(widget.media.id);
+      final cached =
+          _cachedChapters ??
           await StackContentCache.shared.get(widget.media.id);
       if (!mounted) return;
-      if (cached != null && cached.chapters.isNotEmpty && !openReaderDirectly) {
+      if (!hasExplicitRequest &&
+          cached != null &&
+          cached.chapters.isNotEmpty &&
+          _cachedMatchesBinding(cached, state) &&
+          !openReaderDirectly) {
         _cachedChapters = cached;
         _pullUpProgress.value = 0.0;
         _navigatingToChapters = true;
@@ -593,6 +736,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   Future<void> _openManualMatchPicker({bool openReaderDirectly = false}) async {
+    final scope = MangrinShellScope.maybeOf(context);
+    final prefs = scope?.prefs;
+    final state = widget.library.stateFor(widget.media.id);
+    String? pickerSourceId = state?.sourcePinned == true
+        ? MahomiService.sourceIdFromExtension(state?.sourceExtensionId)
+        : null;
+    final sources = MahomiService.shared.sourcesSupporting('search');
     final queryCtrl = TextEditingController(text: widget.media.title);
     var loading = true;
     var started = false;
@@ -610,6 +760,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         final list = await MahomiService.shared.searchCandidatesForMedia(
           widget.media,
           customQuery: queryCtrl.text.trim(),
+          forcedSourceId: pickerSourceId,
+          strictSource: pickerSourceId != null,
+          searchAllSources: pickerSourceId == null,
+          prefs: prefs,
         );
         if (!sheetOpen) return;
         setModalState(() {
@@ -646,14 +800,50 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (sources.isNotEmpty) ...[
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: const Text('All'),
+                            selected: pickerSourceId == null,
+                            onSelected: (_) {
+                              setModalState(() => pickerSourceId = null);
+                              search(setModalState);
+                            },
+                          ),
+                        ),
+                        for (final s in sources)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(s.name),
+                              selected: pickerSourceId == s.id,
+                              onSelected: (_) {
+                                setModalState(() => pickerSourceId = s.id);
+                                search(setModalState);
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Row(
                   children: [
                     Expanded(
                       child: TextField(
                         controller: queryCtrl,
-                        decoration: const InputDecoration(
-                          hintText: 'Search title manually...',
+                        decoration: InputDecoration(
+                          hintText: pickerSourceId != null
+                              ? 'Search ${MahomiService.shared.sourceDisplayName(pickerSourceId!)}...'
+                              : 'Search title manually...',
                         ),
                         onSubmitted: (_) => search(setModalState),
                       ),
@@ -667,16 +857,22 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                 ),
                 const SizedBox(height: 12),
                 if (loading)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: CircularProgressIndicator(),
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: CircularProgressIndicator(),
+                    ),
                   )
                 else if (err != null)
                   Text(err!)
                 else if (candidates.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Text('No matching titles found.'),
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      pickerSourceId != null
+                          ? 'No matching titles on ${MahomiService.shared.sourceDisplayName(pickerSourceId!)}.'
+                          : 'No matching titles found.',
+                    ),
                   )
                 else
                   ConstrainedBox(
@@ -694,6 +890,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           ),
                           subtitle: Text(
                             [
+                              if (c.sourceId != null && c.sourceId!.isNotEmpty)
+                                MahomiService.shared.sourceDisplayName(
+                                  c.sourceId!,
+                                ),
                               'Match ${c.score}%',
                               if (c.year != null) '${c.year}',
                               if (c.latestChapter != null)
@@ -716,6 +916,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     if (chosen == null || !mounted) return;
     await _triggerLoadChapters(
       openReaderDirectly: openReaderDirectly,
+      overrideSourceId: chosen.sourceId,
       forcedMatchedId: chosen.id,
       forcedMatchedUrl: chosen.url,
       forcedMatchedSlug: chosen.slug,
@@ -727,6 +928,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    StackContentCache.shared.addListener(_syncCachedFromShared);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _updateScrollDerived();
@@ -735,6 +937,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       unawaited(
         HistoryService.shared.recordVisited(widget.media, incognito: incognito),
       );
+      unawaited(_hydrateReadingDatesFromAniList());
+      if (widget.openChaptersOnStart) {
+        unawaited(_triggerLoadChapters());
+      }
     });
     unawaited(
       StackContentCache.shared.get(widget.media.id).then((cached) {
@@ -747,6 +953,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   @override
   void dispose() {
+    StackContentCache.shared.removeListener(_syncCachedFromShared);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _pullUpProgress.dispose();
@@ -820,98 +1027,101 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  void _openContentMenu() {
+  ContentMenuContext _buildMenuContext() {
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = scope?.prefs;
     final state = widget.library.stateFor(widget.media.id);
-    ContentMenuSheet.show(
-      context,
+    final matching = _matchingCached(state);
+    return ContentMenuContext(
       media: state?.media ?? widget.media,
       library: widget.library,
       prefs: prefs,
       anilistAuth: scope?.anilistAuth,
-      chapters: _cachedChapters?.chapters ?? const [],
-      activeLanguage: state?.preferredLanguage ?? _cachedChapters?.language,
-      availableLanguages: _cachedChapters?.availableLanguages ?? const [],
-      scanlators: _cachedChapters?.scanlators ?? const [],
-      scanlatorChapterCounts:
-          _cachedChapters?.scanlatorChapterCounts ?? const {},
-      primaryScanlator: _cachedChapters?.primaryScanlator,
+      chapters: matching?.chapters ?? const [],
+      activeLanguage: state?.preferredLanguage ?? matching?.language,
+      availableLanguages: matching?.availableLanguages ?? const [],
+      scanlators: matching?.scanlators ?? const [],
+      scanlatorChapterCounts: matching?.scanlatorChapterCounts ?? const {},
+      primaryScanlator: matching?.primaryScanlator,
       activeScanlator: state?.preferredScanlator,
-      matchedSourceId: state?.matchedSourceId ?? _cachedChapters?.matchedId,
-      matchedTitle: state?.matchedTitle ?? _cachedChapters?.matchedTitle,
-      confirmedChapterCount: _cachedChapters?.confirmedChapterCount,
+      matchedSourceId: state?.matchedSourceId ?? matching?.matchedId,
+      matchedTitle: state?.matchedTitle ?? matching?.matchedTitle,
+      confirmedChapterCount: matching?.confirmedChapterCount,
+      chapterCountFromSource: matching?.chapterCountFromSource ?? false,
       onSourceChanged: ({
         String? sourceId,
+        bool clearSource = false,
         String? language,
+        bool clearLanguage = false,
         String? scanlator,
+        bool clearScanlator = false,
         bool? stickToScanlator,
         MahomiSearchCandidate? manualMatch,
         bool clearManualMatch = false,
       }) async {
-        // Reload chapter cache when user changes source/match, then persist the
-        // resolved binding so subsequent reads and restarts keep the source.
+        final current = widget.library.stateFor(widget.media.id);
+        final effSourceId = clearSource ? null : sourceId;
+        final effLanguage = clearLanguage ? null : language;
+        final effScanlator = clearScanlator ? null : scanlator;
+        final effStick = stickToScanlator ?? false;
+        final keepExistingMatch =
+            !clearManualMatch && manualMatch == null && !clearSource;
+        final forcedMatchedId = clearManualMatch
+            ? null
+            : (manualMatch?.id ??
+                  (keepExistingMatch ? current?.matchedSourceId : null));
+        final forcedMatchedUrl = clearManualMatch
+            ? null
+            : (manualMatch?.url ??
+                  (keepExistingMatch ? current?.matchedUrl : null));
+        final forcedMatchedSlug = clearManualMatch
+            ? null
+            : (manualMatch?.slug ??
+                  (keepExistingMatch ? current?.matchedSlug : null));
+        final forcedMatchedTitle = clearManualMatch
+            ? null
+            : (manualMatch?.title ??
+                  (keepExistingMatch ? current?.matchedTitle : null));
         final result = await MahomiService.shared.loadChaptersForMedia(
           widget.media,
-          forcedSourceId: sourceId,
-          overrideLanguage: language,
-          preferredScanlator: scanlator,
-          stickToScanlator: stickToScanlator ?? false,
-          forcedMatchedId: clearManualMatch ? null : manualMatch?.id,
-          forcedMatchedUrl: clearManualMatch ? null : manualMatch?.url,
-          forcedMatchedSlug: clearManualMatch ? null : manualMatch?.slug,
-          forcedMatchedTitle: clearManualMatch ? null : manualMatch?.title,
+          forcedSourceId: effSourceId,
+          strictSource: effSourceId != null,
+          overrideLanguage: effLanguage,
+          preferredScanlator: effScanlator,
+          stickToScanlator: effStick,
+          forcedMatchedId: forcedMatchedId,
+          forcedMatchedUrl: forcedMatchedUrl,
+          forcedMatchedSlug: forcedMatchedSlug,
+          forcedMatchedTitle: forcedMatchedTitle,
           prefs: prefs,
           forceRefresh: true,
         );
-        final cached = CachedStackChapters(
-          chapters: result.chapters,
-          language: result.language,
-          availableLanguages: result.availableLanguages,
-          scanlators: result.scanlators,
-          cachedAt: DateTime.now(),
-          matchedId: result.matchedId,
-          matchedTitle: result.matchedTitle,
-          matchedUrl: result.matchedUrl,
-          matchedSlug: result.matchedSlug,
-          sourceId: result.source.id,
-          sourceName: result.source.name,
-          sourceBaseUrl: result.source.baseUrl,
-          primaryScanlator: result.primaryScanlator,
-          primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
-          continuationScanlators: result.continuationScanlators,
-          scanlatorChapterCounts: result.scanlatorChapterCounts,
-          confirmedChapterCount: result.confirmedChapterCount,
-          chapterCountFromSource: result.chapterCountFromSource,
+        final cached = await persistMahomiLoadResult(
+          media: widget.media,
+          result: result,
+          library: widget.library,
+          sourcePinned:
+              !clearSource && (effSourceId != null || manualMatch != null),
+          fallbackSourceId: effSourceId,
+          preferredLanguage: effLanguage,
+          preferredScanlator: effScanlator,
+          stickToScanlator: effStick,
         );
         if (mounted) setState(() => _cachedChapters = cached);
-        await StackContentCache.shared.put(widget.media.id, cached);
-        await widget.library.saveChapterBinding(
-          media: widget.media,
-          sourceExtensionId: result.source.id ??
-              (sourceId == null ? 'mahomi' : 'mahomi:$sourceId'),
-          preferredLanguage: language,
-          preferredScanlator: scanlator,
-          stickToScanlator: stickToScanlator ?? false,
-          matchedSourceId: result.matchedId,
-          matchedTitle: result.matchedTitle,
-          matchedUrl: result.matchedUrl,
-          matchedSlug: result.matchedSlug,
-          confirmedChapterCount: result.confirmedChapterCount,
-          latestChapterNumber: result.sourceChapterCount?.toDouble(),
-        );
       },
       ensureChaptersLoaded: () async {
-        if (_cachedChapters != null && _cachedChapters!.chapters.isNotEmpty) {
-          return _cachedChapters!.chapters;
-        }
         final current = widget.library.stateFor(widget.media.id);
+        final matchingNow = _matchingCached(current);
+        if (matchingNow != null && matchingNow.chapters.isNotEmpty) {
+          return matchingNow.chapters;
+        }
         final rawSourceId = MahomiService.sourceIdFromExtension(
           current?.sourceExtensionId,
         );
         final res = await MahomiService.shared.loadChaptersForMedia(
           widget.media,
           forcedSourceId: rawSourceId,
+          strictSource: current?.sourcePinned == true && rawSourceId != null,
           overrideLanguage: current?.preferredLanguage,
           preferredScanlator: current?.preferredScanlator,
           stickToScanlator: current?.stickToScanlator ?? false,
@@ -922,44 +1132,23 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           prefs: prefs,
           forceRefresh: true,
         );
-        final cached = CachedStackChapters(
-          chapters: res.chapters,
-          language: res.language,
-          availableLanguages: res.availableLanguages,
-          scanlators: res.scanlators,
-          cachedAt: DateTime.now(),
-          matchedId: res.matchedId,
-          matchedTitle: res.matchedTitle,
-          matchedUrl: res.matchedUrl,
-          matchedSlug: res.matchedSlug,
-          sourceId: res.source.id,
-          sourceName: res.source.name,
-          sourceBaseUrl: res.source.baseUrl,
-          primaryScanlator: res.primaryScanlator,
-          primaryScanlatorMaxChapter: res.primaryScanlatorMaxChapter,
-          continuationScanlators: res.continuationScanlators,
-          scanlatorChapterCounts: res.scanlatorChapterCounts,
-          confirmedChapterCount: res.confirmedChapterCount,
-          chapterCountFromSource: res.chapterCountFromSource,
-        );
-        if (mounted) setState(() => _cachedChapters = cached);
-        await StackContentCache.shared.put(widget.media.id, cached);
-        await widget.library.saveChapterBinding(
+        final cached = await persistMahomiLoadResult(
           media: widget.media,
-          sourceExtensionId: res.source.id ?? 'mahomi',
+          result: res,
+          library: widget.library,
+          sourcePinned: current?.sourcePinned,
           preferredLanguage: current?.preferredLanguage,
           preferredScanlator: current?.preferredScanlator,
           stickToScanlator: current?.stickToScanlator ?? false,
-          matchedSourceId: res.matchedId,
-          matchedTitle: res.matchedTitle,
-          matchedUrl: res.matchedUrl,
-          matchedSlug: res.matchedSlug,
-          confirmedChapterCount: res.confirmedChapterCount,
-          latestChapterNumber: res.sourceChapterCount?.toDouble(),
         );
+        if (mounted) setState(() => _cachedChapters = cached);
         return res.chapters;
       },
     );
+  }
+
+  void _openContentMenu() {
+    ContentMenuLauncher.showMenu(context, menu: _buildMenuContext());
   }
 
   @override
@@ -971,11 +1160,35 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     return Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
-        listenable: widget.library,
+        listenable: Listenable.merge([
+          widget.library,
+          ChapterDownloadService.shared,
+        ]),
         builder: (context, _) {
           final state = widget.library.stateFor(widget.media.id);
           final media = state?.media ?? widget.media;
           final tracked = state?.inStack == true ? state : null;
+          final matchingCached = _matchingCached(state);
+          final activeTitleDownloads = ChapterDownloadService.shared.queue
+              .where(
+                (t) =>
+                    t.mediaId == media.id &&
+                    (t.status == DownloadTaskStatus.queued ||
+                        t.status == DownloadTaskStatus.downloading),
+              )
+              .length;
+          final showReadingDates =
+              tracked != null ||
+              state?.startDate != null ||
+              state?.endDate != null;
+          final startDateLabel = state?.startDate != null
+              ? formatReadingDate(state!.startDate!)
+              : 'Not set';
+          final endDateLabel = state?.endDate != null
+              ? formatReadingDate(state!.endDate!)
+              : (tracked?.status == ReadingStatus.completed
+                    ? 'Not set'
+                    : '—');
           final hasBanner = media.bannerUrl != null && media.bannerUrl!.isNotEmpty;
           final synopsisText = TextUtils.cleanHtmlText(media.synopsis ?? '');
           final isLongDesc = synopsisText.length > 170;
@@ -1030,7 +1243,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                 physics: const BouncingScrollPhysics(),
                 slivers: [
                   SliverToBoxAdapter(
-                    child: _PosterAndCoverHero(
+                    child: PosterAndCoverHero(
                       media: media,
                       customCoverPath: state?.customCoverPath,
                       hasBanner: hasBanner,
@@ -1175,13 +1388,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             runSpacing: 8,
                             alignment: WrapAlignment.center,
                             children: [
-                              _BadgeChip(
+                              BadgeChip(
                                 label: media.format.label,
                                 bg: colors.surfaceElevated,
                                 fg: colors.onBackground,
                               ),
                               if (tracked != null)
-                                _BadgeChip(
+                                BadgeChip(
                                   label: tracked.status.label,
                                   bg: colors.secondary.withValues(alpha: 0.25),
                                   fg: colors.onBackground,
@@ -1229,7 +1442,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                         Row(
                           children: [
                             Expanded(
-                              child: _StatBox(
+                              child: StatBox(
                                 label: 'Rating',
                                 value: media.averageScore != null
                                     ? '${media.averageScore!.toStringAsFixed(1)}/10'
@@ -1239,24 +1452,64 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: _StatBox(
+                              child: StatBox(
                                 label: 'Status',
                                 value: media.publishingStatus.label,
                               ),
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: _StatBox(
+                              child: StatBox(
                                 label: 'Chapters',
-                                value: (_cachedChapters?.confirmedChapterCount ??
+                                value: (matchingCached?.confirmedChapterCount ??
                                             media.totalChapters) !=
                                         null
-                                    ? '${_cachedChapters?.confirmedChapterCount ?? media.totalChapters}'
+                                    ? '${matchingCached?.confirmedChapterCount ?? media.totalChapters}'
                                     : 'Ongoing',
                               ),
                             ),
                           ],
                         ),
+                        if (showReadingDates) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () => ContentMenuLauncher.showTracking(
+                                    context,
+                                    menu: _buildMenuContext(),
+                                  ),
+                                  child: StatBox(
+                                    label: 'Started',
+                                    value: startDateLabel,
+                                    accent: state?.startDate != null
+                                        ? colors.onBackground
+                                        : colors.tertiary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () => ContentMenuLauncher.showTracking(
+                                    context,
+                                    menu: _buildMenuContext(),
+                                  ),
+                                  child: StatBox(
+                                    label: 'Finished',
+                                    value: endDateLabel,
+                                    accent: state?.endDate != null
+                                        ? colors.onBackground
+                                        : colors.tertiary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                         // Tags & Genres (tapping redirects to Home Search with filter applied)
                         if (media.genres.isNotEmpty ||
                             media.tags.isNotEmpty) ...[
@@ -1266,7 +1519,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             runSpacing: 8,
                             children: [
                               ...media.genres.map(
-                                (g) => _BadgeChip(
+                                (g) => BadgeChip(
                                   label: g,
                                   bg: colors.surfaceElevated,
                                   fg: colors.onBackground,
@@ -1282,7 +1535,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                 ),
                               ),
                               ...media.tags.take(8).map(
-                                    (t) => _BadgeChip(
+                                    (t) => BadgeChip(
                                       label: '#$t',
                                       bg: colors.tertiary.withValues(
                                         alpha: 0.14,
@@ -1383,13 +1636,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           ),
                         ],
                         const SizedBox(height: 26),
-                        // Inline Snapped-in-Two [ + | Read ] Pill at bottom
+                        // Inline Snapped-in-Two [ Menu | Read ] Pill at bottom
                         KeyedSubtree(
                           key: _inlinePillKey,
-                          child: _SnappedActionPill(
-                            tracked: tracked,
+                          child: ContentActionPill(
+                            tracked: state,
                             loading: _fetchingChapters,
-                            onAddTap: _openContentMenu,
+                            activeDownloadCount: activeTitleDownloads,
+                            onMenuTap: _openContentMenu,
                             onReadTap: () =>
                                 _triggerLoadChapters(openReaderDirectly: true),
                           ),
@@ -1473,7 +1727,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                   child: AnimatedOpacity(
                     opacity: (1.0 - _headerProgress * 1.4).clamp(0.0, 1.0),
                     duration: const Duration(milliseconds: 120),
-                    child: _OpaqueBackButton(
+                    child: OpaqueBackButton(
                       onTap: () => Navigator.of(context).pop(),
                     ),
                   ),
@@ -1490,7 +1744,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                     opacity: _headerProgress,
                     child: Transform.translate(
                       offset: Offset(0, -18 * (1.0 - _headerProgress)),
-                      child: _ContentMorphHeader(
+                      child: ContentMorphHeader(
                         title: media.title,
                         topPad: topPad,
                         onBack: () => Navigator.of(context).pop(),
@@ -1526,10 +1780,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             ),
                           ],
                         ),
-                        child: _SnappedActionPill(
-                          tracked: tracked,
+                        child: ContentActionPill(
+                          tracked: state,
                           loading: _fetchingChapters,
-                          onAddTap: _openContentMenu,
+                          activeDownloadCount: activeTitleDownloads,
+                          onMenuTap: _openContentMenu,
                           onReadTap: () =>
                               _triggerLoadChapters(openReaderDirectly: true),
                         ),
@@ -1555,565 +1810,5 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     );
     final chosen = preferred.isNotEmpty ? preferred.first : media.staff.first;
     return '${chosen.name} (${chosen.role})';
-  }
-}
-
-class _PosterAndCoverHero extends StatelessWidget {
-  const _PosterAndCoverHero({
-    required this.media,
-    required this.hasBanner,
-    required this.dominantColor,
-    required this.topPad,
-    this.customCoverPath,
-    this.trailerEnabled = false,
-  });
-
-  final MediaItem media;
-  final String? customCoverPath;
-  final bool hasBanner;
-  final Color dominantColor;
-  final double topPad;
-  final bool trailerEnabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    final bannerHeight = topPad + 245;
-
-    return SizedBox(
-      height: bannerHeight + 132,
-      child: Stack(
-        alignment: Alignment.topCenter,
-        children: [
-          // Poster / Banner OR Dominant Color Backdrop with natural feathered dissolve
-          ClipRect(
-            child: SizedBox(
-              height: bannerHeight,
-              width: double.infinity,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ShaderMask(
-                    shaderCallback: (rect) => const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: [0.0, 0.52, 0.88, 1.0],
-                      colors: [
-                        Colors.white,
-                        Colors.white,
-                        Color(0x44FFFFFF),
-                        Colors.transparent,
-                      ],
-                    ).createShader(rect),
-                    blendMode: BlendMode.dstIn,
-                    child: hasBanner
-                        ? MangrinNetworkImage(
-                            url: media.bannerUrl,
-                            fit: BoxFit.cover,
-                            fallbackColor: dominantColor,
-                          )
-                        : DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  dominantColor,
-                                  Color.lerp(dominantColor, colors.background,
-                                          0.45) ??
-                                      dominantColor,
-                                ],
-                              ),
-                            ),
-                          ),
-                  ),
-                  // Official YouTube trailer behind cover art when not in Stack (after 5s)
-                  Builder(
-                    builder: (context) {
-                      final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-                      if (prefs == null) {
-                        return TrailerBannerOverlay(
-                          media: media,
-                          enabled: trailerEnabled,
-                        );
-                      }
-                      return ListenableBuilder(
-                        listenable: prefs,
-                        builder: (context, _) => TrailerBannerOverlay(
-                          media: media,
-                          enabled: trailerEnabled && prefs.showTrailers,
-                        ),
-                      );
-                    },
-                  ),
-                  // Soft natural radial/vertical ambient glow behind cover (not glassy)
-                  Positioned(
-                    left: -30,
-                    right: -30,
-                    bottom: -16,
-                    height: 110,
-                    child: IgnorePointer(
-                      child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 24),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                dominantColor.withValues(alpha: 0.22),
-                                colors.background.withValues(alpha: 0.0),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Subtle top scrim for back button readability
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: topPad + 70,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.black.withValues(alpha: 0.26),
-                            Colors.transparent,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Larger Centered Cover positioned downward from banner
-          Positioned(
-            top: bannerHeight - 96,
-            child: Container(
-              width: 156,
-              height: 226,
-              padding: const EdgeInsets.all(2.5),
-              decoration: BoxDecoration(
-                color: colors.background,
-                borderRadius: BorderRadius.circular(22),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.24),
-                    blurRadius: 22,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(19.5),
-                child: (customCoverPath != null &&
-                        customCoverPath!.trim().isNotEmpty)
-                    ? Image.file(
-                        File(customCoverPath!),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => MangrinNetworkImage(
-                          url: media.coverUrl,
-                          fit: BoxFit.cover,
-                          fallbackColor: dominantColor.withValues(alpha: 0.35),
-                        ),
-                      )
-                    : MangrinNetworkImage(
-                        url: media.coverUrl,
-                        fit: BoxFit.cover,
-                        fallbackColor: dominantColor.withValues(alpha: 0.35),
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _OpaqueBackButton extends StatelessWidget {
-  const _OpaqueBackButton({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    return Material(
-      color: colors.background,
-      shape: const CircleBorder(),
-      elevation: 2,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: SizedBox(
-          width: 42,
-          height: 42,
-          child: Icon(
-            Icons.arrow_back_rounded,
-            size: 20,
-            color: colors.onBackground,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ContentMorphHeader extends StatelessWidget {
-  const _ContentMorphHeader({
-    required this.title,
-    required this.topPad,
-    required this.onBack,
-  });
-
-  final String title;
-  final double topPad;
-  final VoidCallback onBack;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isDefaultTertiary =
-        colors.tertiary.toARGB32() == MangrinColors.brandTertiary.toARGB32();
-    final headerBg = isDefaultTertiary
-        ? (isDark ? const Color(0xFF161614) : const Color(0xFFECEAE4))
-        : colors.tertiary;
-    final headerFg =
-        isDefaultTertiary ? colors.onBackground : colors.onTertiary;
-    const curveRadius = 24.0;
-    return CustomPaint(
-      painter: InvertedCapsulePainter(
-        color: headerBg,
-        curveRadius: curveRadius,
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(16, topPad + 10, 20, curveRadius + 10),
-        child: Row(
-          children: [
-            _OpaqueBackButton(onTap: onBack),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _SlidingMarqueeTitle(
-                title: title,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: headerFg,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Slides long titles across 4 times on initial display, or 3 times on tap,
-/// then settles back to normal truncated start view.
-class _SlidingMarqueeTitle extends StatefulWidget {
-  const _SlidingMarqueeTitle({
-    required this.title,
-    required this.style,
-  });
-
-  final String title;
-  final TextStyle style;
-
-  @override
-  State<_SlidingMarqueeTitle> createState() => _SlidingMarqueeTitleState();
-}
-
-class _SlidingMarqueeTitleState extends State<_SlidingMarqueeTitle> {
-  final ScrollController _scrollController = ScrollController();
-  bool _animating = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _playCycles(4));
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _playCycles(int cycles) async {
-    if (_animating || !mounted || !_scrollController.hasClients) return;
-    final maxExtent = _scrollController.position.maxScrollExtent;
-    if (maxExtent <= 4) return;
-
-    _animating = true;
-    try {
-      for (var i = 0; i < cycles; i++) {
-        if (!mounted || !_scrollController.hasClients) break;
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        if (!mounted || !_scrollController.hasClients) break;
-        await _scrollController.animateTo(
-          maxExtent,
-          duration: Duration(milliseconds: (maxExtent * 14).round().clamp(900, 3200)),
-          curve: Curves.easeInOut,
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 450));
-        if (!mounted || !_scrollController.hasClients) break;
-        await _scrollController.animateTo(
-          0,
-          duration: const Duration(milliseconds: 550),
-          curve: Curves.easeOutCubic,
-        );
-      }
-    } finally {
-      _animating = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => _playCycles(3),
-      child: SingleChildScrollView(
-        controller: _scrollController,
-        scrollDirection: Axis.horizontal,
-        physics: const NeverScrollableScrollPhysics(),
-        child: Text(
-          widget.title,
-          maxLines: 1,
-          softWrap: false,
-          style: widget.style,
-        ),
-      ),
-    );
-  }
-}
-
-/// Snapped-in-two capsule button: 1 part `+` (secondary) + 3 parts `Read` (primary).
-class _SnappedActionPill extends StatelessWidget {
-  const _SnappedActionPill({
-    required this.tracked,
-    required this.loading,
-    required this.onAddTap,
-    required this.onReadTap,
-  });
-
-  final TrackedEntry? tracked;
-  final bool loading;
-  final VoidCallback onAddTap;
-  final VoidCallback onReadTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    final chaptersRead = tracked?.chaptersRead ?? 0;
-    final label = loading
-        ? 'Loading...'
-        : chaptersRead > 0
-            ? 'Continue · Ch ${chaptersRead % 1 == 0 ? chaptersRead.toInt() : chaptersRead}'
-            : 'Read';
-    return SizedBox(
-      height: 54,
-      child: Row(
-        children: [
-          // Left 1 part: Menu button in secondary color
-          Expanded(
-            flex: 1,
-            child: Material(
-              color: colors.secondary,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(27),
-                bottomLeft: Radius.circular(27),
-                topRight: Radius.circular(9),
-                bottomRight: Radius.circular(9),
-              ),
-              child: InkWell(
-                onTap: onAddTap,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(27),
-                  bottomLeft: Radius.circular(27),
-                  topRight: Radius.circular(9),
-                  bottomRight: Radius.circular(9),
-                ),
-                child: Tooltip(
-                  message: 'Menu',
-                  child: Center(
-                    child: Icon(
-                      Icons.menu_rounded,
-                      color: colors.onSecondary,
-                      size: 24,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 5),
-          // Right 3 parts: solid opaque "Read" / "Continue" button in primary color
-          Expanded(
-            flex: 3,
-            child: Material(
-              color: colors.primary,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(9),
-                bottomLeft: Radius.circular(9),
-                topRight: Radius.circular(27),
-                bottomRight: Radius.circular(27),
-              ),
-              child: InkWell(
-                onTap: loading ? null : onReadTap,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(9),
-                  bottomLeft: Radius.circular(9),
-                  topRight: Radius.circular(27),
-                  bottomRight: Radius.circular(27),
-                ),
-                child: Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (loading)
-                        const SizedBox(
-                          width: 17,
-                          height: 17,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: Colors.white,
-                          ),
-                        )
-                      else
-                        const Icon(
-                          Icons.menu_book_rounded,
-                          color: Colors.white,
-                          size: 19,
-                        ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BadgeChip extends StatelessWidget {
-  const _BadgeChip({
-    required this.label,
-    required this.bg,
-    required this.fg,
-    this.icon,
-    this.onTap,
-  });
-
-  final String label;
-  final Color bg;
-  final Color fg;
-  final IconData? icon;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final child = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 13, color: fg),
-            const SizedBox(width: 5),
-          ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: fg,
-            ),
-          ),
-        ],
-      ),
-    );
-    if (onTap == null) return child;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: child,
-    );
-  }
-}
-
-class _StatBox extends StatelessWidget {
-  const _StatBox({
-    required this.label,
-    required this.value,
-    this.accent,
-  });
-
-  final String label;
-  final String value;
-  final Color? accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      decoration: BoxDecoration(
-        color: colors.surfaceElevated,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: colors.tertiary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: accent ?? colors.onBackground,
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
