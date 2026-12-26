@@ -145,7 +145,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           !staleMahomiSkip &&
           message != null &&
           message.isNotEmpty) {
-        return (text: message, color: colors.tertiary);
+        return (text: message, color: colors.mutedInk);
       }
     }
     final error = widget.prefs.lastChapterCheckError;
@@ -158,7 +158,7 @@ class _SettingsScreenState extends State<SettingsScreen>
         text: relative == null
             ? error
             : 'Last check: $error · $relative',
-        color: colors.primary,
+        color: colors.primaryInk,
       );
     }
     if (lastAt == null) {
@@ -170,7 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen>
         : 'Up to date';
     return (
       text: relative == null ? summary : '$summary · $relative',
-      color: colors.tertiary,
+      color: colors.mutedInk,
     );
   }
 
@@ -244,10 +244,31 @@ class _SettingsScreenState extends State<SettingsScreen>
                 wordmarkKey: const ValueKey('settings_wordmark'),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate(children),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  12,
+                  20,
+                  40 + MediaQuery.paddingOf(context).bottom,
                 ),
+                sliver: children.isEmpty
+                    ? SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 48),
+                          child: Center(
+                            child: Text(
+                              'No matching settings',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: colors.mutedInk,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : SliverList(
+                        delegate: SliverChildListDelegate(children),
+                      ),
               ),
             ],
           );

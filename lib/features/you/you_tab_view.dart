@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
@@ -47,7 +48,15 @@ class _YouTabViewState extends State<YouTabView> {
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Settings', 'Data & Security', 'About'],
+      filterOptions: const [
+        'All',
+        'Accounts',
+        'Mahomi',
+        'History',
+        'Settings',
+        'Data & Security',
+        'About',
+      ],
       sortOptions: const ['Default', 'A–Z'],
     );
   }
@@ -108,7 +117,14 @@ class _YouTabViewState extends State<YouTabView> {
                           if (picked == null) return;
                           final bytes = await picked.readAsBytes();
                           await widget.prefs.setProfilePicture(bytes);
-                        } catch (_) {}
+                        } catch (_) {
+                          if (!mounted) return;
+                          showMangrinSnackBar(
+                            this.context,
+                            'Could not load selected photo',
+                            isError: true,
+                          );
+                        }
                       },
                     ),
                     if (hasPfp)
@@ -138,78 +154,10 @@ class _YouTabViewState extends State<YouTabView> {
   }
 
   Future<void> _editName() async {
-    final colors = MangrinColors.of(context);
-    final controller = TextEditingController(text: widget.prefs.displayName);
-
     final result = await showDialog<String>(
       context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.transparent,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: colors.background.withValues(alpha: 0.92),
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(
-                  color: colors.tertiary.withValues(alpha: 0.28),
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Name',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: colors.onBackground,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: controller,
-                    autofocus: true,
-                    onSubmitted: (v) => Navigator.of(context).pop(v),
-                    decoration: const InputDecoration(hintText: 'Name'),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Text(
-                          'Cancel',
-                          style: TextStyle(color: colors.mutedInk),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () =>
-                            Navigator.of(context).pop(controller.text),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: colors.primary,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                        child: const Text('Save'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => _EditNameDialog(initialName: widget.prefs.displayName),
     );
-    controller.dispose();
     if (result != null) {
       await widget.prefs.setDisplayName(result);
     }
@@ -443,25 +391,48 @@ class _YouTabViewState extends State<YouTabView> {
               wordmarkKey: const ValueKey('you_wordmark'),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 112),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                18,
+                20,
+                100 + MediaQuery.paddingOf(context).bottom,
+              ),
               sliver: SliverList(
                 delegate: SliverChildListDelegate(
                   searchMode
-                      ? searchResults
-                          .map(
-                            (r) => Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: _YouMenuButton(
-                                colors: colors,
-                                icon: r.icon,
-                                title: r.title,
-                                trailingLabel: r.section,
-                                enabled: true,
-                                onTap: r.onTap,
+                      ? (searchResults.isEmpty
+                          ? [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 48,
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'No matching items',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.mutedInk,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                          )
-                          .toList()
+                            ]
+                          : searchResults
+                              .map(
+                                (r) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: _YouMenuButton(
+                                    colors: colors,
+                                    icon: r.icon,
+                                    title: r.title,
+                                    trailingLabel: r.section,
+                                    enabled: true,
+                                    onTap: r.onTap,
+                                  ),
+                                ),
+                              )
+                              .toList())
                       : [
                           Center(
                             child: MangrinPressScale(
@@ -496,6 +467,9 @@ class _YouTabViewState extends State<YouTabView> {
                               onTap: _editName,
                               child: Text(
                                 widget.prefs.displayName,
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.w800,
@@ -655,7 +629,7 @@ class _ReadingStatsRow extends StatelessWidget {
       children: [
         cell('Titles', titles),
         const SizedBox(width: 8),
-        cell('Reading', reading, accent: colors.primary),
+        cell('Reading', reading, accent: colors.primaryInk),
         const SizedBox(width: 8),
         cell('Done', completed, accent: colors.secondaryInk),
         const SizedBox(width: 8),
@@ -752,6 +726,88 @@ class _YouMenuButton extends StatelessWidget {
           ),
         ),
       ),
+      ),
+    );
+  }
+}
+
+class _EditNameDialog extends StatefulWidget {
+  const _EditNameDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_EditNameDialog> createState() => _EditNameDialogState();
+}
+
+class _EditNameDialogState extends State<_EditNameDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+          child: Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: colors.background.withValues(alpha: 0.94),
+              borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+              border: Border.all(color: colors.borderSubtle),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Name',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onBackground,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _controller,
+                  autofocus: true,
+                  onSubmitted: (v) => Navigator.of(context).pop(v),
+                  decoration: const InputDecoration(hintText: 'Name'),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(
+                        'Cancel',
+                        style: TextStyle(color: colors.mutedInk),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () =>
+                          Navigator.of(context).pop(_controller.text),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -77,13 +77,14 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => TapRegion(
+      builder: (context) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (context, _) => TapRegion(
           groupId: ctrl,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 48, 16, 20),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                 child: Container(
@@ -93,10 +94,8 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
                   decoration: BoxDecoration(
                     color: colors.background.withValues(alpha: 0.94),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(
-                      color: colors.tertiary.withValues(alpha: 0.28),
-                    ),
+                    borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+                    border: Border.all(color: colors.borderSubtle),
                   ),
                   child: SingleChildScrollView(
                     child: Column(
@@ -116,15 +115,12 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                             const Spacer(),
                             if (ctrl.activeFilterCount > 0)
                               TextButton(
-                                onPressed: () {
-                                  ctrl.clearFiltersOnly();
-                                  setModalState(() {});
-                                },
+                                onPressed: ctrl.clearFiltersOnly,
                                 child: Text(
                                   'Clear',
                                   style: TextStyle(
                                     fontWeight: FontWeight.w800,
-                                    color: colors.primary,
+                                    color: colors.primaryInk,
                                   ),
                                 ),
                               ),
@@ -140,10 +136,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                             return _FilterPill(
                               label: opt,
                               selected: isSelected,
-                              onTap: () {
-                                ctrl.setFilter(opt);
-                                setModalState(() {});
-                              },
+                              onTap: () => ctrl.setFilter(opt),
                             );
                           }).toList(),
                         ),
@@ -154,7 +147,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
-                              color: colors.tertiary,
+                              color: colors.mutedInk,
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -166,10 +159,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                               return _FilterPill(
                                 label: g,
                                 selected: selected,
-                                onTap: () {
-                                  ctrl.toggleGenre(g);
-                                  setModalState(() {});
-                                },
+                                onTap: () => ctrl.toggleGenre(g),
                               );
                             }).toList(),
                           ),
@@ -181,7 +171,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
-                              color: colors.tertiary,
+                              color: colors.mutedInk,
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -196,10 +186,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                               return _FilterPill(
                                 label: '#$t',
                                 selected: selected,
-                                onTap: () {
-                                  ctrl.toggleTag(t);
-                                  setModalState(() {});
-                                },
+                                onTap: () => ctrl.toggleTag(t),
                               );
                             }).toList(),
                           ),
@@ -264,31 +251,32 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                         final isSelected = selected == opt ||
                             (selected == null &&
                                 (opt == 'All' || opt == 'Default'));
-                        return InkWell(
-                          onTap: () {
-                            onSelected(opt);
-                            Navigator.of(context).pop();
-                          },
+                        return Material(
+                          color: isSelected
+                              ? colors.primary
+                              : colors.surfaceControl,
                           borderRadius: BorderRadius.circular(999),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? colors.primary
-                                  : colors.surfaceElevated,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              opt,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: isSelected
-                                    ? Colors.white
-                                    : colors.onBackground,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () {
+                              onSelected(opt);
+                              Navigator.of(context).pop();
+                            },
+                            borderRadius: BorderRadius.circular(999),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
+                              child: Text(
+                                opt,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: isSelected
+                                      ? colors.onPrimary
+                                      : colors.onBackground,
+                                ),
                               ),
                             ),
                           ),
@@ -309,17 +297,21 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final topInset = media.padding.top;
-    final screenHeight = media.size.height;
     final screenWidth = media.size.width;
+    final textScaler = media.textScaler;
     const curveRadius = 28.0;
 
     return ListenableBuilder(
       listenable: widget.searchController,
       builder: (context, _) {
         final expanded = widget.searchController.shouldShowExpanded;
-        final baseBody = (screenHeight * 0.165).clamp(118.0, 166.0);
-        final searchExtra = expanded ? 104.0 : 0.0;
-        final totalMaxExtent = topInset + baseBody + searchExtra + curveRadius;
+        final fontSize = (screenWidth * 0.098).clamp(34.0, 44.0);
+        final wordmarkHeight =
+            (textScaler.scale(fontSize) * 1.05 + 12).clamp(48.0, 96.0);
+        final chipHeight = (textScaler.scale(12.0) * 1.35 + 14).clamp(30.0, 52.0);
+        final searchExtra = expanded ? (14.0 + 46.0 + 8.0 + chipHeight) : 0.0;
+        final totalMaxExtent =
+            topInset + 14.0 + wordmarkHeight + searchExtra + curveRadius + 16.0;
 
         final ctrl = widget.searchController;
         final filterLabel = ctrl.activeFilterCount > 1
@@ -355,7 +347,8 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
             hasActiveSort: ctrl.activeSort != null,
             trailingCount: widget.trailingActions.length,
             onOpenFilter: ctrl.filterOptions.isEmpty &&
-                    ctrl.availableGenres.isEmpty
+                    ctrl.availableGenres.isEmpty &&
+                    ctrl.availableTags.isEmpty
                 ? null
                 : _openFilterSheet,
             onOpenSort: ctrl.sortOptions.isEmpty
@@ -549,6 +542,7 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
                                     searchController.setQuery(val);
                                     onSubmitSearch?.call(val);
                                   },
+                                  textAlignVertical: TextAlignVertical.center,
                                   textInputAction: TextInputAction.search,
                                   style: TextStyle(
                                     color: colors.onBackground,
@@ -558,17 +552,37 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
                                   decoration: InputDecoration(
                                     hintText: 'Search',
                                     filled: false,
+                                    isDense: true,
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    disabledBorder: InputBorder.none,
+                                    errorBorder: InputBorder.none,
+                                    focusedErrorBorder: InputBorder.none,
                                     contentPadding: const EdgeInsets.symmetric(
                                       horizontal: 16,
-                                      vertical: 10,
+                                      vertical: 12,
+                                    ),
+                                    suffixIconConstraints:
+                                        const BoxConstraints.tightFor(
+                                      width: 42,
+                                      height: 42,
                                     ),
                                     suffixIcon: searchController.isActive
                                         ? IconButton(
+                                            padding: EdgeInsets.zero,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            constraints:
+                                                const BoxConstraints.tightFor(
+                                              width: 40,
+                                              height: 40,
+                                            ),
                                             onPressed: searchController.clearAll,
                                             icon: Icon(
                                               Icons.close_rounded,
                                               size: 18,
-                                              color: colors.tertiary,
+                                              color: colors.mutedInk,
                                             ),
                                           )
                                         : null,
@@ -638,8 +652,12 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant _MangrinHeaderDelegate oldDelegate) {
+    final actionsChanged =
+        trailingActions.length != oldDelegate.trailingActions.length ||
+            !identical(trailingActions, oldDelegate.trailingActions);
     return maxHeaderExtent != oldDelegate.maxHeaderExtent ||
         topInset != oldDelegate.topInset ||
+        curveRadius != oldDelegate.curveRadius ||
         screenWidth != oldDelegate.screenWidth ||
         expanded != oldDelegate.expanded ||
         primaryPrefix != oldDelegate.primaryPrefix ||
@@ -647,12 +665,17 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
         underlineFromPrefix != oldDelegate.underlineFromPrefix ||
         wordmarkKey != oldDelegate.wordmarkKey ||
         searchController != oldDelegate.searchController ||
+        textController != oldDelegate.textController ||
         filterLabel != oldDelegate.filterLabel ||
         sortLabel != oldDelegate.sortLabel ||
         queryActive != oldDelegate.queryActive ||
         activeFilterCount != oldDelegate.activeFilterCount ||
         hasActiveSort != oldDelegate.hasActiveSort ||
-        trailingCount != oldDelegate.trailingCount;
+        trailingCount != oldDelegate.trailingCount ||
+        actionsChanged ||
+        (onOpenFilter == null) != (oldDelegate.onOpenFilter == null) ||
+        (onOpenSort == null) != (oldDelegate.onOpenSort == null) ||
+        onSubmitSearch != oldDelegate.onSubmitSearch;
   }
 }
 
@@ -677,8 +700,8 @@ class _OpaqueSearchButton extends StatelessWidget {
         onTap: onTap,
         customBorder: const CircleBorder(),
         child: SizedBox(
-          width: 48,
-          height: 48,
+          width: MangrinSpecs.circleButtonSize,
+          height: MangrinSpecs.circleButtonSize,
           child: AnimatedSwitcher(
             duration: MangrinSpecs.fastAnim,
             switchInCurve: const Cubic(0.22, 1.14, 0.36, 1.0),
@@ -693,7 +716,7 @@ class _OpaqueSearchButton extends StatelessWidget {
             child: Icon(
               isOpen ? Icons.close_rounded : Icons.search_rounded,
               key: ValueKey(isOpen),
-              size: 24,
+              size: 22,
               color: colors.onBackground,
             ),
           ),
@@ -717,26 +740,33 @@ class _FilterPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: AnimatedContainer(
-        duration: MangrinSpecs.fastAnim,
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? colors.primary : colors.surfaceControl,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? colors.primary : colors.borderSubtle,
-            width: 0.9,
-          ),
+    return AnimatedContainer(
+      duration: MangrinSpecs.fastAnim,
+      decoration: BoxDecoration(
+        color: selected ? colors.primary : colors.surfaceControl,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: selected ? colors.primary : colors.borderSubtle,
+          width: 0.9,
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w800,
-            color: selected ? Colors.white : colors.onBackground,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: selected ? colors.onPrimary : colors.onBackground,
+              ),
+            ),
           ),
         ),
       ),
@@ -764,6 +794,7 @@ class _HeaderControlChip extends StatelessWidget {
     return Material(
       color: active ? colors.secondary : colors.background,
       borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),

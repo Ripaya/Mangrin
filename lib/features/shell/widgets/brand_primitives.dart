@@ -15,7 +15,10 @@ class InvertedCapsulePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final r = math.min(curveRadius, size.height * 0.45);
+    final r = math.min(
+      math.min(curveRadius, size.height * 0.45),
+      size.width * 0.5,
+    );
     final bodyBottom = size.height - r;
 
     final path = Path()
@@ -254,7 +257,7 @@ class _SquiggleProgressPainter extends CustomPainter {
     if (span > 2) {
       final path = Path();
       final steps = math.max(20, (span / 2.2).round());
-      final endFade = progress >= 0.995 ? 0.0 : 1.0;
+      final endFade = ((1.0 - progress) / 0.04).clamp(0.0, 1.0);
       final waveLength = 22.0;
       for (var i = 0; i <= steps; i++) {
         final t = i / steps;
@@ -303,7 +306,10 @@ class _SquiggleProgressPainter extends CustomPainter {
       canvas.drawCircle(
         Offset(headX, midY),
         strokeWidth * 0.45,
-        Paint()..color = Colors.white,
+        Paint()
+          ..color = activeColor.computeLuminance() > 0.45
+              ? const Color(0xFF141508)
+              : Colors.white,
       );
     }
   }
@@ -380,9 +386,14 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
     super.dispose();
   }
 
-  void _ensureMeasured(TextStyle baseStyle, String fullWord) {
+  void _ensureMeasured(
+    TextStyle baseStyle,
+    String fullWord,
+    TextScaler textScaler,
+  ) {
+    final scaleKey = textScaler.scale(widget.fontSize).toStringAsFixed(2);
     final key =
-        '${widget.underlineFromPrefix}|$fullWord|${widget.fontSize}|${widget.fontFamily}';
+        '${widget.underlineFromPrefix}|$fullWord|${widget.fontSize}|$scaleKey|${widget.fontFamily}';
     if (_cachedKey == key &&
         _cachedPrefixWidth != null &&
         _cachedFullWidth != null) {
@@ -391,6 +402,7 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
     final prefixPainter = TextPainter(
       text: TextSpan(text: widget.underlineFromPrefix, style: baseStyle),
       textDirection: TextDirection.ltr,
+      textScaler: textScaler,
     )..layout();
     _cachedPrefixWidth = prefixPainter.width;
     prefixPainter.dispose();
@@ -398,6 +410,7 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
     final fullPainter = TextPainter(
       text: TextSpan(text: fullWord, style: baseStyle),
       textDirection: TextDirection.ltr,
+      textScaler: textScaler,
     )..layout();
     _cachedFullWidth = fullPainter.width;
     fullPainter.dispose();
@@ -416,7 +429,8 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
     );
 
     final fullWord = '${widget.primaryPrefix}${widget.contrastSuffix}';
-    _ensureMeasured(baseStyle, fullWord);
+    final textScaler = MediaQuery.textScalerOf(context);
+    _ensureMeasured(baseStyle, fullWord, textScaler);
     final prefixWidth = _cachedPrefixWidth!;
     final fullWidth = _cachedFullWidth!;
 
@@ -428,6 +442,7 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           RichText(
+            textScaler: textScaler,
             text: TextSpan(
               style: baseStyle,
               children: [
@@ -442,18 +457,19 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
               ],
             ),
           ),
-          const SizedBox(height: 1),
+          const SizedBox(height: 3),
           RepaintBoundary(
             child: AnimatedBuilder(
               animation: _controller,
               builder: (context, _) {
                 return CustomPaint(
-                  size: Size(fullWidth, 8),
+                  size: Size(fullWidth, 7),
                   painter: SquiggleWavePainter(
                     startX: prefixWidth,
                     endX: fullWidth,
                     phase: _controller.value * 2 * math.pi,
                     color: widget.underlineColor,
+                    amplitude: 2.0,
                   ),
                 );
               },

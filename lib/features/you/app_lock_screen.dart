@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
@@ -53,75 +51,67 @@ class _AppLockScreenState extends State<AppLockScreen> {
 
     return Scaffold(
       backgroundColor: colors.background,
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 34,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(32),
-                  border: Border.all(
-                    color: colors.tertiary.withValues(alpha: 0.25),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: 34,
+              ),
+              decoration: BoxDecoration(
+                color: colors.surfaceElevated,
+                borderRadius: BorderRadius.circular(32),
+                border: Border.all(color: colors.borderSubtle),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: colors.primaryTint,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      widget.prefs.useBiometricsToUnlock
+                          ? Icons.fingerprint_rounded
+                          : Icons.lock_rounded,
+                      size: 34,
+                      color: colors.primaryInk,
+                    ),
                   ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        color: colors.primary.withValues(alpha: 0.14),
-                        shape: BoxShape.circle,
+                  const SizedBox(height: 18),
+                  Text(
+                    'Mangrin',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: colors.onBackground,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _authenticating ? null : _attemptUnlock,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: colors.primary,
+                        foregroundColor: colors.onPrimary,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: const StadiumBorder(),
                       ),
-                      child: Icon(
-                        widget.prefs.useBiometricsToUnlock
-                            ? Icons.fingerprint_rounded
-                            : Icons.lock_rounded,
-                        size: 34,
-                        color: colors.primary,
+                      icon: const Icon(Icons.lock_open_rounded, size: 19),
+                      label: const Text(
+                        'Unlock',
+                        style: TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
-                    const SizedBox(height: 18),
-                    Text(
-                      'Mangrin',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: colors.onBackground,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: _authenticating ? null : _attemptUnlock,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: colors.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                        icon: const Icon(Icons.lock_open_rounded, size: 19),
-                        label: const Text(
-                          'Unlock',
-                          style: TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

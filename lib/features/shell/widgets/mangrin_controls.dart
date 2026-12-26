@@ -101,10 +101,11 @@ class MangrinPillButton extends StatelessWidget {
           onTap: disabled ? null : onPressed,
           customBorder: const StadiumBorder(),
           child: Container(
-            height: height,
+            constraints: BoxConstraints(minHeight: height),
             width: expand ? double.infinity : null,
             padding: EdgeInsets.symmetric(
               horizontal: size == MangrinButtonSize.compact ? 14 : 18,
+              vertical: 6,
             ),
             alignment: Alignment.center,
             child: content,
@@ -178,49 +179,53 @@ class MangrinSelectChip extends StatelessWidget {
 
     return MangrinPressScale(
       pressedScale: 0.96,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
+      child: AnimatedContainer(
+        duration: MangrinSpecs.fastAnim,
+        curve: Curves.easeOutCubic,
+        width: expand ? double.infinity : null,
+        decoration: BoxDecoration(
+          color: bg,
           borderRadius: BorderRadius.circular(999),
-          child: AnimatedContainer(
-            duration: MangrinSpecs.fastAnim,
-            curve: Curves.easeOutCubic,
-            width: expand ? double.infinity : null,
-            padding: EdgeInsets.symmetric(
-              horizontal: dense ? 11 : 14,
-              vertical: dense ? 6.5 : 8.5,
-            ),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: border, width: 1.0),
-            ),
-            child: Row(
-              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: dense ? 14 : 15.5, color: fg),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: dense ? 12.0 : 12.8,
-                      fontWeight: FontWeight.w800,
-                      color: fg,
+          border: Border.all(color: border, width: 1.0),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(999),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: dense ? 11 : 14,
+                vertical: dense ? 6.5 : 8.5,
+              ),
+              child: Row(
+                mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: dense ? 14 : 15.5, color: fg),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: dense ? 12.0 : 12.8,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
                     ),
                   ),
-                ),
-                if (trailing != null) ...[
-                  const SizedBox(width: 5),
-                  trailing!,
+                  if (trailing != null) ...[
+                    const SizedBox(width: 5),
+                    trailing!,
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -280,29 +285,37 @@ class MangrinSegmentGroup<T> extends StatelessWidget {
                       activeBg = colors.primaryTint;
                       activeFg = colors.primaryInk;
                   }
-                  return InkWell(
-                    onTap: () => onChanged(option),
-                    borderRadius: BorderRadius.circular(999),
-                    child: AnimatedContainer(
-                      duration: MangrinSpecs.fastAnim,
-                      curve: Curves.easeOutCubic,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 8.5,
-                        horizontal: 6,
-                      ),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: selected ? activeBg : Colors.transparent,
+                  return AnimatedContainer(
+                    duration: MangrinSpecs.fastAnim,
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      color: selected ? activeBg : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      borderRadius: BorderRadius.circular(999),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onChanged(option),
                         borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        labelOf(option),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.8,
-                          fontWeight: FontWeight.w800,
-                          color: selected ? activeFg : colors.onBackground,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 8.5,
+                            horizontal: 6,
+                          ),
+                          child: Center(
+                            child: Text(
+                              labelOf(option),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.8,
+                                fontWeight: FontWeight.w800,
+                                color: selected ? activeFg : colors.onBackground,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -430,14 +443,16 @@ class MangrinBadge extends StatelessWidget {
             Icon(icon, size: 12.5, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w800,
-              color: fg,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: fg,
+              ),
             ),
           ),
         ],

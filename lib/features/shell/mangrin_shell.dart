@@ -64,9 +64,27 @@ class _MangrinShellState extends State<MangrinShell> {
   void initState() {
     super.initState();
     widget.filterBridge?.addListener(_onExternalHomeFilter);
+    _homeSearchController.addListener(_onHomeSearchChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _onExternalHomeFilter();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant MangrinShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filterBridge != widget.filterBridge) {
+      oldWidget.filterBridge?.removeListener(_onExternalHomeFilter);
+      widget.filterBridge?.addListener(_onExternalHomeFilter);
+    }
+  }
+
+  void _onHomeSearchChanged() {
+    if (_currentTab == MangrinTab.home &&
+        _homeSearchController.isActive &&
+        !_navVisible) {
+      setState(() => _navVisible = true);
+    }
   }
 
   void _onExternalHomeFilter() {
@@ -220,6 +238,7 @@ class _MangrinShellState extends State<MangrinShell> {
   @override
   void dispose() {
     widget.filterBridge?.removeListener(_onExternalHomeFilter);
+    _homeSearchController.removeListener(_onHomeSearchChanged);
     _homeSearchController.dispose();
     super.dispose();
   }
@@ -239,8 +258,10 @@ class _MangrinShellState extends State<MangrinShell> {
     }
 
     if (notification is ScrollUpdateNotification) {
+      if (notification.metrics.outOfRange) return false;
       final delta = notification.scrollDelta ?? 0;
-      if (notification.metrics.pixels <= 16) {
+      if (notification.metrics.pixels <= 16 ||
+          notification.metrics.maxScrollExtent <= 0) {
         if (!_navVisible) setState(() => _navVisible = true);
       } else if (delta > 6 && _navVisible) {
         setState(() => _navVisible = false);
@@ -361,20 +382,20 @@ class _SmoothTabSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TickerMode(
-      enabled: active,
-      child: AnimatedOpacity(
-        opacity: active ? 1.0 : 0.0,
+    return AnimatedOpacity(
+      opacity: active ? 1.0 : 0.0,
+      duration: MangrinSpecs.fastAnim,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+      child: AnimatedSlide(
+        offset: active ? Offset.zero : const Offset(0, 0.012),
         duration: MangrinSpecs.fastAnim,
         curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-        child: AnimatedSlide(
-          offset: active ? Offset.zero : const Offset(0, 0.012),
+        child: AnimatedScale(
+          scale: active ? 1.0 : 0.985,
           duration: MangrinSpecs.fastAnim,
           curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-          child: AnimatedScale(
-            scale: active ? 1.0 : 0.985,
-            duration: MangrinSpecs.fastAnim,
-            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+          child: TickerMode(
+            enabled: active,
             child: child,
           ),
         ),

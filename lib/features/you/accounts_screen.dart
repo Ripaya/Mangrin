@@ -198,23 +198,55 @@ class _AccountsScreenState extends State<AccountsScreen> {
             filteredServices.sort((a, b) => a.title.compareTo(b.title));
           }
 
+          bool matchesKeywords(String haystack) {
+            if (q.isEmpty) return true;
+            final lower = haystack.toLowerCase();
+            final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
+            return tokens.every(lower.contains);
+          }
+
           final showPriority =
               (filter == null || filter == 'All' || filter == 'Priority') &&
-                  (q.isEmpty ||
-                      'priority conflict ranking local anilist'.contains(q));
+                  matchesKeywords('priority conflict ranking local anilist');
 
-          final filteredSubHits = searchMode
+          final showTrackingMode =
+              (filter == null || filter == 'All' || filter == 'Services') &&
+                  (!searchMode ||
+                      matchesKeywords(
+                        'global specific tracking mode auto priority exception',
+                      ));
+
+          final filteredSubHits = searchMode &&
+                  (filter == null || filter == 'All' || filter == 'Services')
               ? subScreenHits
-                  .where((h) => h.title.toLowerCase().contains(q))
+                  .where((h) => matchesKeywords(h.title))
                   .toList()
               : const <({String title, VoidCallback onTap})>[];
+
+          if (_searchController.activeSort == 'A–Z') {
+            filteredSubHits.sort((a, b) => a.title.compareTo(b.title));
+          }
 
           final availableServices = <String>[
             'Local',
             if (widget.anilistAuth.isLoggedIn) 'AniList',
           ];
           final hiddenEntries =
-              widget.library.entries.where((e) => e.isHidden).toList();
+              (filter == null || filter == 'All')
+                  ? widget.library.entries
+                      .where(
+                        (e) =>
+                            e.isHidden &&
+                            (q.isEmpty ||
+                                matchesKeywords('hidden ${e.media.title}')),
+                      )
+                      .toList()
+                  : const [];
+          final hasAnySection = filteredServices.isNotEmpty ||
+              filteredSubHits.isNotEmpty ||
+              showPriority ||
+              showTrackingMode ||
+              hiddenEntries.isNotEmpty;
 
           return CustomScrollView(
             physics: const BouncingScrollPhysics(),
@@ -227,9 +259,28 @@ class _AccountsScreenState extends State<AccountsScreen> {
                 wordmarkKey: const ValueKey('accounts_wordmark'),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 44),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  16,
+                  20,
+                  44 + MediaQuery.paddingOf(context).bottom,
+                ),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
+                    if (!hasAnySection)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 48),
+                        child: Center(
+                          child: Text(
+                            'No matching items',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: colors.mutedInk,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (filteredServices.isNotEmpty) ...[
                       Material(
                         color: colors.surfaceElevated,
@@ -312,14 +363,13 @@ class _AccountsScreenState extends State<AccountsScreen> {
                               ListTile(
                                 leading: CircleAvatar(
                                   radius: 14,
-                                  backgroundColor:
-                                      colors.primary.withValues(alpha: 0.14),
+                                  backgroundColor: colors.primaryTint,
                                   child: Text(
                                     '${i + 1}',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w800,
-                                      color: colors.primary,
+                                      color: colors.primaryInk,
                                     ),
                                   ),
                                 ),
@@ -334,16 +384,21 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     IconButton(
-                                      icon: const Icon(Icons.arrow_upward_rounded,
-                                          size: 18),
+                                      tooltip: 'Move up',
+                                      icon: const Icon(
+                                        Icons.arrow_upward_rounded,
+                                        size: 18,
+                                      ),
                                       onPressed: i > 0
                                           ? () => _movePriority(i, -1)
                                           : null,
                                     ),
                                     IconButton(
+                                      tooltip: 'Move down',
                                       icon: const Icon(
-                                          Icons.arrow_downward_rounded,
-                                          size: 18),
+                                        Icons.arrow_downward_rounded,
+                                        size: 18,
+                                      ),
                                       onPressed: i <
                                               widget.prefs.syncPriority.length -
                                                   1
@@ -364,9 +419,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                         ),
                       ),
                     ],
-                    if (!searchMode ||
-                        'global specific tracking mode auto priority exception'
-                            .contains(q)) ...[
+                    if (showTrackingMode) ...[
                       const SizedBox(height: 20),
                       Padding(
                         padding: const EdgeInsets.only(left: 6, bottom: 8),
@@ -519,7 +572,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                     'Unhide',
                                     style: TextStyle(
                                       fontWeight: FontWeight.w800,
-                                      color: colors.primary,
+                                      color: colors.primaryInk,
                                     ),
                                   ),
                                 ),

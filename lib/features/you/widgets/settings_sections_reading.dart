@@ -14,42 +14,12 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
                   onTap: () async {
-                    final controller = TextEditingController(
-                      text: widget.prefs.defaultCategory,
-                    );
                     final next = await showDialog<String>(
                       context: context,
-                      builder: (ctx) => AlertDialog(
-                        backgroundColor: colors.background,
-                        title: Text(
-                          'Default category',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: colors.onBackground,
-                          ),
-                        ),
-                        content: TextField(
-                          controller: controller,
-                          autofocus: true,
-                          onSubmitted: (v) => Navigator.of(ctx).pop(v),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(ctx).pop(),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: colors.primary,
-                            ),
-                            onPressed: () =>
-                                Navigator.of(ctx).pop(controller.text),
-                            child: const Text('Save'),
-                          ),
-                        ],
+                      builder: (_) => _DefaultCategoryDialog(
+                        initialValue: widget.prefs.defaultCategory,
                       ),
                     );
-                    controller.dispose();
                     if (next != null && next.trim().isNotEmpty) {
                       await widget.prefs.setDefaultCategory(next.trim());
                     }
@@ -78,7 +48,7 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w800,
-                              color: colors.primary,
+                              color: colors.primaryInk,
                             ),
                           ),
                         ),
@@ -87,7 +57,7 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                       Icon(
                         Icons.chevron_right_rounded,
                         size: 20,
-                        color: colors.tertiary,
+                        color: colors.mutedInk,
                       ),
                     ],
                   ),
@@ -113,7 +83,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.autoCompleteOnFinish,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setAutoCompleteOnFinish,
                     ),
                   ],
@@ -181,7 +150,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.readerKeepScreenOn,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setReaderKeepScreenOn,
                     ),
                   ],
@@ -243,7 +211,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.autoMarkDuplicateChapters,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setAutoMarkDuplicateChapters,
                     ),
                   ],
@@ -269,7 +236,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.hideMissingChapterGaps,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setHideMissingChapterGaps,
                     ),
                   ],
@@ -295,7 +261,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.saveAsCbz,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setSaveAsCbz,
                     ),
                   ],
@@ -321,7 +286,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.downloadWifiOnly,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setDownloadWifiOnly,
                     ),
                   ],
@@ -381,7 +345,6 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.incognitoMode,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setIncognitoMode,
                     ),
                   ],
@@ -389,5 +352,65 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
               ),
             ),
     ];
+  }
+}
+
+class _DefaultCategoryDialog extends StatefulWidget {
+  const _DefaultCategoryDialog({required this.initialValue});
+
+  final String initialValue;
+
+  @override
+  State<_DefaultCategoryDialog> createState() => _DefaultCategoryDialogState();
+}
+
+class _DefaultCategoryDialogState extends State<_DefaultCategoryDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _controller,
+      builder: (context, value, _) {
+        final canSave = value.text.trim().isNotEmpty;
+        return AlertDialog(
+          title: Text(
+            'Default category',
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              color: colors.onBackground,
+            ),
+          ),
+          content: TextField(
+            controller: _controller,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'Category name'),
+            onSubmitted: (v) {
+              if (v.trim().isNotEmpty) Navigator.of(context).pop(v);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: canSave
+                  ? () => Navigator.of(context).pop(_controller.text)
+                  : null,
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
   }
 }

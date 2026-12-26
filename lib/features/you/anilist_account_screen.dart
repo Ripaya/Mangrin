@@ -57,7 +57,7 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
       sortOptions: const ['Default', 'A–Z'],
     );
     _countdownTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() {});
+      if (mounted && widget.anilistAuth.isLoggedIn) setState(() {});
     });
     if (widget.anilistAuth.isLoggedIn &&
         (widget.anilistAuth.viewerName == null ||
@@ -86,40 +86,10 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
   }
 
   Future<void> _handleTokenLogIn() async {
-    final colors = MangrinColors.of(context);
-    final controller = TextEditingController();
     final token = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: colors.background,
-        title: Text(
-          'Paste AniList Token',
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            color: colors.onBackground,
-          ),
-        ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          decoration: const InputDecoration(hintText: 'Access token'),
-          onSubmitted: (v) => Navigator.of(ctx).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: colors.primary),
-            onPressed: () => Navigator.of(ctx).pop(controller.text),
-            child: const Text('Sign In'),
-          ),
-        ],
-      ),
+      builder: (_) => const _AniListTokenDialog(),
     );
-    controller.dispose();
     if (token == null || token.trim().isEmpty || !mounted) return;
     final ok = await widget.anilistAuth.logInWithToken(token);
     if (!mounted) return;
@@ -206,7 +176,6 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                   child: SwitchListTile.adaptive(
                     value: auth.autoUpdateProgress,
                     onChanged: loggedIn ? auth.setAutoUpdateProgress : null,
-                    activeThumbColor: colors.primary,
                     title: const Text(
                       'Auto-Update Progress',
                       style: TextStyle(
@@ -222,7 +191,6 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                   child: SwitchListTile.adaptive(
                     value: auth.autoMarkCompleted,
                     onChanged: loggedIn ? auth.setAutoMarkCompleted : null,
-                    activeThumbColor: colors.primary,
                     title: const Text(
                       'Auto-Mark Completed',
                       style: TextStyle(
@@ -253,7 +221,6 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                   child: SwitchListTile.adaptive(
                     value: auth.displayAdultContent,
                     onChanged: loggedIn ? auth.setDisplayAdultContent : null,
-                    activeThumbColor: colors.primary,
                     title: const Text(
                       'Display Adult Content',
                       style: TextStyle(
@@ -314,7 +281,12 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                 wordmarkKey: const ValueKey('anilist_wordmark'),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 44),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  14,
+                  20,
+                  44 + MediaQuery.paddingOf(context).bottom,
+                ),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     if (!_searchController.isActive) ...[
@@ -359,34 +331,49 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                       const SizedBox(height: 18),
                     ],
                     // Service-specific settings (unavailable until logged in)
-                    AnimatedOpacity(
-                      opacity: loggedIn ? 1.0 : 0.45,
-                      duration: MangrinSpecs.fastAnim,
-                      child: AbsorbPointer(
-                        absorbing: !loggedIn,
-                        child: Material(
-                          color: colors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(
-                            MangrinSpecs.cardRadius,
+                    if (settingCards.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 32),
+                        child: Center(
+                          child: Text(
+                            'No matching settings',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: colors.mutedInk,
+                            ),
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Column(
-                            children: [
-                              for (var i = 0; i < settingCards.length; i++) ...[
-                                settingCards[i].child,
-                                if (i < settingCards.length - 1)
-                                  Divider(
-                                    height: 1,
-                                    color: colors.tertiary.withValues(
-                                      alpha: 0.14,
+                        ),
+                      )
+                    else
+                      AnimatedOpacity(
+                        opacity: loggedIn ? 1.0 : 0.45,
+                        duration: MangrinSpecs.fastAnim,
+                        child: AbsorbPointer(
+                          absorbing: !loggedIn,
+                          child: Material(
+                            color: colors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(
+                              MangrinSpecs.cardRadius,
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < settingCards.length; i++) ...[
+                                  settingCards[i].child,
+                                  if (i < settingCards.length - 1)
+                                    Divider(
+                                      height: 1,
+                                      color: colors.borderSubtle.withValues(
+                                        alpha: 0.45,
+                                      ),
                                     ),
-                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     const SizedBox(height: 22),
                     // Token expiry countdown (unaccessible button with days:hrs:min timer)
                     AbsorbPointer(
@@ -530,35 +517,36 @@ class _AniListProfileHero extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                height: 64,
-                                child: ClipRect(
-                                  child: BackdropFilter(
-                                    filter: ImageFilter.blur(
-                                      sigmaX: 10,
-                                      sigmaY: 10,
-                                    ),
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            Colors.transparent,
-                                            colors.surfaceElevated.withValues(
-                                              alpha: 0.88,
-                                            ),
-                                            colors.surfaceElevated,
-                                          ],
+                              if (loggedIn)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: 64,
+                                  child: ClipRect(
+                                    child: BackdropFilter(
+                                      filter: ImageFilter.blur(
+                                        sigmaX: 10,
+                                        sigmaY: 10,
+                                      ),
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [
+                                              Colors.transparent,
+                                              colors.surfaceElevated.withValues(
+                                                alpha: 0.88,
+                                              ),
+                                              colors.surfaceElevated,
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -591,6 +579,9 @@ class _AniListProfileHero extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
                   child: Text(
                     auth.viewerName ?? 'AniList Reader',
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.w800,
@@ -710,12 +701,12 @@ class _OptionPickerRow extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: colors.tertiary,
+                  color: colors.mutedInk,
                 ),
               ),
             ),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded, color: colors.tertiary),
+            Icon(Icons.chevron_right_rounded, color: colors.mutedInk),
           ],
         ),
       ),
@@ -724,42 +715,108 @@ class _OptionPickerRow extends StatelessWidget {
           : () {
               showModalBottomSheet<void>(
                 context: context,
-                backgroundColor: colors.background,
+                useSafeArea: true,
+                isScrollControlled: true,
                 shape: const RoundedRectangleBorder(
                   borderRadius: BorderRadius.vertical(
                     top: Radius.circular(MangrinSpecs.sheetRadius),
                   ),
                 ),
                 builder: (ctx) => SafeArea(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(height: 12),
-                      ...options.map(
-                        (opt) => ListTile(
-                          title: Text(
-                            opt.$2,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: opt.$1 == selectedKey
-                                  ? colors.primary
-                                  : colors.onBackground,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 10),
+                        Center(
+                          child: Container(
+                            width: 38,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: colors.borderSubtle,
+                              borderRadius: BorderRadius.circular(2),
                             ),
                           ),
-                          trailing: opt.$1 == selectedKey
-                              ? Icon(Icons.check_rounded, color: colors.primary)
-                              : null,
-                          onTap: () {
-                            Navigator.of(ctx).pop();
-                            onSelected(opt.$1);
-                          },
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 8),
+                        ...options.map(
+                          (opt) => ListTile(
+                            title: Text(
+                              opt.$2,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: opt.$1 == selectedKey
+                                    ? colors.primaryInk
+                                    : colors.onBackground,
+                              ),
+                            ),
+                            trailing: opt.$1 == selectedKey
+                                ? Icon(
+                                    Icons.check_rounded,
+                                    color: colors.primaryInk,
+                                  )
+                                : null,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              onSelected(opt.$1);
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
                   ),
                 ),
               );
             },
+    );
+  }
+}
+
+class _AniListTokenDialog extends StatefulWidget {
+  const _AniListTokenDialog();
+
+  @override
+  State<_AniListTokenDialog> createState() => _AniListTokenDialogState();
+}
+
+class _AniListTokenDialogState extends State<_AniListTokenDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return AlertDialog(
+      title: Text(
+        'Paste AniList Token',
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          color: colors.onBackground,
+        ),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        obscureText: true,
+        decoration: const InputDecoration(hintText: 'Access token'),
+        onSubmitted: (v) => Navigator.of(context).pop(v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Sign In'),
+        ),
+      ],
     );
   }
 }

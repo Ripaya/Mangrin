@@ -48,7 +48,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
     super.initState();
     _searchController = HeaderSearchController(
       filterOptions: const ['All', 'Sources', 'Language'],
-      sortOptions: const ['Default'],
+      sortOptions: const [],
     );
   }
 
@@ -147,6 +147,31 @@ class _MahomiScreenState extends State<MahomiScreen> {
 
           bool matches(String text) => q.isEmpty || text.toLowerCase().contains(q);
 
+          final showEnableCard =
+              filter == 'All' && matches('mahomi enable toggle');
+          final showModeCard =
+              showSources && matches('source selection mode auto manual');
+          final showBlockedCards =
+              showSources && !isManual && blockedSources.isNotEmpty;
+          final showManualCard =
+              showSources &&
+              isManual &&
+              matches('manual sources search metadata chapters pages webview');
+          final showLangCard =
+              showLanguage && matches('default chapter language system');
+          final showHealthAndBundle =
+              showSources &&
+              matches(
+                'bundle sync refresh version cache sources health cookies keys signing generate',
+              );
+          final hasAnyCard =
+              showEnableCard ||
+              showModeCard ||
+              showBlockedCards ||
+              showManualCard ||
+              showLangCard ||
+              showHealthAndBundle;
+
           return CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
@@ -158,10 +183,37 @@ class _MahomiScreenState extends State<MahomiScreen> {
                 wordmarkKey: const ValueKey('mahomi_wordmark'),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 44),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  18,
+                  20,
+                  44 + MediaQuery.paddingOf(context).bottom,
+                ),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
-                    if (matches('mahomi enable toggle')) ...[
+                    if (!hasAnyCard)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 48),
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.search_off_rounded,
+                              size: 40,
+                              color: colors.mutedInk,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'No matching items',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (showEnableCard) ...[
                       _Card(
                         colors: colors,
                         child: Row(
@@ -178,7 +230,6 @@ class _MahomiScreenState extends State<MahomiScreen> {
                             ),
                             Switch.adaptive(
                               value: widget.prefs.mahomiEnabled,
-                              activeThumbColor: colors.primary,
                               onChanged: widget.prefs.setMahomiEnabled,
                             ),
                           ],
@@ -186,7 +237,8 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (matches('source selection mode auto manual')) ...[
+                    if (showSources &&
+                        matches('source selection mode auto manual')) ...[
                       _Card(
                         colors: colors,
                         child: Column(
@@ -223,7 +275,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       const SizedBox(height: 12),
                     ],
                     // Auto mode: show WebView ONLY when a source hit an error / WAF
-                    if (!isManual && blockedSources.isNotEmpty) ...[
+                    if (showSources && !isManual && blockedSources.isNotEmpty) ...[
                       for (final src in blockedSources) ...[
                         _Card(
                           colors: colors,
@@ -231,7 +283,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                             children: [
                               Icon(
                                 Icons.shield_outlined,
-                                color: colors.primary,
+                                color: colors.primaryInk,
                                 size: 22,
                               ),
                               const SizedBox(width: 12),
@@ -254,7 +306,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontSize: 12,
-                                          color: colors.tertiary,
+                                          color: colors.mutedInk,
                                         ),
                                       ),
                                   ],
@@ -333,6 +385,8 @@ class _MahomiScreenState extends State<MahomiScreen> {
                             const SizedBox(height: 10),
                             DropdownButtonFormField<String>(
                               isExpanded: true,
+                              dropdownColor:
+                                  Theme.of(context).popupMenuTheme.color,
                               initialValue: MahomiService.knownLanguages
                                       .containsKey(
                                         widget.prefs.defaultChapterLanguage,
@@ -365,7 +419,9 @@ class _MahomiScreenState extends State<MahomiScreen> {
                     ],
                     if (showSources &&
                         matches('bundle sync refresh version cache sources health cookies keys signing generate')) ...[
-                      const SizedBox(height: 12),
+                      if (showLanguage &&
+                          matches('default chapter language system'))
+                        const SizedBox(height: 12),
                       _Card(
                         colors: colors,
                         child: Column(
@@ -385,7 +441,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                 'No sources loaded yet — refresh bundle',
                                 style: TextStyle(
                                   fontSize: 12.5,
-                                  color: colors.tertiary,
+                                  color: colors.mutedInk,
                                 ),
                               )
                             else
@@ -450,7 +506,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                                   fontSize: 11.5,
                                                   color: src.blocked ||
                                                           src.disabled
-                                                      ? colors.primary
+                                                      ? colors.primaryInk
                                                       : colors.mutedInk,
                                                 ),
                                               ),
@@ -461,7 +517,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w700,
                                                     color: !keyStatus!.hasKeys
-                                                        ? colors.primary
+                                                        ? colors.primaryInk
                                                         : keyStatus.activeOriginType ==
                                                                 'local'
                                                             ? colors
@@ -562,7 +618,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: colors.tertiary,
+                                      color: colors.mutedInk,
                                     ),
                                   ),
                                   if (_mahomi.lastBundleError != null &&
@@ -578,7 +634,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: colors.primary,
+                                        color: colors.primaryInk,
                                       ),
                                     ),
                                   ],
@@ -683,14 +739,14 @@ class _DataTypeRow extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w800,
-                color: colors.tertiary,
+                color: colors.mutedInk,
               ),
             ),
           ),
           Expanded(
             child: Text(
               'No sources available',
-              style: TextStyle(fontSize: 12.5, color: colors.tertiary),
+              style: TextStyle(fontSize: 12.5, color: colors.mutedInk),
             ),
           ),
         ],
@@ -708,7 +764,7 @@ class _DataTypeRow extends StatelessWidget {
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w800,
-              color: colors.tertiary,
+              color: colors.mutedInk,
             ),
           ),
         ),
@@ -717,6 +773,7 @@ class _DataTypeRow extends StatelessWidget {
             child: DropdownButton<String>(
               value: effective,
               isExpanded: true,
+              dropdownColor: Theme.of(context).popupMenuTheme.color,
               items: options
                   .map(
                     (o) => DropdownMenuItem(

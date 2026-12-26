@@ -82,6 +82,8 @@ class HeaderSearchController extends ChangeNotifier {
     final next = (value == null || value == 'All' || value == _activeFilter)
         ? null
         : value;
+    final openChanged = next != null && !_isOpen;
+    if (next == _activeFilter && !openChanged) return;
     _activeFilter = next;
     if (next != null) _isOpen = true;
     notifyListeners();
@@ -106,17 +108,24 @@ class HeaderSearchController extends ChangeNotifier {
   }
 
   void applyGenreOrTag({String? genre, String? tag}) {
+    var changed = false;
     if (genre != null && genre.trim().isNotEmpty) {
-      _selectedGenres.add(genre.trim());
+      changed = _selectedGenres.add(genre.trim()) || changed;
     }
     if (tag != null && tag.trim().isNotEmpty) {
-      _selectedTags.add(tag.trim());
+      changed = _selectedTags.add(tag.trim()) || changed;
     }
+    if (!changed) return;
     _isOpen = true;
     notifyListeners();
   }
 
   void clearFiltersOnly() {
+    if (_activeFilter == null &&
+        _selectedGenres.isEmpty &&
+        _selectedTags.isEmpty) {
+      return;
+    }
     _activeFilter = null;
     _selectedGenres.clear();
     _selectedTags.clear();
@@ -127,12 +136,22 @@ class HeaderSearchController extends ChangeNotifier {
     final next = (value == null || value == 'Default' || value == _activeSort)
         ? null
         : value;
+    final openChanged = next != null && !_isOpen;
+    if (next == _activeSort && !openChanged) return;
     _activeSort = next;
     if (next != null) _isOpen = true;
     notifyListeners();
   }
 
   void clearAll() {
+    if (!_isOpen &&
+        _query.isEmpty &&
+        _activeFilter == null &&
+        _activeSort == null &&
+        _selectedGenres.isEmpty &&
+        _selectedTags.isEmpty) {
+      return;
+    }
     _query = '';
     _activeFilter = null;
     _activeSort = null;

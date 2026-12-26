@@ -142,7 +142,6 @@ extension _SettingsSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.showTrailers,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setShowTrailers,
                     ),
                   ],
@@ -169,7 +168,6 @@ extension _SettingsSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.autoExpireUpdates,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setAutoExpireUpdates,
                     ),
                   ],
@@ -195,7 +193,6 @@ extension _SettingsSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.enableMalNews,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setEnableMalNews,
                     ),
                   ],
@@ -224,7 +221,6 @@ extension _SettingsSectionsX on _SettingsScreenState {
                         ),
                         Switch(
                           value: widget.prefs.chapterNotificationsEnabled,
-                          activeThumbColor: colors.primary,
                           onChanged: (value) =>
                               _toggleChapterNotifications(value, library),
                         ),
@@ -282,33 +278,12 @@ extension _SettingsSectionsX on _SettingsScreenState {
                             .prefs
                             .chapterNotificationStatuses
                             .contains(status);
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(999),
+                        return MangrinSelectChip(
+                          label: status.label,
+                          selected: selected,
+                          dense: true,
                           onTap: () => widget.prefs
                               .toggleChapterNotificationStatus(status),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? colors.primary
-                                  : colors.background,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              status.label,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: selected
-                                    ? Colors.white
-                                    : colors.onBackground,
-                              ),
-                            ),
-                          ),
                         );
                       }).toList(),
                     ),
@@ -354,7 +329,6 @@ extension _SettingsSectionsX on _SettingsScreenState {
                     ),
                     Switch(
                       value: widget.prefs.chapterCheckWifiOnly,
-                      activeThumbColor: colors.primary,
                       onChanged: widget.prefs.setChapterCheckWifiOnly,
                     ),
                   ],

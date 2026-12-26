@@ -98,7 +98,16 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
     if (mounted) setState(() => _ignoringBatteryOpt = ignoring);
   }
 
-  Future<void> _toggleBatteryOpt(bool _) async {
+  Future<void> _toggleBatteryOpt(bool enable) async {
+    if (!enable && _ignoringBatteryOpt) {
+      if (mounted) {
+        showMangrinSnackBar(
+          context,
+          'Manage battery optimization in system settings',
+        );
+      }
+      return;
+    }
     await NativePlatformService.instance.requestIgnoreBatteryOptimizations();
     await _refreshBatteryOptStatus();
   }
@@ -113,69 +122,66 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
     return showDialog<BackupSelection>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: colors.background,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-          ),
-          title: Text(
-            actionTitle,
-            style: TextStyle(
-              fontWeight: FontWeight.w800,
-              color: colors.onBackground,
+        builder: (ctx, setDialogState) {
+          final isEmpty = !profile && !stack && !settings && !credentials;
+          return AlertDialog(
+            title: Text(
+              actionTitle,
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: colors.onBackground,
+              ),
             ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CheckboxListTile(
-                value: profile,
-                activeColor: colors.primary,
-                title: const Text('Profile & PFP'),
-                onChanged: (v) => setDialogState(() => profile = v ?? false),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CheckboxListTile(
+                    value: profile,
+                    title: const Text('Profile & PFP'),
+                    onChanged: (v) => setDialogState(() => profile = v ?? false),
+                  ),
+                  CheckboxListTile(
+                    value: stack,
+                    title: const Text('Stack & Progress'),
+                    onChanged: (v) => setDialogState(() => stack = v ?? false),
+                  ),
+                  CheckboxListTile(
+                    value: settings,
+                    title: const Text('Settings'),
+                    onChanged: (v) =>
+                        setDialogState(() => settings = v ?? false),
+                  ),
+                  CheckboxListTile(
+                    value: credentials,
+                    title: const Text('Login Credentials'),
+                    onChanged: (v) =>
+                        setDialogState(() => credentials = v ?? false),
+                  ),
+                ],
               ),
-              CheckboxListTile(
-                value: stack,
-                activeColor: colors.primary,
-                title: const Text('Stack & Progress'),
-                onChanged: (v) => setDialogState(() => stack = v ?? false),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
               ),
-              CheckboxListTile(
-                value: settings,
-                activeColor: colors.primary,
-                title: const Text('Settings'),
-                onChanged: (v) => setDialogState(() => settings = v ?? false),
-              ),
-              CheckboxListTile(
-                value: credentials,
-                activeColor: colors.primary,
-                title: const Text('Login Credentials'),
-                onChanged: (v) =>
-                    setDialogState(() => credentials = v ?? false),
+              FilledButton(
+                onPressed: isEmpty
+                    ? null
+                    : () => Navigator.of(ctx).pop(
+                          BackupSelection(
+                            includeProfile: profile,
+                            includeStack: stack,
+                            includeSettings: settings,
+                            includeCredentials: credentials,
+                          ),
+                        ),
+                child: const Text('Continue'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final sel = BackupSelection(
-                  includeProfile: profile,
-                  includeStack: stack,
-                  includeSettings: settings,
-                  includeCredentials: credentials,
-                );
-                if (sel.isEmpty) return;
-                Navigator.of(ctx).pop(sel);
-              },
-              style: FilledButton.styleFrom(backgroundColor: colors.primary),
-              child: const Text('Continue'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -184,31 +190,43 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
     final auth = MangrinShellScope.maybeOf(context)?.anilistAuth ?? widget.anilistAuth;
     final selection = await _askSelection('Backup Data');
     if (selection == null || !mounted) return;
-    final bytes = widget.prefs.exportBinaryBackup(
-      widget.library,
-      selection: selection,
-      anilistAuth: auth,
-    );
-    final stamp = DateTime.now().toIso8601String().split('T').first;
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'Backup Data',
-      fileName: 'mangrin_backup_$stamp.mgb',
-      bytes: bytes,
-    );
-    if (!mounted || uri == null) return;
-    showMangrinSnackBar(context, 'Backup saved');
+    try {
+      final bytes = widget.prefs.exportBinaryBackup(
+        widget.library,
+        selection: selection,
+        anilistAuth: auth,
+      );
+      final stamp = DateTime.now().toIso8601String().split('T').first;
+      final uri = await FilePicker.saveFile(
+        dialogTitle: 'Backup Data',
+        fileName: 'mangrin_backup_$stamp.mgb',
+        bytes: bytes,
+      );
+      if (!mounted || uri == null) return;
+      showMangrinSnackBar(context, 'Backup saved');
+    } catch (e) {
+      if (!mounted) return;
+      showMangrinSnackBar(
+        context,
+        friendlyErrorMessage(
+          e,
+          fallback: 'Could not save backup. Please try again.',
+        ),
+        isError: true,
+      );
+    }
   }
 
   Future<void> _restoreData() async {
     final auth = MangrinShellScope.maybeOf(context)?.anilistAuth ?? widget.anilistAuth;
     final selection = await _askSelection('Restore Data');
     if (selection == null || !mounted) return;
-    final files = await FilePicker.pickFiles(
-      dialogTitle: 'Restore Data',
-      type: FileType.any,
-    );
-    if (files.isEmpty) return;
     try {
+      final files = await FilePicker.pickFiles(
+        dialogTitle: 'Restore Data',
+        type: FileType.any,
+      );
+      if (files.isEmpty) return;
       final bytes = await files.first.readAsBytes();
       await widget.prefs.restoreBinaryBackup(
         bytes,
@@ -236,15 +254,11 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: colors.background,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-        ),
         title: Text(
           'Delete All Data',
           style: TextStyle(
             fontWeight: FontWeight.w800,
-            color: colors.primary,
+            color: colors.primaryInk,
           ),
         ),
         content: const Text(
@@ -395,7 +409,16 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
                   },
                   title: perm.label,
                   value: _permissions.isGranted(perm),
-                  onChanged: (_) => _permissions.request(perm),
+                  onChanged: (enable) {
+                    if (!enable && _permissions.isGranted(perm)) {
+                      showMangrinSnackBar(
+                        context,
+                        'Revoke ${perm.label.toLowerCase()} in system settings',
+                      );
+                      return;
+                    }
+                    _permissions.request(perm);
+                  },
                 ),
               ),
             (
@@ -433,12 +456,33 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
                 wordmarkKey: const ValueKey('data_security_wordmark'),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                sliver: SliverList.separated(
-                  itemCount: rows.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, i) => rows[i].tile,
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  12,
+                  20,
+                  40 + MediaQuery.paddingOf(context).bottom,
                 ),
+                sliver: rows.isEmpty
+                    ? SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 48),
+                          child: Center(
+                            child: Text(
+                              'No matching items',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: colors.mutedInk,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : SliverList.separated(
+                        itemCount: rows.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (context, i) => rows[i].tile,
+                      ),
               ),
             ],
           );
@@ -485,7 +529,7 @@ class _ActionTile extends StatelessWidget {
                   ),
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: colors.tertiary),
+              Icon(Icons.chevron_right_rounded, color: colors.mutedInk),
             ],
           ),
         ),
@@ -537,7 +581,6 @@ class _SwitchTile extends StatelessWidget {
             ),
             Switch(
               value: value,
-              activeThumbColor: colors.primary,
               onChanged: enabled ? onChanged : null,
             ),
           ],

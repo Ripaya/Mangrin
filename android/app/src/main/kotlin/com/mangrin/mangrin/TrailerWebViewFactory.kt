@@ -50,6 +50,10 @@ private class TrailerPlatformView(
     @Volatile
     private var endedNotified = false
     @Volatile
+    private var playingNotified = false
+    @Volatile
+    private var apiReady = false
+    @Volatile
     private var isPaused = false
 
     private fun notifyEnded() {
@@ -63,15 +67,44 @@ private class TrailerPlatformView(
         }
     }
 
+    private fun notifyPlaying() {
+        if (playingNotified || endedNotified) return
+        playingNotified = true
+        mainHandler.post {
+            try {
+                channel.invokeMethod("playing", null)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private inner class TrailerBridge {
         @JavascriptInterface
         fun onEnded() {
             notifyEnded()
         }
+
+        @JavascriptInterface
+        fun onPlaying() {
+            notifyPlaying()
+        }
+
+        @JavascriptInterface
+        fun onApiReady() {
+            apiReady = true
+            if (isPaused) {
+                mainHandler.post {
+                    try {
+                        webView.onPause()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
     }
 
     private val webView: WebView = WebView(context).apply {
-        setBackgroundColor(Color.BLACK)
+        setBackgroundColor(Color.TRANSPARENT)
         isVerticalScrollBarEnabled = false
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
@@ -106,8 +139,15 @@ private class TrailerPlatformView(
                   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
                   <style>
                     * { margin: 0; padding: 0; box-sizing: border-box; }
-                    html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
-                    #player { position: absolute; inset: -10%; width: 120%; height: 120%; pointer-events: none; }
+                    html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+                    #player {
+                      position: absolute;
+                      top: 50%;
+                      left: 50%;
+                      transform: translate(-50%, -50%);
+                      pointer-events: none;
+                      border: 0;
+                    }
                   </style>
                 </head>
                 <body>
@@ -116,6 +156,23 @@ private class TrailerPlatformView(
                     var readyFired = false;
                     var ytPlayer = null;
                     var pendingPaused = false;
+                    function resizeCover() {
+                      var el = document.getElementById('player');
+                      if (!el) return;
+                      var vw = window.innerWidth || 1;
+                      var vh = window.innerHeight || 1;
+                      var ratio = 16 / 9;
+                      var w = vw;
+                      var h = vw / ratio;
+                      if (h < vh) {
+                        h = vh;
+                        w = vh * ratio;
+                      }
+                      el.style.width = Math.ceil(w * 1.04) + 'px';
+                      el.style.height = Math.ceil(h * 1.04) + 'px';
+                    }
+                    window.addEventListener('resize', resizeCover);
+                    resizeCover();
                     window.mangrinSetPaused = function(paused) {
                       pendingPaused = !!paused;
                       if (!ytPlayer) return;
@@ -136,6 +193,7 @@ private class TrailerPlatformView(
                     document.head.appendChild(tag);
                     function onYouTubeIframeAPIReady() {
                       readyFired = true;
+                      try { MangrinTrailer.onApiReady(); } catch (_) {}
                       ytPlayer = new YT.Player('player', {
                         videoId: '$videoId',
                         playerVars: {
@@ -150,6 +208,7 @@ private class TrailerPlatformView(
                         },
                         events: {
                           onReady: function(e) {
+                            resizeCover();
                             try {
                               e.target.setVolume($volume);
                               if (!pendingPaused) {
@@ -160,7 +219,10 @@ private class TrailerPlatformView(
                             } catch (_) {}
                           },
                           onStateChange: function(e) {
-                            if (e.data === YT.PlayerState.ENDED) {
+                            if (e.data === YT.PlayerState.PLAYING) {
+                              resizeCover();
+                              try { MangrinTrailer.onPlaying(); } catch (_) {}
+                            } else if (e.data === YT.PlayerState.ENDED) {
                               try { MangrinTrailer.onEnded(); } catch (_) {}
                             }
                           },
@@ -202,7 +264,11 @@ private class TrailerPlatformView(
                     "if (window.mangrinSetPaused) window.mangrinSetPaused($paused);",
                     null,
                 )
-                if (paused) webView.onPause() else webView.onResume()
+                if (paused) {
+                    if (apiReady) webView.onPause()
+                } else {
+                    webView.onResume()
+                }
             } catch (_: Throwable) {
             }
         }

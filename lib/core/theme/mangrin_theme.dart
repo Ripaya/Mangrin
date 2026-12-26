@@ -76,8 +76,9 @@ class MangrinColors extends ThemeExtension<MangrinColors> {
           : const Color(0xFF2E3512);
 
   /// Accessible foreground rendered on top of [tertiary] headers/surfaces.
+  /// Crossover where `#141413` and `#FFFFFF` have equal WCAG contrast is `~0.195`.
   Color get onTertiary =>
-      tertiary.computeLuminance() > 0.34
+      tertiary.computeLuminance() > 0.195
           ? const Color(0xFF141413)
           : Colors.white;
 
@@ -241,6 +242,21 @@ class MangrinTheme {
           borderRadius: BorderRadius.circular(20),
           borderSide: BorderSide(color: tokens.primary, width: 1.5),
         ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide(
+            color: tokens.borderSubtle.withValues(alpha: 0.5),
+            width: 0.9,
+          ),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: const BorderSide(color: Color(0xFFC62828), width: 1.1),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: const BorderSide(color: Color(0xFFC62828), width: 1.5),
+        ),
       ),
       chipTheme: ChipThemeData(
         shape: const StadiumBorder(),
@@ -259,6 +275,9 @@ class MangrinTheme {
           fontSize: 12.5,
           fontWeight: FontWeight.w800,
           color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return tokens.mutedInk.withValues(alpha: 0.6);
+            }
             if (states.contains(WidgetState.selected)) return Colors.white;
             return tokens.onBackground;
           }),
@@ -375,7 +394,9 @@ class MangrinTheme {
             ? const Color(0xFF121210)
             : Colors.white,
         surfaceTintColor: Colors.transparent,
-        modalBackgroundColor: Colors.transparent,
+        modalBackgroundColor: brightness == Brightness.dark
+            ? const Color(0xFF121210)
+            : Colors.white,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
             top: Radius.circular(MangrinSpecs.sheetRadius),

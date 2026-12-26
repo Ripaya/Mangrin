@@ -7,10 +7,11 @@ import '../theme/mangrin_theme.dart';
 void showMangrinSnackBar(
   BuildContext context,
   String message, {
-  Duration duration = const Duration(milliseconds: 1800),
+  Duration? duration,
   String? actionLabel,
   VoidCallback? onAction,
   bool isError = false,
+  double? bottomOffset,
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
@@ -19,6 +20,16 @@ void showMangrinSnackBar(
   final colors = MangrinColors.of(context);
   final bg = isError ? theme.colorScheme.error : colors.onBackground;
   final fg = isError ? theme.colorScheme.onError : colors.background;
+  final actionColor = isError
+      ? fg
+      : (bg.computeLuminance() > 0.5
+          ? const Color(0xFF3F4904)
+          : colors.secondary);
+  final effectiveDuration = duration ??
+      (actionLabel != null
+          ? const Duration(milliseconds: 2800)
+          : const Duration(milliseconds: 1800));
+  final bottomMargin = bottomOffset ?? 16.0;
 
   messenger
     ..removeCurrentSnackBar()
@@ -28,15 +39,13 @@ void showMangrinSnackBar(
     SnackBar(
       behavior: SnackBarBehavior.floating,
       elevation: 4,
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      margin: EdgeInsets.fromLTRB(16, 0, 16, bottomMargin),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
       ),
       backgroundColor: bg,
-      duration: actionLabel != null
-          ? const Duration(milliseconds: 2800)
-          : duration,
+      duration: effectiveDuration,
       dismissDirection: DismissDirection.horizontal,
       content: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -59,7 +68,7 @@ void showMangrinSnackBar(
       action: (actionLabel != null && onAction != null)
           ? SnackBarAction(
               label: actionLabel,
-              textColor: isError ? fg : colors.secondary,
+              textColor: actionColor,
               onPressed: () {
                 try {
                   onAction();

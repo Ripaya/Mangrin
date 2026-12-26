@@ -59,7 +59,7 @@ class _SettingDropdownRow<T> extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         Expanded(
-          flex: 4,
+          flex: 5,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
@@ -72,9 +72,7 @@ class _SettingDropdownRow<T> extends StatelessWidget {
                 value: effectiveValue,
                 isExpanded: true,
                 isDense: true,
-                dropdownColor: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0xFF1D1C19)
-                    : Colors.white,
+                dropdownColor: Theme.of(context).popupMenuTheme.color,
                 borderRadius: BorderRadius.circular(18),
                 icon: Icon(
                   Icons.expand_more_rounded,

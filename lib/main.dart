@@ -262,32 +262,49 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
                 },
               );
             },
-            home: showLock
-                ? AppLockScreen(
-                    prefs: widget.prefs,
-                    authenticator: widget.authenticator,
-                    onUnlocked: () {
-                      setState(() => _unlocked = true);
-                      final pending = _queuedNotification;
-                      _queuedNotification = null;
-                      if (pending != null) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) {
-                            _filterBridge.enqueueNotificationRoute(pending);
-                          }
-                        });
-                      }
-                    },
-                  )
-                : MangrinShell(
-                    library: widget.library,
-                    prefs: widget.prefs,
-                    metadata: widget.metadata,
-                    newsRepository: widget.newsRepository,
-                    authenticator: widget.authenticator,
-                    anilistAuth: _anilistAuth,
-                    filterBridge: _filterBridge,
+            home: Stack(
+              fit: StackFit.expand,
+              children: [
+                Visibility(
+                  visible: !showLock,
+                  maintainState: true,
+                  child: ExcludeFocus(
+                    excluding: showLock,
+                    child: IgnorePointer(
+                      ignoring: showLock,
+                      child: MangrinShell(
+                        library: widget.library,
+                        prefs: widget.prefs,
+                        metadata: widget.metadata,
+                        newsRepository: widget.newsRepository,
+                        authenticator: widget.authenticator,
+                        anilistAuth: _anilistAuth,
+                        filterBridge: _filterBridge,
+                      ),
+                    ),
                   ),
+                ),
+                if (showLock)
+                  Positioned.fill(
+                    child: AppLockScreen(
+                      prefs: widget.prefs,
+                      authenticator: widget.authenticator,
+                      onUnlocked: () {
+                        setState(() => _unlocked = true);
+                        final pending = _queuedNotification;
+                        _queuedNotification = null;
+                        if (pending != null) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              _filterBridge.enqueueNotificationRoute(pending);
+                            }
+                          });
+                        }
+                      },
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       ),

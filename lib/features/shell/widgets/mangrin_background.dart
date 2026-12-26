@@ -38,7 +38,6 @@ class MangrinBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        const RepaintBoundary(child: SizedBox.shrink()),
         Positioned.fill(
           child: RepaintBoundary(
             child: Stack(
@@ -204,13 +203,20 @@ class _BannerBackgroundLayer extends StatelessWidget {
     // Use ImageFiltered on a downscaled bitmap inside RepaintBoundary instead
     // of a full-screen BackdropFilter so scrolling never re-blurs the screen.
     return IgnorePointer(
-      child: RepaintBoundary(
+      child: ClipRect(
         child: Stack(
           fit: StackFit.expand,
           children: [
-            ImageFiltered(
-              imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-              child: image,
+            Transform.scale(
+              scale: 1.08,
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(
+                  sigmaX: 10,
+                  sigmaY: 10,
+                  tileMode: TileMode.clamp,
+                ),
+                child: image,
+              ),
             ),
             ColoredBox(
               color: baseColor.withValues(alpha: isDark ? 0.72 : 0.78),

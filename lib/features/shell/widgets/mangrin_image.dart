@@ -58,10 +58,10 @@ class MangrinNetworkImage extends StatelessWidget {
         (width != null && width!.isFinite && width! > 0
             ? (width! * dpr).round().clamp(64, 960)
             : 420);
-    final effectiveCacheHeight = cacheHeight ??
-        (height != null && height!.isFinite && height! > 0
-            ? (height! * dpr).round().clamp(64, 1440)
-            : null);
+    // Avoid supplying both cacheWidth and cacheHeight simultaneously because
+    // Flutter's ResizeImage defaults to ResizeImagePolicy.exact (stretches ratio).
+    final effectiveCacheHeight =
+        cacheWidth == null && width == null ? cacheHeight : null;
 
     return RepaintBoundary(
       child: DecoratedBox(
@@ -160,6 +160,8 @@ class MangrinAvatar extends StatelessWidget {
       );
     }
 
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
+    final avatarCacheWidth = (size * dpr).round().clamp(48, 512);
     return ClipOval(
       child: SizedBox(
         width: size,
@@ -169,6 +171,7 @@ class MangrinAvatar extends StatelessWidget {
           clipBehavior: Clip.hardEdge,
           child: Image.memory(
             bytes!,
+            cacheWidth: avatarCacheWidth,
             gaplessPlayback: true,
             filterQuality: FilterQuality.medium,
             errorBuilder: (_, _, _) => Container(

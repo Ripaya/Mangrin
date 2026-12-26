@@ -43,7 +43,8 @@ class MangrinFloatingNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    // +2 accounts for the 1px left/right border inside BoxDecoration.
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // +2 accounts for the 1px border on all four sides inside BoxDecoration.
     final totalWidth =
         _slotWidth * MangrinTab.values.length + _innerPadding * 2 + 2;
     final activeIndex = MangrinTab.values.indexOf(currentTab);
@@ -53,12 +54,12 @@ class MangrinFloatingNavBar extends StatelessWidget {
       minimum: const EdgeInsets.only(bottom: 14),
       child: Container(
         width: totalWidth,
-        height: _slotHeight + _innerPadding * 2,
+        height: _slotHeight + _innerPadding * 2 + 2,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(999),
           boxShadow: [
             BoxShadow(
-              color: colors.onBackground.withValues(alpha: 0.12),
+              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.14),
               blurRadius: 24,
               offset: const Offset(0, 8),
             ),
@@ -186,15 +187,22 @@ class _FloatingNavItemState extends State<_FloatingNavItem> {
                 );
               },
               child: widget.selected
-                  ? Text(
-                      widget.tab.label,
+                  ? Padding(
                       key: ValueKey('label_${widget.tab.name}'),
-                      style: const TextStyle(
-                        fontFamily: MangrinTheme.fontFamily,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.2,
-                        color: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          widget.tab.label,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontFamily: MangrinTheme.fontFamily,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                            color: colors.onPrimary,
+                          ),
+                        ),
                       ),
                     )
                   : widget.pfpBytes != null
