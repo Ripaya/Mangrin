@@ -8,6 +8,7 @@ import '../../core/utils/text_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/mahomi_service.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
 
 /// Mahomi control screen: morphed "Mahomi" header, ON/OFF toggle,
@@ -200,70 +201,20 @@ class _MahomiScreenState extends State<MahomiScreen> {
                               ),
                             ),
                             const SizedBox(height: 12),
-                            Row(
-                              children: MahomiSourceMode.values.map((mode) {
-                                final selected =
-                                    widget.prefs.mahomiSourceMode == mode;
-                                final isLast =
-                                    mode == MahomiSourceMode.values.last;
-                                return Expanded(
-                                  child: Padding(
-                                    padding:
-                                        EdgeInsets.only(right: isLast ? 0 : 8),
-                                    child: InkWell(
-                                      onTap: () => widget.prefs
-                                          .setMahomiSourceMode(mode),
-                                      borderRadius: BorderRadius.circular(999),
-                                      child: AnimatedContainer(
-                                        duration: MangrinSpecs.fastAnim,
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 10,
-                                        ),
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: selected
-                                              ? colors.primary
-                                              : colors.background,
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                        ),
-                                        child: Text(
-                                          mode.label,
-                                          style: TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: selected
-                                                ? Colors.white
-                                                : colors.onBackground,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
+                            MangrinSegmentGroup<MahomiSourceMode>(
+                              options: MahomiSourceMode.values,
+                              value: widget.prefs.mahomiSourceMode,
+                              labelOf: (mode) => mode.label,
+                              onChanged: (mode) =>
+                                  widget.prefs.setMahomiSourceMode(mode),
                             ),
                             if (!isManual &&
                                 _mahomi.metadataFallbackToAniList) ...[
                               const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color:
-                                      colors.secondary.withValues(alpha: 0.25),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Text(
-                                  'Using AniList metadata fallback',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: colors.secondaryInk,
-                                  ),
-                                ),
+                              const MangrinBadge(
+                                label: 'Using AniList metadata fallback',
+                                tone: MangrinTone.secondary,
+                                icon: Icons.info_outline_rounded,
                               ),
                             ],
                           ],

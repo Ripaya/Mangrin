@@ -162,7 +162,7 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                             tooltip: 'Cancel all',
                             icon: Icon(
                               Icons.delete_sweep_rounded,
-                              color: colors.tertiary,
+                              color: colors.mutedInk,
                             ),
                             onPressed: downloads.cancelAll,
                           ),
@@ -174,7 +174,7 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                         child: Text(
                           'No chapters in queue',
                           style: TextStyle(
-                            color: colors.tertiary,
+                            color: colors.mutedInk,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -230,7 +230,7 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                                           icon: Icon(
                                             Icons.refresh_rounded,
                                             size: 18,
-                                            color: colors.primary,
+                                            color: colors.primaryInk,
                                           ),
                                           onPressed: () => downloads.retryTask(
                                             task.mediaId,
@@ -254,7 +254,7 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                                           color: task.status ==
                                                   DownloadTaskStatus.completed
                                               ? colors.secondaryInk
-                                              : colors.tertiary,
+                                              : colors.mutedInk,
                                         ),
                                         onPressed: () => downloads.cancelTask(
                                           task.mediaId,
@@ -273,8 +273,7 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                                               DownloadTaskStatus.failed
                                           ? colors.primary
                                           : colors.secondary,
-                                      backgroundColor: colors.tertiary
-                                          .withValues(alpha: 0.2),
+                                      backgroundColor: colors.surfaceControl,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
@@ -295,8 +294,8 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                                       fontSize: 11.5,
                                       color: task.status ==
                                               DownloadTaskStatus.failed
-                                          ? colors.primary
-                                          : colors.tertiary,
+                                          ? colors.primaryInk
+                                          : colors.mutedInk,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),

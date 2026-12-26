@@ -7,6 +7,7 @@ import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../core/utils/mangrin_snackbar.dart';
 import '../../../../core/utils/network_error_utils.dart';
 import '../../../../data/services/tracking_sync_service.dart';
+import '../../../shell/widgets/mangrin_controls.dart';
 import 'content_sheet_shell.dart';
 
 /// Focused popup sheet for re-reads, notes, custom categories, hide toggle,
@@ -190,8 +191,11 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                 runSpacing: 8,
                 children: allCategories.map((cat) {
                   final active = _customTags.contains(cat);
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(999),
+                  return MangrinSelectChip(
+                    label: '#$cat',
+                    selected: active,
+                    tone: MangrinTone.secondary,
+                    dense: true,
                     onTap: () => setState(() {
                       if (active) {
                         _customTags.remove(cat);
@@ -199,28 +203,6 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                         _customTags.add(cat);
                       }
                     }),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: active
-                            ? colors.secondary
-                            : colors.surfaceElevated,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '#$cat',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: active
-                              ? colors.onSecondary
-                              : colors.onBackground,
-                        ),
-                      ),
-                    ),
                   );
                 }).toList(),
               ),

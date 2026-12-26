@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
+import '../../shell/widgets/mangrin_controls.dart';
 import '../models/reader_settings.dart';
 import '../reader_controller.dart';
 
@@ -176,11 +177,11 @@ class _ReaderSettingsSheetState extends State<ReaderSettingsSheet> {
       runSpacing: 6,
       children: values.map((v) {
         final active = v == selected;
-        return ChoiceChip(
-          label: Text(labelOf(v), style: const TextStyle(fontSize: 12)),
+        return MangrinSelectChip(
+          label: labelOf(v),
           selected: active,
-          selectedColor: colors.primary.withValues(alpha: 0.2),
-          onSelected: (_) => onSelected(v),
+          dense: true,
+          onTap: () => onSelected(v),
         );
       }).toList(),
     );

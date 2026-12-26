@@ -71,31 +71,31 @@ extension _StackTabSheetsX on _StackTabViewState {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              FilterChip(
-                                label: const Text('Downloaded Only'),
+                              MangrinSelectChip(
+                                label: 'Downloaded Only',
+                                icon: Icons.download_done_rounded,
                                 selected: widget.prefs.downloadedOnlyMode,
-                                selectedColor:
-                                    colors.secondary.withValues(alpha: 0.4),
-                                onSelected: (v) =>
-                                    widget.prefs.setDownloadedOnlyMode(v),
-                              ),
-                              FilterChip(
-                                label: const Text('Incognito'),
-                                selected: widget.prefs.incognitoMode,
-                                selectedColor:
-                                    colors.primary.withValues(alpha: 0.22),
-                                onSelected: (v) =>
-                                    widget.prefs.setIncognitoMode(v),
-                              ),
-                              ActionChip(
-                                avatar: const Icon(Icons.download_rounded,
-                                    size: 16),
-                                label: Text(
-                                  ChapterDownloadService.shared.activeCount > 0
-                                      ? 'Queue (${ChapterDownloadService.shared.activeCount})'
-                                      : 'Downloads',
+                                tone: MangrinTone.secondary,
+                                onTap: () => widget.prefs.setDownloadedOnlyMode(
+                                  !widget.prefs.downloadedOnlyMode,
                                 ),
-                                onPressed: () {
+                              ),
+                              MangrinSelectChip(
+                                label: 'Incognito',
+                                icon: Icons.visibility_off_rounded,
+                                selected: widget.prefs.incognitoMode,
+                                onTap: () => widget.prefs.setIncognitoMode(
+                                  !widget.prefs.incognitoMode,
+                                ),
+                              ),
+                              MangrinSelectChip(
+                                label:
+                                    ChapterDownloadService.shared.activeCount > 0
+                                        ? 'Queue (${ChapterDownloadService.shared.activeCount})'
+                                        : 'Downloads',
+                                icon: Icons.download_rounded,
+                                selected: false,
+                                onTap: () {
                                   Navigator.of(context).pop();
                                   DownloadsQueueSheet.show(
                                     context,
@@ -112,7 +112,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
-                              color: colors.tertiary,
+                              color: colors.mutedInk,
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -121,47 +121,30 @@ extension _StackTabSheetsX on _StackTabViewState {
                             runSpacing: 8,
                             children: _triFilters.entries.map((entry) {
                               final state = entry.value;
-                              final bg = switch (state) {
-                                TriFilterState.include => colors.secondary,
-                                TriFilterState.exclude =>
-                                  colors.primary.withValues(alpha: 0.2),
-                                TriFilterState.off => colors.surfaceElevated,
+                              final (tone, prefix) = switch (state) {
+                                TriFilterState.include => (
+                                  MangrinTone.secondary,
+                                  '+ ',
+                                ),
+                                TriFilterState.exclude => (
+                                  MangrinTone.destructive,
+                                  '− ',
+                                ),
+                                TriFilterState.off => (
+                                  MangrinTone.neutral,
+                                  '',
+                                ),
                               };
-                              final prefix = switch (state) {
-                                TriFilterState.include => '+ ',
-                                TriFilterState.exclude => '− ',
-                                TriFilterState.off => '',
-                              };
-                              return InkWell(
-                                borderRadius: BorderRadius.circular(999),
+                              return MangrinSelectChip(
+                                label: '$prefix${entry.key}',
+                                selected: state != TriFilterState.off,
+                                tone: tone,
                                 onTap: () {
                                   _rebuild(
                                     () => _triFilters[entry.key] = state.next,
                                   );
                                   setModalState(() {});
                                 },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: bg,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    '$prefix${entry.key}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: state == TriFilterState.exclude
-                                          ? colors.primary
-                                          : (state == TriFilterState.include
-                                              ? colors.onSecondary
-                                              : colors.onBackground),
-                                    ),
-                                  ),
-                                ),
                               );
                             }).toList(),
                           ),
@@ -171,7 +154,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
-                              color: colors.tertiary,
+                              color: colors.mutedInk,
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -317,22 +300,34 @@ extension _StackTabSheetsX on _StackTabViewState {
                           ),
                           Wrap(
                             spacing: 8,
+                            runSpacing: 8,
                             children: [
-                              FilterChip(
-                                label: const Text('Unread badge'),
+                              MangrinSelectChip(
+                                label: 'Unread badge',
+                                dense: true,
                                 selected: widget.prefs.showUnreadBadges,
-                                onSelected: widget.prefs.setShowUnreadBadges,
+                                onTap: () => widget.prefs.setShowUnreadBadges(
+                                  !widget.prefs.showUnreadBadges,
+                                ),
                               ),
-                              FilterChip(
-                                label: const Text('Downloaded badge'),
+                              MangrinSelectChip(
+                                label: 'Downloaded badge',
+                                dense: true,
+                                tone: MangrinTone.secondary,
                                 selected: widget.prefs.showDownloadedBadges,
-                                onSelected:
-                                    widget.prefs.setShowDownloadedBadges,
+                                onTap: () =>
+                                    widget.prefs.setShowDownloadedBadges(
+                                      !widget.prefs.showDownloadedBadges,
+                                    ),
                               ),
-                              FilterChip(
-                                label: const Text('Lang badge'),
+                              MangrinSelectChip(
+                                label: 'Lang badge',
+                                dense: true,
+                                tone: MangrinTone.neutral,
                                 selected: widget.prefs.showLanguageBadges,
-                                onSelected: widget.prefs.setShowLanguageBadges,
+                                onTap: () => widget.prefs.setShowLanguageBadges(
+                                  !widget.prefs.showLanguageBadges,
+                                ),
                               ),
                             ],
                           ),

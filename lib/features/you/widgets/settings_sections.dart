@@ -84,32 +84,11 @@ extension _SettingsSectionsX on _SettingsScreenState {
                       runSpacing: 8,
                       children: ContentViewLayout.values.map((layout) {
                         final selected = widget.prefs.preferredLayout == layout;
-                        return InkWell(
+                        return MangrinSelectChip(
+                          label: layout.label,
+                          selected: selected,
+                          dense: true,
                           onTap: () => widget.prefs.setPreferredLayout(layout),
-                          borderRadius: BorderRadius.circular(999),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? colors.primary
-                                  : colors.background,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              layout.label,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: selected
-                                    ? Colors.white
-                                    : colors.onBackground,
-                              ),
-                            ),
-                          ),
                         );
                       }).toList(),
                     ),
@@ -120,7 +99,7 @@ extension _SettingsSectionsX on _SettingsScreenState {
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w800,
-                          color: colors.tertiary,
+                          color: colors.mutedInk,
                         ),
                       ),
                       const SizedBox(height: 8),

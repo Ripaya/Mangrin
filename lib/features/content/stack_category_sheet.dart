@@ -14,6 +14,7 @@ import '../../data/services/history_service.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/tracking_sync_service.dart';
+import '../shell/widgets/mangrin_controls.dart';
 
 /// Curved modal sheet asking which Stack status and/or custom category a title belongs to,
 /// along with only the tracking methods currently available.
@@ -477,16 +478,14 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           runSpacing: 8,
                           children: trackers.map((tracker) {
                             final active = activeTracker == tracker;
-                            return ChoiceChip(
-                              label: Text(tracker),
+                            return MangrinSelectChip(
+                              label: tracker,
                               selected: active,
-                              selectedColor:
-                                  colors.secondary.withValues(alpha: 0.35),
-                              onSelected: _saving
-                                  ? null
-                                  : (_) => setState(
-                                        () => _selectedTracker = tracker,
-                                      ),
+                              tone: MangrinTone.secondary,
+                              onTap: () {
+                                if (_saving) return;
+                                setState(() => _selectedTracker = tracker);
+                              },
                             );
                           }).toList(),
                         ),

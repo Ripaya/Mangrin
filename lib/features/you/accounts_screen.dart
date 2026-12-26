@@ -6,6 +6,7 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
 import 'anilist_account_screen.dart';
 
@@ -393,13 +394,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
                               runSpacing: 8,
                               children: TrackingMode.values.map((m) {
                                 final selected = widget.prefs.trackingMode == m;
-                                return ChoiceChip(
-                                  label: Text(m.label),
+                                return MangrinSelectChip(
+                                  label: m.label,
                                   selected: selected,
-                                  selectedColor:
-                                      colors.primary.withValues(alpha: 0.20),
-                                  onSelected: (_) =>
-                                      widget.prefs.setTrackingMode(m),
+                                  onTap: () => widget.prefs.setTrackingMode(m),
                                 );
                               }).toList(),
                             ),
@@ -411,7 +409,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
-                                  color: colors.tertiary,
+                                  color: colors.mutedInk,
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -421,12 +419,11 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                 children: GlobalUpdateStrategy.values.map((s) {
                                   final selected =
                                       widget.prefs.globalStrategy == s;
-                                  return ChoiceChip(
-                                    label: Text(s.label),
+                                  return MangrinSelectChip(
+                                    label: s.label,
                                     selected: selected,
-                                    selectedColor: colors.secondary
-                                        .withValues(alpha: 0.35),
-                                    onSelected: (_) =>
+                                    tone: MangrinTone.secondary,
+                                    onTap: () =>
                                         widget.prefs.setGlobalStrategy(s),
                                   );
                                 }).toList(),
@@ -436,14 +433,15 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                 const SizedBox(height: 10),
                                 Wrap(
                                   spacing: 8,
+                                  runSpacing: 8,
                                   children: availableServices.map((svc) {
                                     final selected =
                                         widget.prefs.priorityTrackingSource ==
                                             svc;
-                                    return ChoiceChip(
-                                      label: Text(svc),
+                                    return MangrinSelectChip(
+                                      label: svc,
                                       selected: selected,
-                                      onSelected: (_) => widget.prefs
+                                      onTap: () => widget.prefs
                                           .setPriorityTrackingSource(svc),
                                     );
                                   }).toList(),
@@ -455,7 +453,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
-                                  color: colors.tertiary,
+                                  color: colors.mutedInk,
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -465,12 +463,11 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                 children: availableServices.map((svc) {
                                   final excepted = widget.prefs.specificExceptions
                                       .contains(svc);
-                                  return FilterChip(
-                                    label: Text(svc),
+                                  return MangrinSelectChip(
+                                    label: svc,
                                     selected: excepted,
-                                    selectedColor: colors.secondary
-                                        .withValues(alpha: 0.35),
-                                    onSelected: (_) =>
+                                    tone: MangrinTone.secondary,
+                                    onTap: () =>
                                         widget.prefs.toggleSpecificException(
                                       svc,
                                       availableServices: availableServices,

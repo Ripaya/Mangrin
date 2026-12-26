@@ -14,6 +14,7 @@ import '../../data/services/permission_control_service.dart';
 import '../reader/models/reader_settings.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
 
 part 'widgets/settings_sections.dart';

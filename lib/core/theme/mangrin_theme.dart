@@ -45,24 +45,54 @@ class MangrinColors extends ThemeExtension<MangrinColors> {
   /// in both light and dark modes (WCAG AA compliant vs white `#FFFFFF`).
   Color get onSecondary => const Color(0xFF141508);
 
+  /// Elevated control/chip fill sitting inside cards (`surfaceElevated`) so
+  /// unselected pills, dropdowns, and controls remain unmistakably distinct.
+  Color get surfaceControl =>
+      background.computeLuminance() > 0.5
+          ? const Color(0xFFEAE7E1)
+          : const Color(0xFF262521);
+
+  /// Subtle hairline border separating controls, chips, and sheets cleanly.
+  Color get borderSubtle =>
+      background.computeLuminance() > 0.5
+          ? const Color(0xFFCEC9C0)
+          : const Color(0xFF3E3B35);
+
+  /// Soft tonal tint & high-contrast ink for primary-accent badges/buttons.
+  Color get primaryTint =>
+      background.computeLuminance() > 0.5
+          ? const Color(0xFFFCE6E6)
+          : const Color(0xFF3D1313);
+
+  Color get primaryInk =>
+      background.computeLuminance() > 0.5
+          ? const Color(0xFFB00001)
+          : const Color(0xFFFF7E7E);
+
+  /// Soft tonal tint for secondary-accent badges/chips.
+  Color get secondaryTint =>
+      background.computeLuminance() > 0.5
+          ? const Color(0xFFECF2C6)
+          : const Color(0xFF2E3512);
+
   /// Accessible foreground rendered on top of [tertiary] headers/surfaces.
   Color get onTertiary =>
       tertiary.computeLuminance() > 0.34
           ? const Color(0xFF141413)
           : Colors.white;
 
-  /// Darkened chartreuse tone for icons/text sitting on light surfaces
-  /// (`#F5F4F2` / `#FFFFFF`), preventing low-contrast `#BED050` text.
+  /// High-contrast chartreuse tone for icons/text sitting on canvas or cards.
   Color get secondaryInk =>
       background.computeLuminance() > 0.5
-          ? const Color(0xFF5A6608)
-          : secondary;
+          ? const Color(0xFF3F4904)
+          : const Color(0xFFDCEB74);
 
-  /// Muted readable secondary text with guaranteed AA legibility on canvas.
+  /// Muted readable secondary text with guaranteed AA+ legibility on canvas
+  /// and cards (`>= 7.5:1` in both light and dark modes).
   Color get mutedInk =>
       background.computeLuminance() > 0.5
-          ? const Color(0xFF5F5B54)
-          : const Color(0xFFB3AEA6);
+          ? const Color(0xFF524E47)
+          : const Color(0xFFC4BFB7);
 
   // Core Brand Palette Tokens
   static const Color brandPrimary = Color(0xFFE00001);
@@ -186,18 +216,212 @@ class MangrinTheme {
       extensions: [tokens],
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: tokens.surfaceElevated,
+        fillColor: tokens.surfaceControl,
         hintStyle: TextStyle(
-          color: tokens.tertiary,
-          fontSize: 15,
+          color: tokens.mutedInk,
+          fontSize: 14.5,
           fontWeight: FontWeight.w600,
         ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide.none,
+        labelStyle: TextStyle(
+          color: tokens.mutedInk,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
         ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide(color: tokens.borderSubtle, width: 0.9),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide(color: tokens.borderSubtle, width: 0.9),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide(color: tokens.primary, width: 1.5),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: const StadiumBorder(),
+        backgroundColor: tokens.surfaceControl,
+        selectedColor: tokens.primary,
+        disabledColor: tokens.surfaceElevated,
+        checkmarkColor: Colors.white,
+        side: WidgetStateBorderSide.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return BorderSide(color: tokens.primary, width: 1.0);
+          }
+          return BorderSide(color: tokens.borderSubtle, width: 0.9);
+        }),
+        labelStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) return Colors.white;
+            return tokens.onBackground;
+          }),
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+        ),
+        iconTheme: IconThemeData(color: tokens.onBackground, size: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        showCheckmark: false,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return tokens.mutedInk.withValues(alpha: 0.5);
+          }
+          if (states.contains(WidgetState.selected)) return Colors.white;
+          return tokens.onBackground.withValues(alpha: 0.85);
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return tokens.surfaceControl;
+          }
+          if (states.contains(WidgetState.selected)) return tokens.primary;
+          return tokens.surfaceControl;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.transparent;
+          return tokens.borderSubtle;
+        }),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return tokens.primary;
+          return Colors.transparent;
+        }),
+        checkColor: const WidgetStatePropertyAll(Colors.white),
+        side: BorderSide(color: tokens.mutedInk, width: 1.6),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return tokens.primary;
+          return tokens.mutedInk;
+        }),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: tokens.primary,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: tokens.surfaceControl,
+          disabledForegroundColor: tokens.mutedInk,
+          shape: const StadiumBorder(),
+          minimumSize: const Size(0, 44),
+          textStyle: const TextStyle(
+            fontFamily: fontFamily,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: tokens.onBackground,
+          side: BorderSide(color: tokens.borderSubtle, width: 1.1),
+          shape: const StadiumBorder(),
+          minimumSize: const Size(0, 44),
+          textStyle: const TextStyle(
+            fontFamily: fontFamily,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: tokens.primaryInk,
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(
+            fontFamily: fontFamily,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: brightness == Brightness.dark
+            ? const Color(0xFF1A1917)
+            : Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+          side: BorderSide(color: tokens.borderSubtle.withValues(alpha: 0.7)),
+        ),
+        titleTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          color: tokens.onBackground,
+        ),
+        contentTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: tokens.mutedInk,
+          height: 1.4,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: brightness == Brightness.dark
+            ? const Color(0xFF121210)
+            : Colors.white,
+        surfaceTintColor: Colors.transparent,
+        modalBackgroundColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(MangrinSpecs.sheetRadius),
+          ),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: brightness == Brightness.dark
+            ? const Color(0xFF1D1C19)
+            : Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: tokens.borderSubtle.withValues(alpha: 0.8)),
+        ),
+        textStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          color: tokens.onBackground,
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: tokens.borderSubtle.withValues(alpha: 0.65),
+        thickness: 0.8,
+        space: 1,
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: tokens.onBackground,
+        textColor: tokens.onBackground,
+        titleTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 14.5,
+          fontWeight: FontWeight.w800,
+          color: tokens.onBackground,
+        ),
+        subtitleTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 12.0,
+          fontWeight: FontWeight.w600,
+          color: tokens.mutedInk,
+        ),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: tokens.primary,
+        linearTrackColor: tokens.surfaceControl,
       ),
     );
   }

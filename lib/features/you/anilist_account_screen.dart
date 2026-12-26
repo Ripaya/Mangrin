@@ -404,7 +404,7 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                             Icon(
                               Icons.timer_outlined,
                               size: 18,
-                              color: colors.tertiary,
+                              color: colors.mutedInk,
                             ),
                             const SizedBox(width: 8),
                             Text(
@@ -414,7 +414,7 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w800,
-                                color: colors.tertiary,
+                                color: colors.mutedInk,
                               ),
                             ),
                           ],
@@ -430,9 +430,9 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                         onPressed: loggedIn ? auth.logOut : null,
                         style: FilledButton.styleFrom(
                           backgroundColor: colors.primary,
-                          disabledBackgroundColor: colors.tertiary.withValues(
-                            alpha: 0.22,
-                          ),
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: colors.surfaceControl,
+                          disabledForegroundColor: colors.mutedInk,
                           shape: const StadiumBorder(),
                         ),
                         icon: const Icon(Icons.logout_rounded),

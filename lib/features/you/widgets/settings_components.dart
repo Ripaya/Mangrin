@@ -7,15 +7,7 @@ class _CategoryHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      title,
-      style: TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w800,
-        letterSpacing: 0.4,
-        color: colors.tertiary,
-      ),
-    );
+    return MangrinSectionHeader(title: title, padding: EdgeInsets.zero);
   }
 }
 
@@ -26,15 +18,7 @@ class _SettingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: colors.surfaceElevated,
-        borderRadius: BorderRadius.circular(22),
-      ),
-      child: child,
-    );
+    return MangrinSectionCard(child: child);
   }
 }
 
@@ -76,53 +60,67 @@ class _SettingDropdownRow<T> extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           flex: 4,
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<T>(
-              value: effectiveValue,
-              isExpanded: true,
-              isDense: true,
-              dropdownColor: colors.surfaceElevated,
-              borderRadius: BorderRadius.circular(14),
-              icon: Icon(
-                Icons.expand_more_rounded,
-                size: 20,
-                color: colors.tertiary,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: colors.surfaceControl,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: colors.borderSubtle, width: 0.9),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<T>(
+                value: effectiveValue,
+                isExpanded: true,
+                isDense: true,
+                dropdownColor: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF1D1C19)
+                    : Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                icon: Icon(
+                  Icons.expand_more_rounded,
+                  size: 19,
+                  color: colors.onBackground,
+                ),
+                selectedItemBuilder: (context) => options
+                    .map(
+                      (option) => Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          labelOf(option),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: colors.primaryInk,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                items: options
+                    .map(
+                      (option) => DropdownMenuItem<T>(
+                        value: option,
+                        child: Text(
+                          labelOf(option),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: option == effectiveValue
+                                ? FontWeight.w800
+                                : FontWeight.w700,
+                            color: option == effectiveValue
+                                ? colors.primaryInk
+                                : colors.onBackground,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: onChanged,
               ),
-              selectedItemBuilder: (context) => options
-                  .map(
-                    (option) => Align(
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        labelOf(option),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: colors.primary,
-                        ),
-                      ),
-                    ),
-                  )
-                  .toList(),
-              items: options
-                  .map(
-                    (option) => DropdownMenuItem<T>(
-                      value: option,
-                      child: Text(
-                        labelOf(option),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: colors.onBackground,
-                        ),
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: onChanged,
             ),
           ),
         ),
@@ -144,29 +142,11 @@ class _SegmentChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    return InkWell(
+    return MangrinSelectChip(
+      label: label,
+      selected: selected,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? colors.primary : colors.background,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w800,
-            color: selected ? Colors.white : colors.onBackground,
-          ),
-        ),
-      ),
+      expand: true,
     );
   }
 }

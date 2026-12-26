@@ -77,10 +77,11 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: const Text('All'),
+                          child: MangrinSelectChip(
+                            label: 'All',
+                            dense: true,
                             selected: pickerSourceId == null,
-                            onSelected: (_) {
+                            onTap: () {
                               setModalState(() => pickerSourceId = null);
                               search(setModalState);
                             },
@@ -89,10 +90,11 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
                         for (final s in sources)
                           Padding(
                             padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              label: Text(s.name),
+                            child: MangrinSelectChip(
+                              label: s.name,
+                              dense: true,
                               selected: pickerSourceId == s.id,
-                              onSelected: (_) {
+                              onTap: () {
                                 setModalState(() => pickerSourceId = s.id);
                                 search(setModalState);
                               },

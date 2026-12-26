@@ -724,8 +724,12 @@ class _FilterPill extends StatelessWidget {
         duration: MangrinSpecs.fastAnim,
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? colors.primary : colors.surfaceElevated,
+          color: selected ? colors.primary : colors.surfaceControl,
           borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected ? colors.primary : colors.borderSubtle,
+            width: 0.9,
+          ),
         ),
         child: Text(
           label,

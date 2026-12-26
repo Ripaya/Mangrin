@@ -16,6 +16,7 @@ import '../../data/services/chapter_download_service.dart';
 import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
 import 'widgets/downloads_queue_sheet.dart';
 

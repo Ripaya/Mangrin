@@ -10,6 +10,7 @@ import '../../../../data/models/reading_status.dart';
 import '../../../../data/models/tracked_entry.dart';
 import '../../../../data/repositories/app_preferences_repository.dart';
 import '../../../../data/services/tracking_sync_service.dart';
+import '../../../shell/widgets/mangrin_controls.dart';
 import 'content_sheet_shell.dart';
 
 class _TrackingDraft {
@@ -431,12 +432,13 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
+                  runSpacing: 8,
                   children: panels.map((svc) {
-                    return ChoiceChip(
-                      label: Text(svc),
+                    return MangrinSelectChip(
+                      label: svc,
                       selected: _selectedService == svc,
-                      selectedColor: colors.secondary.withValues(alpha: 0.35),
-                      onSelected: (_) {
+                      tone: MangrinTone.secondary,
+                      onTap: () {
                         if (_selectedService == svc) return;
                         _syncChapterInput();
                         setState(() {
@@ -456,8 +458,9 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                 runSpacing: 8,
                 children: ReadingStatus.values.map((s) {
                   final selected = draft.status == s;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(999),
+                  return MangrinSelectChip(
+                    label: s.label,
+                    selected: selected,
                     onTap: () => setState(() {
                       draft.status = s;
                       final now = DateTime.now();
@@ -473,26 +476,6 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                       }
                       if (_selectedService == 'AniList') _anilistDirty = true;
                     }),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? colors.primary
-                            : colors.surfaceElevated,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        s.label,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: selected ? Colors.white : colors.onBackground,
-                        ),
-                      ),
-                    ),
                   );
                 }).toList(),
               ),
@@ -505,7 +488,7 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: colors.tertiary,
+                        color: colors.mutedInk,
                       ),
                     ),
                   ),

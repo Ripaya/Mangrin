@@ -276,8 +276,8 @@ class _AboutScreenState extends State<AboutScreen> {
                                 ),
                                 _InfoPill(
                                   label: _mahomiModuleTitle,
-                                  bg: colors.secondary.withValues(alpha: 0.26),
-                                  fg: colors.onBackground,
+                                  bg: colors.secondaryTint,
+                                  fg: colors.secondaryInk,
                                 ),
                               ],
                             ),
@@ -379,12 +379,11 @@ class _AboutScreenState extends State<AboutScreen> {
                               children: [
                                 CircleAvatar(
                                   radius: 20,
-                                  backgroundColor:
-                                      colors.secondary.withValues(alpha: 0.28),
+                                  backgroundColor: colors.secondaryTint,
                                   child: Icon(
                                     Icons.auto_awesome_mosaic_outlined,
                                     size: 20,
-                                    color: colors.onBackground,
+                                    color: colors.secondaryInk,
                                   ),
                                 ),
                                 const SizedBox(width: 12),

@@ -67,7 +67,7 @@ class _TrackedRowCard extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(
-                            color: colors.secondary.withValues(alpha: 0.25),
+                            color: colors.secondaryTint,
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
@@ -75,7 +75,7 @@ class _TrackedRowCard extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w800,
-                              color: colors.onBackground,
+                              color: colors.secondaryInk,
                             ),
                           ),
                         ),

@@ -142,32 +142,12 @@ extension _SettingsReadingSectionsX on _SettingsScreenState {
                       runSpacing: 8,
                       children: MediaFormat.values.map((f) {
                         final selected = widget.prefs.defaultFormat == f;
-                        return InkWell(
+                        return MangrinSelectChip(
+                          label: f.label,
+                          selected: selected,
+                          tone: MangrinTone.secondary,
+                          dense: true,
                           onTap: () => widget.prefs.setDefaultFormat(f),
-                          borderRadius: BorderRadius.circular(999),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? colors.secondary
-                                  : colors.background,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              f.label,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: selected
-                                    ? colors.onSecondary
-                                    : colors.onBackground,
-                              ),
-                            ),
-                          ),
                         );
                       }).toList(),
                     ),
