@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -11,13 +12,12 @@ import '../../../data/models/media_item.dart';
 import '../../../data/services/trailer_service.dart';
 
 /// Plays an official YouTube trailer inline over a banner area after the user
-/// stays on the same screen for [delay] (default 5s) AND the content is NOT in
-/// their Stack. Cross-fades smoothly and never fails noisily when offline.
+/// stays on the same screen for [delay] (default 5s) AND [enabled] is true.
 ///
-/// Playback stops immediately when the overlay is no longer visible to the
-/// user (covered by another route, hidden tab, app backgrounded, or scrolled
-/// off-screen). Once the trailer ends (or has started playing) for a media
-/// item, the banner returns and playback is not re-armed in a loop.
+/// Pauses immediately whenever **more than 40%** of the banner is clipped out
+/// of the viewport (`visibleFraction < 0.60`), and resumes smoothly when the
+/// banner returns into view (`>= 0.60`). Stops completely when covered by
+/// another route, hidden tab, or backgrounded app.
 class TrailerBannerOverlay extends StatefulWidget {
   const TrailerBannerOverlay({
     super.key,
@@ -25,6 +25,7 @@ class TrailerBannerOverlay extends StatefulWidget {
     required this.enabled,
     this.delay = const Duration(seconds: 5),
     this.volume = 35,
+    this.minVisibleFraction = 0.60,
     this.onPlayingChanged,
   });
 
@@ -32,6 +33,10 @@ class TrailerBannerOverlay extends StatefulWidget {
   final bool enabled;
   final Duration delay;
   final int volume;
+
+  /// Minimum visible area fraction required to keep playing (`0.60` = pauses
+  /// as soon as more than 40% is cut off from the viewport).
+  final double minVisibleFraction;
   final ValueChanged<bool>? onPlayingChanged;
 
   @override
@@ -43,6 +48,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
   Timer? _timer;
   TrailerInfo? _trailer;
   bool _readyToShow = false;
+  bool _paused = false;
   String? _playedMediaId;
   MethodChannel? _trailerChannel;
 
@@ -106,6 +112,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     _subscribedRoute = null;
     _detachScrollListeners();
     _timer?.cancel();
+    _sendPaused(true);
     _detachChannel();
     super.dispose();
   }
@@ -153,7 +160,8 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleActive = state == AppLifecycleState.resumed;
     if (!_lifecycleActive) {
-      _stopForHidden();
+      _setPaused(true);
+      _stopTimer();
     } else {
       _onVisibilityMaybeChanged();
     }
@@ -166,9 +174,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
         final scrollable = element.state as ScrollableState;
         try {
           current[scrollable] = scrollable.position;
-        } catch (_) {
-          // Position not attached yet; retried after the frame.
-        }
+        } catch (_) {}
       }
       return true;
     });
@@ -193,11 +199,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     _scrollPositions = {};
   }
 
-  void _onScrollActivity() {
-    // Scroll notifications can fire many times per frame; coalesce the
-    // off-screen visibility check into a single post-frame evaluation.
-    _scheduleEvaluate();
-  }
+  void _onScrollActivity() => _scheduleEvaluate();
 
   bool get _inBuildPhase =>
       SchedulerBinding.instance.schedulerPhase ==
@@ -216,7 +218,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
   }
 
   void _onVisibilityMaybeChanged() {
-    if (!_isAvailableForPlayback()) {
+    if (!_isHardVisible()) {
       _stopForHidden();
     } else {
       _scheduleEvaluate();
@@ -243,11 +245,34 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
       }
       return null;
     });
+    if (_paused) _sendPaused(true);
+  }
+
+  void _sendPaused(bool paused) {
+    final ch = _trailerChannel;
+    if (ch == null) return;
+    unawaited(
+      ch.invokeMethod<void>('setPaused', paused).catchError((_) {}),
+    );
+  }
+
+  void _setPaused(bool paused) {
+    if (_paused == paused) return;
+    _paused = paused;
+    _sendPaused(paused);
+    if (mounted && _readyToShow && !_inBuildPhase) {
+      setState(() {});
+      widget.onPlayingChanged?.call(!paused);
+    } else if (_readyToShow) {
+      widget.onPlayingChanged?.call(!paused);
+    }
   }
 
   void _clearTrailer({required bool notify}) {
     final hadTrailer = _readyToShow || _trailer != null;
+    _sendPaused(true);
     _detachChannel();
+    _paused = false;
     if (!hadTrailer) return;
     if (notify) {
       setState(() {
@@ -265,10 +290,9 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
 
   void _stopForHidden() {
     _stopTimer();
+    _sendPaused(true);
     if (!_readyToShow && _trailer == null) return;
     if (_inBuildPhase) {
-      // Defer setState/callbacks if a visibility change is observed during a
-      // build pass (for example an ancestor IndexedStack/TickerMode update).
       _scheduleEvaluate();
       return;
     }
@@ -282,36 +306,56 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     _clearTrailer(notify: true);
   }
 
-  bool _computeInViewport() {
+  /// Fraction of the banner's own area currently visible inside the viewport
+  /// (`0.0` = completely off-screen, `1.0` = fully visible).
+  double _computeVisibleFraction() {
     final renderObject = context.findRenderObject();
     if (renderObject is! RenderBox ||
         !renderObject.attached ||
         !renderObject.hasSize) {
-      return true;
+      return 1.0;
     }
+    final size = renderObject.size;
+    final totalArea = size.width * size.height;
+    if (totalArea <= 0) return 0.0;
     final screen = _screenSize ?? MediaQuery.maybeSizeOf(context);
-    if (screen == null || screen.isEmpty) return true;
-    final rect = renderObject.localToGlobal(Offset.zero) & renderObject.size;
+    if (screen == null || screen.isEmpty) return 1.0;
+    final rect = renderObject.localToGlobal(Offset.zero) & size;
     final screenRect = Offset.zero & screen;
     final overlap = rect.intersect(screenRect);
-    return overlap.width > 0.5 && overlap.height > 0.5;
+    final w = math.max(0.0, overlap.width);
+    final h = math.max(0.0, overlap.height);
+    return ((w * h) / totalArea).clamp(0.0, 1.0);
   }
 
-  bool _isAvailableForPlayback() {
+  bool _isHardVisible() {
     if (!mounted || !widget.enabled || !_supportsPlatformView) return false;
     if (!_treeVisible || !_tickerEnabled) return false;
     if (!_routeIsCurrent || !_lifecycleActive) return false;
-    return _computeInViewport();
+    return true;
   }
+
+  bool _isSufficientlyVisible() =>
+      _isHardVisible() && _computeVisibleFraction() >= widget.minVisibleFraction;
 
   void _evaluate() {
     if (!mounted) return;
-    if (!_isAvailableForPlayback()) {
+    if (!_isHardVisible()) {
       _stopTimer();
       _hideTrailer();
       return;
     }
-    if (_readyToShow || _trailer != null) return;
+    final sufficientlyVisible =
+        _computeVisibleFraction() >= widget.minVisibleFraction;
+    if (_readyToShow && _trailer != null) {
+      // Pause when >40% clipped off screen; resume seamlessly when back in view.
+      _setPaused(!sufficientlyVisible);
+      return;
+    }
+    if (!sufficientlyVisible) {
+      _stopTimer();
+      return;
+    }
     if (_playedMediaId == widget.media.id) return;
     if (_timer != null) return;
     _armTimer();
@@ -324,19 +368,20 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
       _timer = null;
       if (!mounted ||
           widget.media.id != expectedId ||
-          !_isAvailableForPlayback() ||
+          !_isSufficientlyVisible() ||
           _playedMediaId == expectedId) {
         return;
       }
       final found = await TrailerService.shared.findTrailer(widget.media);
       if (!mounted ||
           widget.media.id != expectedId ||
-          !_isAvailableForPlayback() ||
+          !_isSufficientlyVisible() ||
           _playedMediaId == expectedId ||
           found == null) {
         return;
       }
       _playedMediaId = expectedId;
+      _paused = false;
       setState(() {
         _trailer = found;
         _readyToShow = true;
@@ -347,7 +392,8 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
 
   @override
   Widget build(BuildContext context) {
-    final show = widget.enabled &&
+    final active =
+        widget.enabled &&
         _readyToShow &&
         _trailer != null &&
         _treeVisible &&
@@ -356,20 +402,24 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
         _lifecycleActive;
     return SizedBox.expand(
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 450),
+        duration: const Duration(milliseconds: 400),
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeInCubic,
-        child: show
+        child: active
             ? IgnorePointer(
                 key: ValueKey('trailer_${_trailer!.videoId}'),
-                child: AndroidView(
-                  viewType: 'manga.grin/trailer_view',
-                  onPlatformViewCreated: _bindChannel,
-                  creationParams: <String, dynamic>{
-                    'videoId': _trailer!.videoId,
-                    'volume': widget.volume,
-                  },
-                  creationParamsCodec: const StandardMessageCodec(),
+                child: AnimatedOpacity(
+                  opacity: _paused ? 0.0 : 1.0,
+                  duration: const Duration(milliseconds: 220),
+                  child: AndroidView(
+                    viewType: 'manga.grin/trailer_view',
+                    onPlatformViewCreated: _bindChannel,
+                    creationParams: <String, dynamic>{
+                      'videoId': _trailer!.videoId,
+                      'volume': widget.volume,
+                    },
+                    creationParamsCodec: const StandardMessageCodec(),
+                  ),
                 ),
               )
             : const SizedBox.shrink(key: ValueKey('trailer_off')),

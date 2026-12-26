@@ -11,6 +11,7 @@ import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/services/chapter_download_service.dart';
 import 'package:mangrin/data/services/mahomi_service.dart';
+import 'package:mangrin/data/services/trailer_service.dart';
 import 'package:mangrin/data/services/update_events_service.dart';
 import 'package:mangrin/features/content/widgets/content_action_pill.dart';
 import 'package:mangrin/features/content/widgets/content_menu_launcher.dart';
@@ -372,5 +373,60 @@ void main() {
       find.byType(LinearProgressIndicator),
     );
     expect(bar.value, 0.0);
+  });
+
+  test('TrailerService rejects stop-word/noise matches and picks official trailer',
+      () {
+    String videoNode({
+      required String id,
+      required String title,
+      required String channel,
+    }) =>
+        '{"videoRenderer":{"videoId":"$id","title":{"runs":[{"text":"$title"}]},"ownerText":{"runs":[{"text":"$channel"}]}}}';
+
+    final html =
+        '<html><script>var ytInitialData = {"contents":[${[
+          videoNode(
+            id: 'aaaa1111111',
+            title: 'The Greatest Estate Developer Official Trailer',
+            channel: 'WEBTOON',
+          ),
+          videoNode(
+            id: 'bbbb2222222',
+            title: 'The Beginning After the End Official Trailer Reaction',
+            channel: 'Random Reacts',
+          ),
+          videoNode(
+            id: 'cccc3333333',
+            title: 'The Beginning After the End Official Trailer',
+            channel: 'Tapas',
+          ),
+          videoNode(
+            id: 'dddd4444444',
+            title: 'The Beginning After the End AMV Edit Teaser',
+            channel: 'Fan Edits',
+          ),
+        ].join(',')}]};</script></html>';
+
+    final matched = TrailerService.parseYoutubeSearchHtml(
+      html,
+      'The Beginning After the End',
+      formatHint: 'manhwa',
+    );
+    expect(matched, isNotNull);
+    expect(matched!.videoId, 'cccc3333333');
+    expect(matched.channel, 'Tapas');
+    expect(TrailerService.isOfficialChannel('Tapas Official'), isTrue);
+    expect(TrailerService.isOfficialChannel('Random Reacts'), isFalse);
+
+    final stopWordOnly =
+        '<html><script>var ytInitialData = {"contents":[${videoNode(id: 'eeee5555555', title: 'The Secret Life Official Trailer', channel: 'WEBTOON')}]};</script></html>';
+    expect(
+      TrailerService.parseYoutubeSearchHtml(
+        stopWordOnly,
+        'The Beginning After the End',
+      ),
+      isNull,
+    );
   });
 }

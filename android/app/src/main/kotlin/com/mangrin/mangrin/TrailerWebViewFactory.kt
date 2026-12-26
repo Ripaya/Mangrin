@@ -49,6 +49,8 @@ private class TrailerPlatformView(
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var endedNotified = false
+    @Volatile
+    private var isPaused = false
 
     private fun notifyEnded() {
         if (endedNotified) return
@@ -112,6 +114,19 @@ private class TrailerPlatformView(
                   <div id="player"></div>
                   <script>
                     var readyFired = false;
+                    var ytPlayer = null;
+                    var pendingPaused = false;
+                    window.mangrinSetPaused = function(paused) {
+                      pendingPaused = !!paused;
+                      if (!ytPlayer) return;
+                      try {
+                        if (pendingPaused) {
+                          ytPlayer.pauseVideo();
+                        } else {
+                          ytPlayer.playVideo();
+                        }
+                      } catch (_) {}
+                    };
                     setTimeout(function() {
                       if (!readyFired) { try { MangrinTrailer.onEnded(); } catch (_) {} }
                     }, 12000);
@@ -121,7 +136,7 @@ private class TrailerPlatformView(
                     document.head.appendChild(tag);
                     function onYouTubeIframeAPIReady() {
                       readyFired = true;
-                      new YT.Player('player', {
+                      ytPlayer = new YT.Player('player', {
                         videoId: '$videoId',
                         playerVars: {
                           autoplay: 1,
@@ -137,7 +152,11 @@ private class TrailerPlatformView(
                           onReady: function(e) {
                             try {
                               e.target.setVolume($volume);
-                              e.target.playVideo();
+                              if (!pendingPaused) {
+                                e.target.playVideo();
+                              } else {
+                                e.target.pauseVideo();
+                              }
                             } catch (_) {}
                           },
                           onStateChange: function(e) {
@@ -158,6 +177,34 @@ private class TrailerPlatformView(
             loadDataWithBaseURL("https://www.youtube-nocookie.com", html, "text/html", "utf-8", null)
         } else {
             notifyEnded()
+        }
+    }
+
+    init {
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setPaused" -> {
+                    val paused = call.arguments as? Boolean ?: true
+                    setPaused(paused)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun setPaused(paused: Boolean) {
+        if (isPaused == paused) return
+        isPaused = paused
+        mainHandler.post {
+            try {
+                webView.evaluateJavascript(
+                    "if (window.mangrinSetPaused) window.mangrinSetPaused($paused);",
+                    null,
+                )
+                if (paused) webView.onPause() else webView.onResume()
+            } catch (_: Throwable) {
+            }
         }
     }
 
