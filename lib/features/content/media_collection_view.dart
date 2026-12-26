@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../shell/widgets/mangrin_image.dart';
+import '../shell/widgets/mangrin_motion.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
@@ -206,61 +207,64 @@ class _MediaListRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    return Material(
-      color: colors.surfaceElevated,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
+    return MangrinPressScale(
+      pressedScale: 0.975,
+      child: Material(
+        color: colors.surfaceElevated,
         borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(
-            children: [
-              if (rank != null) ...[
-                SizedBox(
-                  width: 34,
-                  child: Text(
-                    '$rank',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: colors.primary,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                if (rank != null) ...[
+                  SizedBox(
+                    width: 34,
+                    child: Text(
+                      '$rank',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: colors.primary,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 6),
+                ],
+                _CoverBox(url: item.coverUrl, width: 48, height: 68, radius: 14),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _metaLine(item),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: colors.tertiary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 6),
+                Icon(Icons.chevron_right_rounded, color: colors.tertiary),
               ],
-              _CoverBox(url: item.coverUrl, width: 48, height: 68, radius: 14),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: colors.onBackground,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _metaLine(item),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: colors.tertiary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, color: colors.tertiary),
-            ],
+            ),
           ),
         ),
       ),
@@ -393,13 +397,15 @@ class _MediaGridTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(compact ? 14 : 20),
-      child: Material(
-        color: colors.surfaceElevated,
-        child: InkWell(
-          onTap: onTap,
-          child: Stack(
+    return MangrinPressScale(
+      pressedScale: 0.96,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(compact ? 14 : 20),
+        child: Material(
+          color: colors.surfaceElevated,
+          child: InkWell(
+            onTap: onTap,
+            child: Stack(
             fit: StackFit.expand,
             children: [
               if (item.coverUrl != null && item.coverUrl!.isNotEmpty)
@@ -480,7 +486,8 @@ class _MediaGridTile extends StatelessWidget {
                     ],
                   ),
                 ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -519,15 +526,17 @@ class _TrackedRowCard extends StatelessWidget {
       explicitUnreadCount: entry.unreadCount,
     );
 
-    return Material(
-      color: selected
-          ? colors.primary.withValues(alpha: 0.16)
-          : colors.surfaceElevated,
-      borderRadius: BorderRadius.circular(24),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
+    return MangrinPressScale(
+      pressedScale: 0.975,
+      child: Material(
+        color: selected
+            ? colors.primary.withValues(alpha: 0.16)
+            : colors.surfaceElevated,
         borderRadius: BorderRadius.circular(24),
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          borderRadius: BorderRadius.circular(24),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
@@ -629,6 +638,7 @@ class _TrackedRowCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -783,10 +793,12 @@ class _TrackedGridTile extends StatelessWidget {
       explicitUnreadCount: entry.unreadCount,
     );
 
-    return AnimatedScale(
-      scale: selected ? 0.96 : 1.0,
-      duration: MangrinSpecs.fastAnim,
-      curve: Curves.easeOutCubic,
+    return MangrinPressScale(
+      pressedScale: selected ? 0.94 : 0.96,
+      child: AnimatedScale(
+        scale: selected ? 0.96 : 1.0,
+        duration: MangrinSpecs.fastAnim,
+        curve: Curves.easeOutCubic,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(22),
         child: Container(
@@ -924,6 +936,7 @@ class _TrackedGridTile extends StatelessWidget {
           ),
         ),
       ),
+    ),
     ),
     );
   }

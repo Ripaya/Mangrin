@@ -89,13 +89,41 @@ class _ExpandableMediaSectionState extends State<ExpandableMediaSection> {
             Center(
               child: TextButton(
                 onPressed: () => setState(() => _expanded = !_expanded),
-                child: Text(
-                  _expanded ? 'Show less' : 'Show more',
-                  style: TextStyle(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: MangrinSpecs.fastAnim,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: ScaleTransition(
+                          scale: Tween<double>(begin: 0.9, end: 1.0)
+                              .animate(anim),
+                          child: child,
+                        ),
+                      ),
+                      child: Text(
+                        _expanded ? 'Show less' : 'Show more',
+                        key: ValueKey(_expanded),
+                        style: TextStyle(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0.0,
+                      duration: MangrinSpecs.fastAnim,
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

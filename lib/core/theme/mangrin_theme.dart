@@ -13,8 +13,10 @@ class MangrinSpecs {
   static const double chipRadius = 18.0;
   static const double sheetRadius = 28.0;
   static const double horizontalPadding = 20.0;
+  static const Duration quickAnim = Duration(milliseconds: 110);
   static const Duration fastAnim = Duration(milliseconds: 220);
   static const Duration normalAnim = Duration(milliseconds: 300);
+  static const Duration slowAnim = Duration(milliseconds: 420);
 }
 
 /// Semantic brand color tokens so palette adjustments propagate from one place.

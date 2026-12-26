@@ -68,7 +68,7 @@ class SquiggleWavePainter extends CustomPainter {
 
     final path = Path();
     final midY = size.height * 0.5;
-    final steps = math.max(24, span.round());
+    final steps = math.max(24, (span / 2.5).round());
 
     for (var i = 0; i <= steps; i++) {
       final t = i / steps;
@@ -99,7 +99,10 @@ class SquiggleWavePainter extends CustomPainter {
     return startX != oldDelegate.startX ||
         endX != oldDelegate.endX ||
         phase != oldDelegate.phase ||
-        color != oldDelegate.color;
+        color != oldDelegate.color ||
+        strokeWidth != oldDelegate.strokeWidth ||
+        amplitude != oldDelegate.amplitude ||
+        cycles != oldDelegate.cycles;
   }
 }
 
@@ -133,6 +136,9 @@ class AnimatedBrandWordmark extends StatefulWidget {
 class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  double? _cachedPrefixWidth;
+  double? _cachedFullWidth;
+  String? _cachedKey;
 
   @override
   void initState() {
@@ -160,6 +166,31 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
     super.dispose();
   }
 
+  void _ensureMeasured(TextStyle baseStyle, String fullWord) {
+    final key =
+        '${widget.underlineFromPrefix}|$fullWord|${widget.fontSize}|${widget.fontFamily}';
+    if (_cachedKey == key &&
+        _cachedPrefixWidth != null &&
+        _cachedFullWidth != null) {
+      return;
+    }
+    final prefixPainter = TextPainter(
+      text: TextSpan(text: widget.underlineFromPrefix, style: baseStyle),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _cachedPrefixWidth = prefixPainter.width;
+    prefixPainter.dispose();
+
+    final fullPainter = TextPainter(
+      text: TextSpan(text: fullWord, style: baseStyle),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _cachedFullWidth = fullPainter.width;
+    fullPainter.dispose();
+
+    _cachedKey = key;
+  }
+
   @override
   Widget build(BuildContext context) {
     final baseStyle = TextStyle(
@@ -170,20 +201,10 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
       height: 1.05,
     );
 
-    final prefixPainter = TextPainter(
-      text: TextSpan(text: widget.underlineFromPrefix, style: baseStyle),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final prefixWidth = prefixPainter.width;
-    prefixPainter.dispose();
-
     final fullWord = '${widget.primaryPrefix}${widget.contrastSuffix}';
-    final fullPainter = TextPainter(
-      text: TextSpan(text: fullWord, style: baseStyle),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final fullWidth = fullPainter.width;
-    fullPainter.dispose();
+    _ensureMeasured(baseStyle, fullWord);
+    final prefixWidth = _cachedPrefixWidth!;
+    final fullWidth = _cachedFullWidth!;
 
     return Semantics(
       label: fullWord,
@@ -208,19 +229,21 @@ class _AnimatedBrandWordmarkState extends State<AnimatedBrandWordmark>
             ),
           ),
           const SizedBox(height: 1),
-          AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) {
-              return CustomPaint(
-                size: Size(fullWidth, 8),
-                painter: SquiggleWavePainter(
-                  startX: prefixWidth,
-                  endX: fullWidth,
-                  phase: _controller.value * 2 * math.pi,
-                  color: widget.underlineColor,
-                ),
-              );
-            },
+          RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                return CustomPaint(
+                  size: Size(fullWidth, 8),
+                  painter: SquiggleWavePainter(
+                    startX: prefixWidth,
+                    endX: fullWidth,
+                    phase: _controller.value * 2 * math.pi,
+                    color: widget.underlineColor,
+                  ),
+                );
+              },
+            ),
           ),
         ],
       ),

@@ -12,6 +12,7 @@ import '../../data/services/app_lock_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
+import '../shell/widgets/mangrin_motion.dart';
 import '../history/history_screen.dart';
 import 'about_screen.dart';
 import 'accounts_screen.dart';
@@ -469,25 +470,28 @@ class _YouTabViewState extends State<YouTabView> {
                           .toList()
                       : [
                           Center(
-                            child: GestureDetector(
-                              onTap: _openPfpOptions,
-                              child: Container(
-                                width: 108,
-                                height: 108,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: colors.surfaceElevated,
-                                  border: Border.all(
-                                    color:
-                                        colors.tertiary.withValues(alpha: 0.45),
-                                    width: 2,
+                            child: MangrinPressScale(
+                              pressedScale: 0.93,
+                              child: GestureDetector(
+                                onTap: _openPfpOptions,
+                                child: Container(
+                                  width: 108,
+                                  height: 108,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: colors.surfaceElevated,
+                                    border: Border.all(
+                                      color: colors.tertiary
+                                          .withValues(alpha: 0.45),
+                                      width: 2,
+                                    ),
                                   ),
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: MangrinAvatar(
-                                  bytes: pfp,
-                                  size: 108,
-                                  fallbackIconSize: 48,
+                                  clipBehavior: Clip.antiAlias,
+                                  child: MangrinAvatar(
+                                    bytes: pfp,
+                                    size: 108,
+                                    fallbackIconSize: 48,
+                                  ),
                                 ),
                               ),
                             ),
@@ -700,7 +704,10 @@ class _YouMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
+    return MangrinPressScale(
+      enabled: enabled,
+      pressedScale: 0.975,
+      child: Opacity(
       opacity: enabled ? 1.0 : 0.45,
       child: Material(
         color: colors.surfaceElevated,
@@ -750,6 +757,7 @@ class _YouMenuButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

@@ -12,6 +12,7 @@ import '../../content/stack_category_sheet.dart';
 import '../../content/widgets/trailer_banner_player.dart';
 import '../../shell/mangrin_shell_scope.dart';
 import '../../shell/widgets/mangrin_image.dart';
+import '../../shell/widgets/mangrin_motion.dart';
 import '../../you/mahomi_screen.dart';
 import '../../you/settings_screen.dart';
 
@@ -264,21 +265,24 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
               return AnimatedBuilder(
                 animation: _controller,
                 builder: (context, child) {
-                  double delta = 0.0;
+                  double signedDelta = 0.0;
                   if (_controller.hasClients &&
                       _controller.position.haveDimensions) {
                     final page = _controller.page ?? _activeIndex.toDouble();
-                    delta = (page - index).abs().clamp(0.0, 1.0);
+                    signedDelta = (page - index).clamp(-1.0, 1.0);
                   } else if (index != _activeIndex) {
-                    delta = 1.0;
+                    signedDelta = index > _activeIndex ? -1.0 : 1.0;
                   }
-                  final scale = 1.0 - (delta * 0.045);
+                  final delta = signedDelta.abs();
+                  final scale = 1.0 - (delta * 0.048);
                   final opacity = 1.0 - (delta * 0.16);
                   return Transform.scale(
                     scale: scale,
                     child: Opacity(opacity: opacity, child: child),
                   );
                 },
+                child: MangrinPressScale(
+                pressedScale: 0.975,
                 child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: ClipRRect(
@@ -294,10 +298,29 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          MangrinNetworkImage(
-                            url: bgImage,
-                            fit: BoxFit.cover,
-                            fallbackColor: colors.surfaceElevated,
+                          AnimatedBuilder(
+                            animation: _controller,
+                            builder: (context, imageChild) {
+                              double signedDelta = 0.0;
+                              if (_controller.hasClients &&
+                                  _controller.position.haveDimensions) {
+                                final page =
+                                    _controller.page ?? _activeIndex.toDouble();
+                                signedDelta = (page - index).clamp(-1.0, 1.0);
+                              }
+                              return Transform.translate(
+                                offset: Offset(-signedDelta * 18, 0),
+                                child: Transform.scale(
+                                  scale: 1.08,
+                                  child: imageChild,
+                                ),
+                              );
+                            },
+                            child: MangrinNetworkImage(
+                              url: bgImage,
+                              fit: BoxFit.cover,
+                              fallbackColor: colors.surfaceElevated,
+                            ),
                           ),
                           ListenableBuilder(
                             listenable: prefs == null
@@ -485,6 +508,7 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                     ),
                   ),
                 ),
+                ),
               ),
               );
             },
@@ -497,15 +521,16 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
             children: List.generate(
               totalCount.clamp(0, 10),
               (index) {
-                final cappedActive = _activeIndex.clamp(
-                  0,
-                  totalCount.clamp(1, 10) - 1,
-                );
-                final selected = index == cappedActive;
+                final dotCount = totalCount.clamp(1, 10);
+                final mappedActive = totalCount > dotCount
+                    ? _activeIndex % dotCount
+                    : _activeIndex;
+                final selected = index == mappedActive;
                 return AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
+                  duration: MangrinSpecs.fastAnim,
+                  curve: MangrinCurves.spring,
                   margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: selected ? 18 : 6,
+                  width: selected ? 20 : 6,
                   height: 6,
                   decoration: BoxDecoration(
                     color: selected

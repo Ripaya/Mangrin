@@ -1,10 +1,11 @@
-import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import 'mangrin_image.dart';
+import 'mangrin_motion.dart';
 
 /// The three top-level destinations of Mangrin.
 enum MangrinTab {
@@ -81,8 +82,8 @@ class MangrinFloatingNavBar extends StatelessWidget {
               child: Stack(
                 children: [
                   AnimatedPositioned(
-                    duration: const Duration(milliseconds: 280),
-                    curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                    duration: MangrinSpecs.normalAnim,
+                    curve: MangrinCurves.spring,
                     left: activeIndex * _slotWidth,
                     top: 0,
                     bottom: 0,
@@ -110,7 +111,12 @@ class MangrinFloatingNavBar extends StatelessWidget {
                         child: _FloatingNavItem(
                           tab: tab,
                           selected: tab == currentTab,
-                          onTap: () => onTabSelected(tab),
+                          onTap: () {
+                            if (tab != currentTab) {
+                              HapticFeedback.selectionClick();
+                            }
+                            onTabSelected(tab);
+                          },
                           pfpBytes: tab == MangrinTab.you ? youPfpBytes : null,
                         ),
                       );

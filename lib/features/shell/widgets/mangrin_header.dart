@@ -680,7 +680,16 @@ class _OpaqueSearchButton extends StatelessWidget {
           width: 48,
           height: 48,
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
+            duration: MangrinSpecs.fastAnim,
+            switchInCurve: const Cubic(0.22, 1.14, 0.36, 1.0),
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => RotationTransition(
+              turns: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
+                child: FadeTransition(opacity: animation, child: child),
+              ),
+            ),
             child: Icon(
               isOpen ? Icons.close_rounded : Icons.search_rounded,
               key: ValueKey(isOpen),

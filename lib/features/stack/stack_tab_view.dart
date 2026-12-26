@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
@@ -824,35 +825,46 @@ class _StackTabViewState extends State<StackTabView> {
                                     _CategoryCapsuleChip(
                                       label: 'All',
                                       selected: !_isInsideCategory,
-                                      onTap: () => setState(() {
-                                        _selectedStatus = null;
-                                        _selectedCustomCategory = null;
-                                      }),
+                                      onTap: () {
+                                        if (_isInsideCategory) {
+                                          HapticFeedback.selectionClick();
+                                        }
+                                        setState(() {
+                                          _selectedStatus = null;
+                                          _selectedCustomCategory = null;
+                                        });
+                                      },
                                     ),
                                     for (final status in ReadingStatus.values)
                                       _CategoryCapsuleChip(
                                         label: status.shortLabel,
                                         selected: _selectedStatus == status,
-                                        onTap: () => setState(() {
-                                          _selectedCustomCategory = null;
-                                          _selectedStatus =
-                                              _selectedStatus == status
-                                                  ? null
-                                                  : status;
-                                        }),
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          setState(() {
+                                            _selectedCustomCategory = null;
+                                            _selectedStatus =
+                                                _selectedStatus == status
+                                                    ? null
+                                                    : status;
+                                          });
+                                        },
                                       ),
                                     for (final cat in categories)
                                       _CategoryCapsuleChip(
                                         label: '#$cat',
                                         selected:
                                             _selectedCustomCategory == cat,
-                                        onTap: () => setState(() {
-                                          _selectedStatus = null;
-                                          _selectedCustomCategory =
-                                              _selectedCustomCategory == cat
-                                                  ? null
-                                                  : cat;
-                                        }),
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          setState(() {
+                                            _selectedStatus = null;
+                                            _selectedCustomCategory =
+                                                _selectedCustomCategory == cat
+                                                    ? null
+                                                    : cat;
+                                          });
+                                        },
                                       ),
                                   ],
                                 ),
@@ -895,14 +907,18 @@ class _StackTabViewState extends State<StackTabView> {
                                         ),
                                         const SizedBox(width: 6),
                                         Flexible(
-                                          child: Text(
-                                            filterLabel,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: colors.onBackground,
+                                          child: AnimatedSwitcher(
+                                            duration: MangrinSpecs.fastAnim,
+                                            child: Text(
+                                              filterLabel,
+                                              key: ValueKey(filterLabel),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: colors.onBackground,
+                                              ),
                                             ),
                                           ),
                                         ),

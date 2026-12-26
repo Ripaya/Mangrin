@@ -6,6 +6,7 @@ import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../content/content_detail_screen.dart';
 import '../../shell/widgets/mangrin_image.dart';
+import '../../shell/widgets/mangrin_motion.dart';
 import 'rankings_screen.dart';
 
 /// Netflix-style horizontal Top 10 ranking strip with red digits peeking behind covers
@@ -102,7 +103,9 @@ class RankingsStrip extends StatelessWidget {
                     child: child,
                   ),
                 ),
-                child: GestureDetector(
+                child: MangrinPressScale(
+                  pressedScale: 0.94,
+                  child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => ContentDetailScreen.open(
                   context,
@@ -158,6 +161,7 @@ class RankingsStrip extends StatelessWidget {
                     ],
                   ),
                 ),
+                  ),
                 ),
               );
             },
