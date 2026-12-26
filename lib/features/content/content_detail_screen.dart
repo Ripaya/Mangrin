@@ -23,6 +23,7 @@ import '../reader/chapters_screen.dart';
 import '../reader/reader_screen.dart';
 import '../reader/services/reading_session_launcher.dart';
 import '../shell/mangrin_shell_scope.dart';
+import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_controls.dart';
 import 'widgets/content_action_pill.dart';
 import 'widgets/content_detail_components.dart';
@@ -490,27 +491,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             effectiveTotalChapters != null &&
                             effectiveTotalChapters > 0) ...[
                           const SizedBox(height: 12),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween<double>(
-                                end:
-                                    (tracked.chaptersRead /
-                                            effectiveTotalChapters)
-                                        .clamp(0.0, 1.0),
-                              ),
-                              duration: MangrinSpecs.normalAnim,
-                              curve: Curves.easeOutCubic,
-                              builder: (_, val, _) => LinearProgressIndicator(
-                                value: val,
-                                minHeight: 5,
-                                backgroundColor:
-                                    colors.tertiary.withValues(alpha: 0.18),
-                                color: colors.primary,
-                              ),
-                            ),
+                          MangrinSquiggleProgressBar(
+                            value:
+                                (tracked.chaptersRead / effectiveTotalChapters)
+                                    .clamp(0.0, 1.0),
+                            activeColor: colors.primary,
+                            trackColor: colors.surfaceControl,
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 2),
                           Align(
                             alignment: Alignment.centerRight,
                             child: Text(

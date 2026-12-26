@@ -453,4 +453,75 @@ void main() {
       expect(reloaded.entryFor(media.id)?.media.totalChaptersFromSource, isFalse);
     },
   );
+
+  test('page-level tracker resumes exact page and resets on source/lang/scanlator change',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:510', totalChapters: 50);
+    await repo.trackMedia(media, status: ReadingStatus.reading, chaptersRead: 10);
+    await repo.saveChapterBinding(
+      media: media,
+      sourceExtensionId: 'mahomi:mangadex',
+      preferredLanguage: 'en',
+      preferredScanlator: 'GroupA',
+      matchedSourceId: 'md-510',
+    );
+    await repo.saveReadingPageProgress(
+      mediaId: media.id,
+      chapterKey: 'ep-10',
+      chapterNumber: 10,
+      pageIndex: 13,
+      totalPages: 24,
+      sourceId: 'mangadex',
+      language: 'en',
+      scanlator: 'GroupA',
+    );
+
+    final saved = repo.entryFor(media.id)!;
+    expect(
+      saved.savedPageForChapter(
+        chapterKey: 'ep-10',
+        chapterNumber: 10,
+        sourceId: 'mangadex',
+        language: 'en',
+        scanlator: 'GroupA',
+      ),
+      13,
+    );
+    // Changing language or scanlator refuses to return a mismatched page offset.
+    expect(
+      saved.savedPageForChapter(
+        chapterKey: 'ep-10',
+        chapterNumber: 10,
+        sourceId: 'mangadex',
+        language: 'fr',
+        scanlator: 'GroupA',
+      ),
+      isNull,
+    );
+    expect(
+      saved.savedPageForChapter(
+        chapterKey: 'ep-10',
+        chapterNumber: 10,
+        sourceId: 'fanfox',
+        language: 'en',
+        scanlator: 'GroupA',
+      ),
+      isNull,
+    );
+
+    // Changing source binding clears saved page while preserving chapter progress.
+    await repo.saveChapterBinding(
+      media: media,
+      sourceExtensionId: 'mahomi:fanfox',
+      preferredLanguage: 'en',
+      preferredScanlator: 'GroupB',
+      matchedSourceId: 'ff-510',
+    );
+    final afterSwitch = repo.entryFor(media.id)!;
+    expect(afterSwitch.chaptersRead, 10);
+    expect(afterSwitch.lastPageIndex, isNull);
+    expect(afterSwitch.lastPageChapterKey, isNull);
+  });
 }

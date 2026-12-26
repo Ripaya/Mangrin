@@ -318,6 +318,12 @@ class LibraryRepository extends ChangeNotifier {
     final hasUrl = matchedUrl != null && matchedUrl.trim().isNotEmpty;
     final hasSlug = matchedSlug != null && matchedSlug.trim().isNotEmpty;
     final nextPinned = sourcePinned ?? existing.sourcePinned;
+    final nextMatchedId = hasMatchId ? matchedSourceId : null;
+    final bindingChanged =
+        existing.sourceExtensionId != sourceExtensionId ||
+        existing.matchedSourceId != nextMatchedId ||
+        existing.preferredLanguage != preferredLanguage ||
+        existing.preferredScanlator != preferredScanlator;
     final updated = existing.copyWith(
       media: nextMedia,
       sourceExtensionId: sourceExtensionId,
@@ -327,7 +333,7 @@ class LibraryRepository extends ChangeNotifier {
       preferredScanlator: preferredScanlator,
       clearPreferredScanlator: preferredScanlator == null,
       stickToScanlator: stickToScanlator,
-      matchedSourceId: hasMatchId ? matchedSourceId : null,
+      matchedSourceId: nextMatchedId,
       matchedTitle: hasTitle ? matchedTitle : null,
       matchedUrl: hasUrl ? matchedUrl : null,
       matchedSlug: hasSlug ? matchedSlug : null,
@@ -336,6 +342,36 @@ class LibraryRepository extends ChangeNotifier {
       clearMatchedUrl: !hasUrl,
       clearMatchedSlug: !hasSlug,
       latestChapterNumber: latestChapterNumber ?? existing.latestChapterNumber,
+      clearLastPageProgress: bindingChanged,
+    );
+    await upsertControlState(updated);
+  }
+
+  /// Persists the user's exact last-read page position for seamless resume.
+  /// Stored separately from `chaptersRead` so switching sources/languages/
+  /// scanlators can safely reset page offsets while preserving chapter progress.
+  Future<void> saveReadingPageProgress({
+    required String mediaId,
+    required String chapterKey,
+    double? chapterNumber,
+    required int pageIndex,
+    required int totalPages,
+    String? sourceId,
+    String? language,
+    String? scanlator,
+  }) async {
+    final existing = stateFor(mediaId);
+    if (existing == null || totalPages <= 0) return;
+    final clamped = pageIndex.clamp(0, totalPages - 1);
+    final updated = existing.copyWith(
+      lastPageChapterKey: chapterKey,
+      lastPageChapterNumber: chapterNumber,
+      lastPageIndex: clamped,
+      lastPageTotal: totalPages,
+      lastPageSourceId: sourceId,
+      lastPageLanguage: language,
+      lastPageScanlator: scanlator,
+      lastReadAt: DateTime.now(),
     );
     await upsertControlState(updated);
   }

@@ -125,16 +125,15 @@ class _TrackedRowCard extends StatelessWidget {
                       ),
                     ),
                     if (progress != null) ...[
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 3.5,
-                          backgroundColor:
-                              colors.tertiary.withValues(alpha: 0.22),
-                          color: colors.primary,
-                        ),
+                      const SizedBox(height: 5),
+                      MangrinSquiggleProgressBar(
+                        value: progress,
+                        height: 10,
+                        strokeWidth: 2.3,
+                        amplitude: 1.5,
+                        showHeadDot: false,
+                        activeColor: colors.primary,
+                        trackColor: colors.surfaceControl,
                       ),
                     ],
                   ],

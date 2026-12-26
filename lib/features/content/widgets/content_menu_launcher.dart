@@ -501,7 +501,8 @@ Future<bool> showScanlatorLimitDialog(
       content: Text(
         '$currentScanlator only posted up to Chapter $chLabel.\n\n'
         'Other scanlators (e.g. $nextScanlator) have posted more chapters. '
-        'Do you want to stick to $currentScanlator or continue with $nextScanlator?',
+        'Switching keeps your chapter progress but resets saved page position. '
+        'Do you want to stick to $currentScanlator or switch to $nextScanlator?',
       ),
       actions: [
         TextButton(

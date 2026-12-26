@@ -262,6 +262,8 @@ class _ReaderScreenState extends State<ReaderScreen>
     return interval <= 1 || turns % interval == 0;
   }
 
+  bool _syncedInitialPage = false;
+
   void _handleControllerChanged() {
     final ctrl = widget.controller;
     final s = ctrl.settings;
@@ -293,9 +295,16 @@ class _ReaderScreenState extends State<ReaderScreen>
       _scheduleViewSync();
       return;
     }
+    if (!_syncedInitialPage && !ctrl.loading && ctrl.pages.isNotEmpty) {
+      _syncedInitialPage = true;
+      if (ctrl.currentPageIndex > 0) {
+        _scheduleViewSync();
+      }
+    }
     if (ctrl.currentChapterIndex != _lastChapterIndex) {
       _scrollPageDebounce?.cancel();
       _lastChapterIndex = ctrl.currentChapterIndex;
+      _syncedInitialPage = true;
       _chapterSwitchCooldownUntil =
           DateTime.now().add(const Duration(milliseconds: 550));
       _pullTopProgress = 0.0;

@@ -9,9 +9,10 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
     required AppPreferencesRepository? prefs,
     required ChapterDisplayMode displayMode,
     required List<DEpisode> visible,
+    double topOffset = 8.0,
   }) {
     return Positioned(
-                          top: 8,
+                          top: topOffset,
                           left: 20,
                           right: 20,
                           child: IgnorePointer(

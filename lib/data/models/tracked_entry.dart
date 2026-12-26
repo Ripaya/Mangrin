@@ -117,6 +117,13 @@ class TrackedEntry {
     this.matchedUrl,
     this.matchedSlug,
     this.perSeriesReaderSettings,
+    this.lastPageChapterKey,
+    this.lastPageChapterNumber,
+    this.lastPageIndex,
+    this.lastPageTotal,
+    this.lastPageSourceId,
+    this.lastPageLanguage,
+    this.lastPageScanlator,
   });
 
   final MediaItem media;
@@ -162,6 +169,64 @@ class TrackedEntry {
   final String? matchedUrl;
   final String? matchedSlug;
   final Map<String, dynamic>? perSeriesReaderSettings;
+
+  /// Exact last-read chapter/page snapshot for seamless page-level resume.
+  /// Automatically ignored/cleared whenever source, language, or scanlator
+  /// changes so differing page counts never jump to a wrong page.
+  final String? lastPageChapterKey;
+  final double? lastPageChapterNumber;
+  final int? lastPageIndex;
+  final int? lastPageTotal;
+  final String? lastPageSourceId;
+  final String? lastPageLanguage;
+  final String? lastPageScanlator;
+
+  /// Returns the saved 0-based page index for [chapterKey] only if the active
+  /// source, language, and scanlator match the saved snapshot.
+  int? savedPageForChapter({
+    required String chapterKey,
+    double? chapterNumber,
+    String? sourceId,
+    String? language,
+    String? scanlator,
+  }) {
+    final idx = lastPageIndex;
+    if (idx == null || idx < 0) return null;
+    bool eqOpt(String? a, String? b) {
+      final na = (a ?? '').trim().toLowerCase();
+      final nb = (b ?? '').trim().toLowerCase();
+      if (na.isEmpty || nb.isEmpty) return na == nb;
+      return na == nb;
+    }
+    if (lastPageSourceId != null &&
+        lastPageSourceId!.isNotEmpty &&
+        !eqOpt(lastPageSourceId, sourceId)) {
+      return null;
+    }
+    if (lastPageLanguage != null &&
+        lastPageLanguage!.isNotEmpty &&
+        language != null &&
+        language.trim().isNotEmpty &&
+        !eqOpt(lastPageLanguage, language)) {
+      return null;
+    }
+    if (lastPageScanlator != null &&
+        lastPageScanlator!.isNotEmpty &&
+        scanlator != null &&
+        scanlator.trim().isNotEmpty &&
+        !eqOpt(lastPageScanlator, scanlator)) {
+      return null;
+    }
+    if (lastPageChapterKey != null && lastPageChapterKey == chapterKey) {
+      return idx;
+    }
+    if (chapterNumber != null &&
+        lastPageChapterNumber != null &&
+        (chapterNumber - lastPageChapterNumber!).abs() < 1e-6) {
+      return idx;
+    }
+    return null;
+  }
 
   String get id => media.id;
 
@@ -232,6 +297,13 @@ class TrackedEntry {
       perSeriesReaderSettings: rawReaderSettings is Map
           ? Map<String, dynamic>.from(rawReaderSettings)
           : null,
+      lastPageChapterKey: json['lastPageChapterKey'] as String?,
+      lastPageChapterNumber: (json['lastPageChapterNumber'] as num?)?.toDouble(),
+      lastPageIndex: (json['lastPageIndex'] as num?)?.toInt(),
+      lastPageTotal: (json['lastPageTotal'] as num?)?.toInt(),
+      lastPageSourceId: json['lastPageSourceId'] as String?,
+      lastPageLanguage: json['lastPageLanguage'] as String?,
+      lastPageScanlator: json['lastPageScanlator'] as String?,
     );
   }
 
@@ -276,6 +348,14 @@ class TrackedEntry {
       if (matchedSlug != null) 'matchedSlug': matchedSlug,
       if (perSeriesReaderSettings != null)
         'perSeriesReaderSettings': perSeriesReaderSettings,
+      if (lastPageChapterKey != null) 'lastPageChapterKey': lastPageChapterKey,
+      if (lastPageChapterNumber != null)
+        'lastPageChapterNumber': lastPageChapterNumber,
+      if (lastPageIndex != null) 'lastPageIndex': lastPageIndex,
+      if (lastPageTotal != null) 'lastPageTotal': lastPageTotal,
+      if (lastPageSourceId != null) 'lastPageSourceId': lastPageSourceId,
+      if (lastPageLanguage != null) 'lastPageLanguage': lastPageLanguage,
+      if (lastPageScanlator != null) 'lastPageScanlator': lastPageScanlator,
     };
   }
 
@@ -327,6 +407,14 @@ class TrackedEntry {
     bool clearMatchedSlug = false,
     Map<String, dynamic>? perSeriesReaderSettings,
     bool clearPerSeriesReaderSettings = false,
+    String? lastPageChapterKey,
+    double? lastPageChapterNumber,
+    int? lastPageIndex,
+    int? lastPageTotal,
+    String? lastPageSourceId,
+    String? lastPageLanguage,
+    String? lastPageScanlator,
+    bool clearLastPageProgress = false,
   }) {
     return TrackedEntry(
       media: media ?? this.media,
@@ -384,6 +472,27 @@ class TrackedEntry {
       perSeriesReaderSettings: clearPerSeriesReaderSettings
           ? null
           : (perSeriesReaderSettings ?? this.perSeriesReaderSettings),
+      lastPageChapterKey: clearLastPageProgress
+          ? null
+          : (lastPageChapterKey ?? this.lastPageChapterKey),
+      lastPageChapterNumber: clearLastPageProgress
+          ? null
+          : (lastPageChapterNumber ?? this.lastPageChapterNumber),
+      lastPageIndex: clearLastPageProgress
+          ? null
+          : (lastPageIndex ?? this.lastPageIndex),
+      lastPageTotal: clearLastPageProgress
+          ? null
+          : (lastPageTotal ?? this.lastPageTotal),
+      lastPageSourceId: clearLastPageProgress
+          ? null
+          : (lastPageSourceId ?? this.lastPageSourceId),
+      lastPageLanguage: clearLastPageProgress
+          ? null
+          : (lastPageLanguage ?? this.lastPageLanguage),
+      lastPageScanlator: clearLastPageProgress
+          ? null
+          : (lastPageScanlator ?? this.lastPageScanlator),
     );
   }
 }

@@ -34,7 +34,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
     final rawSourceId = clearSource ? null : (overrideSourceId ?? prevSourceId);
     final strictSource =
         overrideSourceId != null ||
-        (!clearSource && state?.sourcePinned == true && prevSourceId != null);
+        (!clearSource && prevSourceId != null);
     final hasForcedMatch =
         forcedMatchedId != null && forcedMatchedId.trim().isNotEmpty;
     final rawSourceChanged =
@@ -103,7 +103,9 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
         media: baseMedia,
         result: result,
         library: widget.library,
-        sourcePinned: strictSource,
+        sourcePinned: overrideSourceId != null
+            ? true
+            : (!clearSource && (state?.sourcePinned == true)),
         fallbackSourceId: rawSourceId,
         preferredLanguage: requestPreferenceLanguage,
         preferredScanlator: requestPreferenceScanlator,
@@ -141,6 +143,9 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       if (!mounted) return;
       await _pickLanguage(
         e.availableLanguages,
+        reason: prevSourceId != null
+            ? 'No "${e.requestedLanguage.toUpperCase()}" chapters on ${MahomiService.shared.sourceDisplayName(prevSourceId)}. Switching language resets saved page position.'
+            : 'Switching language resets saved page position.',
         onPicked: (picked) => _refreshChapters(
           overrideSourceId: overrideSourceId,
           clearSource: clearSource,
@@ -158,6 +163,26 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       );
     } catch (e) {
       if (rethrowOnError) rethrow;
+      if (mounted && prevSourceId != null && overrideSourceId == null && !clearSource) {
+        final allowSwitch = await showSourceSwitchConsentDialog(
+          context,
+          currentSourceName: MahomiService.shared.sourceDisplayName(prevSourceId),
+          reason: mahomiErrorMessage(e),
+        );
+        if (allowSwitch && mounted) {
+          await _refreshChapters(
+            clearSource: true,
+            overrideLanguage: overrideLanguage,
+            clearLanguage: clearLanguage,
+            overrideScanlator: overrideScanlator,
+            clearScanlator: clearScanlator,
+            overrideStickToScanlator: overrideStickToScanlator,
+            clearManualMatch: true,
+            forceRefresh: true,
+          );
+          return;
+        }
+      }
       _showMessage(mahomiErrorMessage(e));
     } finally {
       if (mounted) _rebuild(() => _refreshing = false);
@@ -166,6 +191,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
 
   Future<void> _pickLanguage(
     List<String> options, {
+    String? reason,
     required Future<void> Function(String picked) onPicked,
   }) async {
     final langs = options.isNotEmpty
@@ -175,6 +201,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       context,
       availableLanguages: langs,
       title: 'Language for this title',
+      reason: reason,
       selectedLanguage: _activeLanguage,
     );
     if (picked == null) return;

@@ -22,12 +22,15 @@ class ReaderController extends ChangeNotifier {
     required this.source,
     required this.chapters,
     int initialChapterIndex = 0,
+    int initialPageIndex = 0,
     ReaderMode? initialMode,
     ReaderFitMode? initialFitMode,
     ReaderSettings? initialSettings,
     this.hasSeriesOverride = false,
     this.mediaId,
     this.mediaTitle,
+    this.activeLanguage,
+    this.activeScanlator,
     this.library,
     this.onChapterChanged,
     this.prefs,
@@ -43,6 +46,7 @@ class ReaderController extends ChangeNotifier {
           0,
           chapters.isEmpty ? 0 : chapters.length - 1,
         ),
+        _pendingInitialPageIndex = initialPageIndex > 0 ? initialPageIndex : null,
         _settings = (initialSettings ??
                 prefs?.readerSettings ??
                 const ReaderSettings())
@@ -59,6 +63,8 @@ class ReaderController extends ChangeNotifier {
   final List<DEpisode> chapters;
   final String? mediaId;
   final String? mediaTitle;
+  final String? activeLanguage;
+  final String? activeScanlator;
   final LibraryRepository? library;
   final ValueChanged<DEpisode>? onChapterChanged;
   final AppPreferencesRepository? prefs;
@@ -82,6 +88,8 @@ class ReaderController extends ChangeNotifier {
 
   int _currentChapterIndex;
   int _currentPageIndex = 0;
+  int? _pendingInitialPageIndex;
+  Timer? _pageSaveDebounce;
   ReaderSettings _settings;
   bool hasSeriesOverride;
   bool _overlayVisible = true;
@@ -303,6 +311,7 @@ class ReaderController extends ChangeNotifier {
     if (_disposed || chapters.isEmpty || index < 0 || index >= chapters.length) {
       return;
     }
+    _pageSaveDebounce?.cancel();
     final token = ++_loadToken;
     final chapter = chapters[index];
     final key = chapterKey(chapter);
@@ -327,8 +336,12 @@ class ReaderController extends ChangeNotifier {
       );
       if (_disposed || token != _loadToken) return;
       if (local != null && local.isNotEmpty) {
+        final resumePage = _pendingInitialPageIndex != null
+            ? _pendingInitialPageIndex!.clamp(0, local.length - 1)
+            : 0;
+        _pendingInitialPageIndex = null;
         _currentChapterIndex = index;
-        _currentPageIndex = 0;
+        _currentPageIndex = resumePage;
         _localPages = local;
         _pages = List.generate(
           local.length,
@@ -341,6 +354,7 @@ class ReaderController extends ChangeNotifier {
         }
         _loading = false;
         _maybeReportChapterRead();
+        _scheduleSavePageProgress(immediate: true);
         _notify();
         _prefetchNextChapter();
         return;
@@ -361,14 +375,19 @@ class ReaderController extends ChangeNotifier {
         _failedChapterIndex = index;
         _error = 'No pages found for this chapter.';
       } else {
+        final resumePage = _pendingInitialPageIndex != null
+            ? _pendingInitialPageIndex!.clamp(0, fetched.length - 1)
+            : 0;
+        _pendingInitialPageIndex = null;
         _currentChapterIndex = index;
-        _currentPageIndex = 0;
+        _currentPageIndex = resumePage;
         _localPages = null;
         _pages = fetched;
         _cache.activateChapter(key);
-        _cache.preloadAhead(_pages, 0, count: _settings.preloadPages);
+        _cache.preloadAhead(_pages, resumePage, count: _settings.preloadPages);
         _loading = false;
         _maybeReportChapterRead();
+        _scheduleSavePageProgress(immediate: true);
         _notify();
         _prefetchNextChapter();
       }
@@ -490,10 +509,48 @@ class ReaderController extends ChangeNotifier {
     _currentPageIndex = clamped;
     _pageTurnCounter++;
     _maybeReportChapterRead();
+    _scheduleSavePageProgress();
     if (!isUsingLocalPages && _settings.preloadPages > 0) {
       _cache.preloadAhead(_pages, clamped + 1, count: _settings.preloadPages);
     }
     _notify();
+  }
+
+  void _scheduleSavePageProgress({bool immediate = false}) {
+    final chapter = currentChapter;
+    if (chapter == null ||
+        mediaId == null ||
+        library == null ||
+        _pages.isEmpty ||
+        _error != null) {
+      return;
+    }
+    if (prefs?.incognitoMode == true) return;
+    _pageSaveDebounce?.cancel();
+    void persistNow() {
+      final ch = currentChapter;
+      if (ch == null || _pages.isEmpty) return;
+      final sourceId = MahomiService.sourceIdFromExtension(source.id) ?? source.id;
+      unawaited(
+        library!.saveReadingPageProgress(
+          mediaId: mediaId!,
+          chapterKey: chapterKey(ch),
+          chapterNumber: parseEpisodeNumber(ch, title: mediaTitle),
+          pageIndex: _currentPageIndex,
+          totalPages: _pages.length,
+          sourceId: sourceId,
+          language: activeLanguage ?? ch.language,
+          scanlator: activeScanlator ?? ch.scanlator,
+        ),
+      );
+    }
+    if (immediate) {
+      persistNow();
+    } else {
+      _pageSaveDebounce = Timer(const Duration(milliseconds: 500), () {
+        if (!_disposed) persistNow();
+      });
+    }
   }
 
   void setReaderMode(ReaderMode mode) {
@@ -568,6 +625,29 @@ class ReaderController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _pageSaveDebounce?.cancel();
+    if (_pages.isNotEmpty &&
+        _error == null &&
+        currentChapter != null &&
+        mediaId != null &&
+        library != null &&
+        prefs?.incognitoMode != true) {
+      final ch = currentChapter!;
+      final sourceId =
+          MahomiService.sourceIdFromExtension(source.id) ?? source.id;
+      unawaited(
+        library!.saveReadingPageProgress(
+          mediaId: mediaId!,
+          chapterKey: chapterKey(ch),
+          chapterNumber: parseEpisodeNumber(ch, title: mediaTitle),
+          pageIndex: _currentPageIndex,
+          totalPages: _pages.length,
+          sourceId: sourceId,
+          language: activeLanguage ?? ch.language,
+          scanlator: activeScanlator ?? ch.scanlator,
+        ),
+      );
+    }
     _disposed = true;
     _cache.clear();
     super.dispose();

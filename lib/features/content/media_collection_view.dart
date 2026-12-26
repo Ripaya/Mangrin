@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/chapter_utils.dart';
+import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_image.dart';
 import '../shell/widgets/mangrin_motion.dart';
 import '../../data/models/media_item.dart';

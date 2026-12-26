@@ -237,6 +237,38 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
               primaryScanlatorMaxChapter:
                   cachedMatching.primaryScanlatorMaxChapter,
               continuationScanlators: cachedMatching.continuationScanlators,
+              onScanlatorLimitReached: ({
+                required String currentScanlator,
+                required String nextScanlator,
+                required double limitChapter,
+              }) =>
+                  showScanlatorLimitDialog(
+                context,
+                currentScanlator: currentScanlator,
+                nextScanlator: nextScanlator,
+                limitChapter: limitChapter,
+              ),
+              onContinueWithScanlator: (nextScanlator) async {
+                final st = widget.library.stateFor(widget.media.id);
+                if (st != null) {
+                  await widget.library.upsertControlState(
+                    st.copyWith(
+                      stickToScanlator: false,
+                      clearPreferredScanlator: true,
+                    ),
+                  );
+                }
+                if (mounted) {
+                  _navigatingToChapters = false;
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  }
+                  await _triggerLoadChapters(
+                    openReaderDirectly: true,
+                    overrideStickToScanlator: false,
+                  );
+                }
+              },
             );
             try {
               await ReaderScreen.open(
@@ -343,7 +375,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
       final rawSourceId = overrideSourceId ?? prevSourceId;
       final strictSource =
           overrideSourceId != null ||
-          (state?.sourcePinned == true && prevSourceId != null);
+          (!clearManualMatch && prevSourceId != null);
       final hasForcedMatch =
           forcedMatchedId != null && forcedMatchedId.trim().isNotEmpty;
       final rawSourceChanged =
@@ -563,6 +595,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
         _chaptersError = false;
       });
       if (e.availableLanguages.isEmpty) {
+        if (!mounted) return;
         showMangrinSnackBar(context, mahomiErrorMessage(e), isError: true);
         return;
       }
@@ -571,6 +604,8 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
         availableLanguages: e.availableLanguages,
         title:
             'No "${e.requestedLanguage.toUpperCase()}" chapters. Choose language:',
+        reason:
+            'The active source does not have this language. Switching resets saved page position.',
       );
       if (picked == null || !mounted) return;
       await _triggerLoadChapters(
@@ -588,6 +623,36 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
     } catch (e) {
       if (!mounted) return;
       final state = widget.library.stateFor(widget.media.id);
+      final prevSourceId = MahomiService.sourceIdFromExtension(
+        state?.sourceExtensionId,
+      );
+      if (prevSourceId != null &&
+          overrideSourceId == null &&
+          !clearManualMatch) {
+        final allowSwitch = await showSourceSwitchConsentDialog(
+          context,
+          currentSourceName: MahomiService.shared.sourceDisplayName(
+            prevSourceId,
+          ),
+          reason: mahomiErrorMessage(e),
+        );
+        if (allowSwitch && mounted) {
+          _pullUpProgress.value = 0.0;
+          _navigatingToChapters = false;
+          _rebuild(() => _fetchingChapters = false);
+          await _openManualMatchPicker(openReaderDirectly: openReaderDirectly);
+          return;
+        }
+        _pullUpProgress.value = 0.0;
+        _navigatingToChapters = false;
+        _rebuild(() {
+          _fetchingChapters = false;
+          _chaptersError = true;
+        });
+        if (!mounted) return;
+        showMangrinSnackBar(context, mahomiErrorMessage(e), isError: true);
+        return;
+      }
       final cached =
           _cachedChapters ??
           await StackContentCache.shared.get(widget.media.id);

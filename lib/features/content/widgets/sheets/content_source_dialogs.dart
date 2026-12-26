@@ -35,11 +35,50 @@ Future<bool?> showMahomiChallengeDialog(
   return MahomiService.shared.solveChallengeForSource(error.sourceId);
 }
 
+/// Prompts the user for explicit consent before switching sources, stating
+/// the exact reason and explaining that saved page offsets may reset.
+Future<bool> showSourceSwitchConsentDialog(
+  BuildContext context, {
+  required String currentSourceName,
+  String? nextSourceName,
+  required String reason,
+}) async {
+  final target = nextSourceName != null && nextSourceName.isNotEmpty
+      ? nextSourceName
+      : 'another available source';
+  final confirmLabel = nextSourceName != null && nextSourceName.isNotEmpty
+      ? 'Switch to $nextSourceName'
+      : 'Try another source';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Switch Source?'),
+      content: Text(
+        '$currentSourceName could not continue: $reason\n\n'
+        'Switching to $target may change chapter numbering, scanlators, '
+        'and will reset saved page position (chapter progress stays safe).',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Keep current'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return ok ?? false;
+}
+
 /// Shows a bottom sheet letting the user pick a chapter language.
 Future<String?> showMahomiLanguagePickerSheet(
   BuildContext context, {
   required List<String> availableLanguages,
   required String title,
+  String? reason,
   String? selectedLanguage,
 }) {
   return showModalBottomSheet<String>(
@@ -53,6 +92,9 @@ Future<String?> showMahomiLanguagePickerSheet(
               title,
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
+            subtitle: reason != null && reason.isNotEmpty
+                ? Text(reason)
+                : null,
           ),
           for (final code in availableLanguages)
             ListTile(
@@ -64,6 +106,11 @@ Future<String?> showMahomiLanguagePickerSheet(
                   : null,
               onTap: () => Navigator.of(ctx).pop(code),
             ),
+          ListTile(
+            leading: const Icon(Icons.close_rounded),
+            title: const Text('Keep current'),
+            onTap: () => Navigator.of(ctx).pop(null),
+          ),
         ],
       ),
     ),

@@ -46,6 +46,11 @@ class _ContentActionPillState extends State<ContentActionPill> {
       return widget.readLabelOverride!;
     }
     final chaptersRead = widget.tracked?.chaptersRead ?? 0;
+    final savedPage = widget.tracked?.lastPageIndex;
+    final savedCh = widget.tracked?.lastPageChapterNumber;
+    if (savedCh != null && savedCh > 0 && savedPage != null && savedPage > 0) {
+      return 'Continue · Ch ${formatChapterNumber(savedCh)} · p.${savedPage + 1}';
+    }
     if (chaptersRead > 0) {
       return 'Continue · Ch ${formatChapterNumber(chaptersRead)}';
     }

@@ -50,14 +50,38 @@ class ReadingSessionLauncher {
           )
         : baseSettings;
 
+    final sourceId = MahomiService.sourceIdFromExtension(source.id) ?? source.id;
+    final safeIdx = initialChapterIndex.clamp(
+      0,
+      orderedChapters.isEmpty ? 0 : orderedChapters.length - 1,
+    );
+    final initialEp = orderedChapters.isEmpty ? null : orderedChapters[safeIdx];
+    final initialEpNum = initialEp != null
+        ? parseEpisodeNumber(initialEp, title: media.title)
+        : null;
+    final effectiveLang = tracked?.preferredLanguage ?? source.lang;
+    final effectiveScanlator = tracked?.preferredScanlator ?? initialEp?.scanlator;
+    final resumePage = (initialEp != null && tracked != null)
+        ? (tracked.savedPageForChapter(
+            chapterKey: chapterKey(initialEp),
+            chapterNumber: initialEpNum,
+            sourceId: sourceId,
+            language: effectiveLang,
+            scanlator: effectiveScanlator,
+          ) ?? 0)
+        : 0;
+
     final ctrl = ReaderController(
       source: source,
       chapters: orderedChapters,
-      initialChapterIndex: initialChapterIndex,
+      initialChapterIndex: safeIdx,
+      initialPageIndex: resumePage,
       initialSettings: effectiveSettings,
       hasSeriesOverride: tracked?.perSeriesReaderSettings != null,
       mediaId: media.id,
       mediaTitle: media.title,
+      activeLanguage: effectiveLang,
+      activeScanlator: effectiveScanlator,
       library: library,
       prefs: prefs,
       pageLoader: pageLoader,

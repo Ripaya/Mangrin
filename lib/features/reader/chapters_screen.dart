@@ -23,7 +23,6 @@ import '../content/widgets/sheets/content_source_dialogs.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_controls.dart';
-import '../stack/widgets/downloads_queue_sheet.dart';
 import 'models/reader_settings.dart';
 import 'reader_screen.dart';
 import 'services/reading_session_launcher.dart';
@@ -137,6 +136,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
   final Set<String> _selectedIds = {};
   String? _lastSelectedKey;
   bool _filterSortVisible = true;
+  bool _showFloatingPill = false;
 
   bool _handleChapterScroll(ScrollNotification notification) {
     if (notification.depth != 0 ||
@@ -144,13 +144,23 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
       return false;
     }
     if (notification is ScrollUpdateNotification) {
+      final px = notification.metrics.pixels;
       final delta = notification.scrollDelta ?? 0;
-      if (notification.metrics.pixels <= 16) {
-        if (!_filterSortVisible) setState(() => _filterSortVisible = true);
-      } else if (delta > 6 && _filterSortVisible) {
-        setState(() => _filterSortVisible = false);
-      } else if (delta < -6 && !_filterSortVisible) {
-        setState(() => _filterSortVisible = true);
+      final nextFloating = px > 70;
+      var nextFilter = _filterSortVisible;
+      if (px <= 16) {
+        nextFilter = true;
+      } else if (delta > 6) {
+        nextFilter = false;
+      } else if (delta < -6) {
+        nextFilter = true;
+      }
+      if (nextFloating != _showFloatingPill ||
+          nextFilter != _filterSortVisible) {
+        setState(() {
+          _showFloatingPill = nextFloating;
+          _filterSortVisible = nextFilter;
+        });
       }
     }
     return false;
@@ -364,105 +374,12 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               ),
                             ),
                           ),
-                          IconButton(
-                            tooltip: 'Downloads Queue',
-                            icon: Badge(
-                              isLabelVisible: _downloads.activeCount > 0,
-                              label: Text('${_downloads.activeCount}'),
-                              child: Icon(
-                                Icons.download_for_offline_rounded,
-                                color: headerFg,
-                              ),
-                            ),
-                            onPressed: () => DownloadsQueueSheet.show(
-                              context,
-                              library: widget.library,
-                              prefs: prefs,
-                            ),
-                          ),
                         ],
                       ),
                     ),
                   ),
 
-                  // Top snapped pill + live progress summary (synced with Content View)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                    child: Column(
-                      children: [
-                        ContentActionPill(
-                          tracked: tracked,
-                          loading: _refreshing,
-                          activeDownloadCount: activeTitleDownloads,
-                          menu: _buildMenuContext(
-                            tracked,
-                            prefs,
-                            anilistAuth,
-                          ),
-                          onReadTap: _chapters.isEmpty
-                              ? null
-                              : () {
-                                  final ordered = _canonicalAscendingChapters();
-                                  if (ordered.isEmpty) return;
-                                  final idx = nextUnreadChapterIndex(
-                                    ordered,
-                                    chaptersReadCount,
-                                    chapterReadWatermark: chapterWatermark,
-                                    readKeys: readKeys,
-                                    unreadKeys: unreadKeys,
-                                    title: widget.media.title,
-                                  );
-                                  _openReader(ordered[idx]);
-                                },
-                        ),
-                        if (_chapters.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Text(
-                                unreadTotal == 0
-                                    ? 'All caught up'
-                                    : '$unreadTotal unread · ${_chapters.length} total',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: colors.mutedInk,
-                                ),
-                              ),
-                              const Spacer(),
-                              if (downloadedKeys.isNotEmpty)
-                                Text(
-                                  '${countOfflineChapters(downloadedKeys)} offline',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: colors.secondaryInk,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 5),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween<double>(end: readFraction),
-                              duration: MangrinSpecs.normalAnim,
-                              curve: Curves.easeOutCubic,
-                              builder: (_, val, _) => LinearProgressIndicator(
-                                value: val,
-                                minHeight: 4,
-                                backgroundColor:
-                                    colors.tertiary.withValues(alpha: 0.18),
-                                color: colors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  // Chapters List with Floating Auto-Hiding Filter & Sort Pills
+                  // Chapters List with Hybrid Top Pill, Static Squiggle Progress Bar & Floating Filter/Sort Pills
                   Expanded(
                     child: Stack(
                       children: [
@@ -472,68 +389,145 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             color: colors.primary,
                             onRefresh: () =>
                                 _refreshChapters(forceRefresh: true),
-                            child: rows.isEmpty
-                                ? ListView(
-                                    physics:
-                                        const AlwaysScrollableScrollPhysics(
-                                      parent: BouncingScrollPhysics(),
-                                    ),
-                                    padding: const EdgeInsets.fromLTRB(
-                                      24,
-                                      96,
-                                      24,
-                                      48,
-                                    ),
-                                    children: [
-                                      Icon(
-                                        Icons.filter_alt_off_rounded,
-                                        size: 40,
-                                        color: colors.tertiary
-                                            .withValues(alpha: 0.6),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Text(
-                                        _filter == 'All'
-                                            ? 'No chapters found'
-                                            : 'No $_filter chapters',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          fontSize: 15.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: colors.onBackground,
-                                        ),
-                                      ),
-                                      if (_filter != 'All') ...[
-                                        const SizedBox(height: 10),
-                                        Center(
-                                          child: TextButton(
-                                            onPressed: () =>
-                                                setState(() => _filter = 'All'),
-                                            child: Text(
-                                              'Clear filter',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                color: colors.primary,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  )
-                                : ListView.separated(
+                            child: CustomScrollView(
                               physics: const AlwaysScrollableScrollPhysics(
                                 parent: BouncingScrollPhysics(),
                               ),
-                              padding: EdgeInsets.fromLTRB(
-                                16,
-                                58,
-                                16,
-                                (_selectionMode ? 104 : 24) + bottomPad,
-                              ),
-                              itemCount: rows.length,
-                              separatorBuilder: (_, _) => const SizedBox(height: 8),
-                              itemBuilder: (context, index) {
+                              slivers: [
+                                SliverToBoxAdapter(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      20,
+                                      8,
+                                      20,
+                                      10,
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        ContentActionPill(
+                                          tracked: tracked,
+                                          loading: _refreshing,
+                                          activeDownloadCount:
+                                              activeTitleDownloads,
+                                          menu: _buildMenuContext(
+                                            tracked,
+                                            prefs,
+                                            anilistAuth,
+                                          ),
+                                          onReadTap: _chapters.isEmpty
+                                              ? null
+                                              : () {
+                                                  final ordered =
+                                                      _canonicalAscendingChapters();
+                                                  if (ordered.isEmpty) return;
+                                                  final idx =
+                                                      nextUnreadChapterIndex(
+                                                    ordered,
+                                                    chaptersReadCount,
+                                                    chapterReadWatermark:
+                                                        chapterWatermark,
+                                                    readKeys: readKeys,
+                                                    unreadKeys: unreadKeys,
+                                                    title: widget.media.title,
+                                                  );
+                                                  _openReader(ordered[idx]);
+                                                },
+                                        ),
+                                        if (_chapters.isNotEmpty) ...[
+                                          const SizedBox(height: 12),
+                                          Row(
+                                            children: [
+                                              Text(
+                                                unreadTotal == 0
+                                                    ? 'All caught up'
+                                                    : '$unreadTotal unread · ${_chapters.length} total',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.mutedInk,
+                                                ),
+                                              ),
+                                              const Spacer(),
+                                              if (downloadedKeys.isNotEmpty)
+                                                Text(
+                                                  '${countOfflineChapters(downloadedKeys)} offline',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: colors.secondaryInk,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          MangrinSquiggleProgressBar(
+                                            value: readFraction,
+                                            activeColor: colors.primary,
+                                            trackColor: colors.surfaceControl,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                if (rows.isEmpty)
+                                  SliverToBoxAdapter(
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        24,
+                                        64,
+                                        24,
+                                        48,
+                                      ),
+                                      child: Column(
+                                        children: [
+                                          Icon(
+                                            Icons.filter_alt_off_rounded,
+                                            size: 40,
+                                            color: colors.mutedInk,
+                                          ),
+                                          const SizedBox(height: 12),
+                                          Text(
+                                            _filter == 'All'
+                                                ? 'No chapters found'
+                                                : 'No $_filter chapters',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontSize: 15.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: colors.onBackground,
+                                            ),
+                                          ),
+                                          if (_filter != 'All') ...[
+                                            const SizedBox(height: 10),
+                                            Center(
+                                              child: MangrinPillButton(
+                                                label: 'Clear filter',
+                                                size: MangrinButtonSize.compact,
+                                                tone: MangrinTone.primary,
+                                                onPressed: () => setState(
+                                                  () => _filter = 'All',
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  SliverPadding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      16,
+                                      44,
+                                      16,
+                                      (_selectionMode ? 104 : 24) + bottomPad,
+                                    ),
+                                    sliver: SliverList.separated(
+                                      itemCount: rows.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 8),
+                                      itemBuilder: (context, index) {
                           final row = rows[index];
                           if (row.missingCount != null) {
                             return Padding(
@@ -558,7 +552,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: colors.tertiary,
+                                        color: colors.mutedInk,
                                       ),
                                     ),
                                   ),
@@ -673,6 +667,33 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     ep.scanlator!,
                                   if (ep.altScanlators.isNotEmpty)
                                     '+${ep.altScanlators.length} ${ep.altScanlators.length == 1 ? 'group' : 'groups'}',
+                                  if (tracked != null)
+                                    ...(() {
+                                      final saved = tracked.savedPageForChapter(
+                                        chapterKey: key,
+                                        chapterNumber: parseEpisodeNumber(
+                                          ep,
+                                          title: widget.media.title,
+                                        ),
+                                        sourceId: _activeSource != null
+                                            ? (MahomiService
+                                                    .sourceIdFromExtension(
+                                                  _activeSource!.id,
+                                                ) ??
+                                                _activeSource!.id)
+                                            : null,
+                                        language: ep.language ?? _activeLanguage,
+                                        scanlator: ep.scanlator,
+                                      );
+                                      if (saved == null || saved <= 0) {
+                                        return const <String>[];
+                                      }
+                                      return [
+                                        tracked.lastPageTotal != null
+                                            ? 'p.${saved + 1}/${tracked.lastPageTotal}'
+                                            : 'p.${saved + 1}',
+                                      ];
+                                    })(),
                                   if (isDownloaded) 'Downloaded',
                                   if (dlTask != null &&
                                       dlTask.status ==
@@ -698,8 +719,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                   color:
                                       dlTask?.status ==
                                           DownloadTaskStatus.failed
-                                      ? colors.primary
-                                      : colors.tertiary,
+                                      ? colors.primaryInk
+                                      : colors.mutedInk,
                                 ),
                               ),
                               trailing: Row(
@@ -725,7 +746,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     Icon(
                                       Icons.schedule_rounded,
                                       size: 18,
-                                      color: colors.tertiary,
+                                      color: colors.mutedInk,
                                     )
                                   else if (dlTask != null &&
                                       dlTask.status ==
@@ -733,7 +754,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     Icon(
                                       Icons.pause_circle_outline_rounded,
                                       size: 18,
-                                      color: colors.tertiary,
+                                      color: colors.mutedInk,
                                     )
                                   else if (dlTask != null &&
                                       dlTask.status ==
@@ -883,9 +904,73 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                             ),
                             child: tile,
                           );
-                        },
-                      ),
-                    ),
+                                    },
+                                  ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        // Hybrid floating Read+Menu pill at top (mirrors Content View's bottom pill)
+                        Positioned(
+                          top: 8,
+                          left: 20,
+                          right: 20,
+                          child: IgnorePointer(
+                            ignoring: !_showFloatingPill,
+                            child: AnimatedSlide(
+                              offset: _showFloatingPill
+                                  ? Offset.zero
+                                  : const Offset(0, -1.4),
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutCubic,
+                              child: AnimatedOpacity(
+                                opacity: _showFloatingPill ? 1.0 : 0.0,
+                                duration: const Duration(milliseconds: 200),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(28),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.28,
+                                        ),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 8),
+                                      ),
+                                    ],
+                                  ),
+                                  child: ContentActionPill(
+                                    tracked: tracked,
+                                    loading: _refreshing,
+                                    activeDownloadCount: activeTitleDownloads,
+                                    menu: _buildMenuContext(
+                                      tracked,
+                                      prefs,
+                                      anilistAuth,
+                                    ),
+                                    onReadTap: _chapters.isEmpty
+                                        ? null
+                                        : () {
+                                            final ordered =
+                                                _canonicalAscendingChapters();
+                                            if (ordered.isEmpty) return;
+                                            final idx = nextUnreadChapterIndex(
+                                              ordered,
+                                              chaptersReadCount,
+                                              chapterReadWatermark:
+                                                  chapterWatermark,
+                                              readKeys: readKeys,
+                                              unreadKeys: unreadKeys,
+                                              title: widget.media.title,
+                                            );
+                                            _openReader(ordered[idx]);
+                                          },
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                         _buildFloatingFilterSortPills(
                           context: context,
@@ -893,6 +978,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                           prefs: prefs,
                           displayMode: displayMode,
                           visible: visible,
+                          topOffset: _showFloatingPill ? 70.0 : 120.0,
                         ),
                       ],
                     ),
