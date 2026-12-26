@@ -260,19 +260,36 @@ class StoryViewerScreen extends StatefulWidget {
 }
 
 class _StoryViewerScreenState extends State<StoryViewerScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late int _bundleIndex;
   int _panelIndex = 0;
   late final AnimationController _progressController;
   late final AnimationController _squiggleController;
   bool _paused = false;
+  bool _appPaused = false;
 
   StoryBundle get _currentBundle => widget.bundles[_bundleIndex];
   StoryPanel get _currentPanel => _currentBundle.panels[_panelIndex];
 
+  bool get _hasValidCurrentPanel =>
+      widget.bundles.isNotEmpty &&
+      _bundleIndex >= 0 &&
+      _bundleIndex < widget.bundles.length &&
+      _currentBundle.panels.isNotEmpty &&
+      _panelIndex >= 0 &&
+      _panelIndex < _currentBundle.panels.length;
+
+  void _safePop() {
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bundleIndex = widget.bundles.isEmpty
         ? 0
         : widget.initialBundleIndex.clamp(0, widget.bundles.length - 1);
@@ -290,10 +307,8 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
       duration: const Duration(milliseconds: 2000),
     );
 
-    if (widget.bundles.isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) Navigator.of(context).maybePop();
-      });
+    if (!_hasValidCurrentPanel) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _safePop());
       return;
     }
     _progressController.forward(from: 0);
@@ -302,6 +317,20 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
       _markCurrentPanelSeen();
       _maybeAskNotifications();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _appPaused = true;
+      _progressController.stop();
+    } else if (state == AppLifecycleState.resumed) {
+      _appPaused = false;
+      if (!_paused && _hasValidCurrentPanel) {
+        _progressController.forward();
+      }
+    }
   }
 
   @override
@@ -325,10 +354,6 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
     final allow = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: colors.background,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-        ),
         title: Text(
           'Updates & News Notifications',
           style: TextStyle(
@@ -346,7 +371,6 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: colors.primary),
             child: const Text('Allow'),
           ),
         ],
@@ -370,6 +394,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _progressController.dispose();
     _squiggleController.dispose();
     super.dispose();
@@ -377,6 +402,10 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
 
   void _nextPanel() {
     if (!mounted) return;
+    if (!_hasValidCurrentPanel) {
+      _safePop();
+      return;
+    }
     if (_panelIndex + 1 < _currentBundle.panels.length) {
       setState(() => _panelIndex++);
       _progressController.forward(from: 0);
@@ -386,10 +415,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
         _bundleIndex++;
         _panelIndex = 0;
       });
+      if (!_hasValidCurrentPanel) {
+        _safePop();
+        return;
+      }
       _progressController.forward(from: 0);
       _markCurrentPanelSeen();
     } else {
-      Navigator.of(context).pop();
+      _safePop();
     }
   }
 
@@ -416,7 +449,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
     setState(() => _paused = pause);
     if (pause) {
       _progressController.stop();
-    } else {
+    } else if (!_appPaused) {
       _progressController.forward();
     }
   }
@@ -424,7 +457,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    if (widget.bundles.isEmpty) {
+    if (!_hasValidCurrentPanel) {
       return Scaffold(backgroundColor: colors.background);
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -435,6 +468,9 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
         : colors.tertiary;
     final headerFg =
         isDefaultTertiary ? colors.onBackground : colors.onTertiary;
+    final squiggleColor = isDefaultTertiary && !isDark
+        ? colors.secondaryInk
+        : colors.secondary;
     final media = _currentBundle.entry.media;
     final bgImage = (media.bannerUrl != null && media.bannerUrl!.isNotEmpty)
         ? media.bannerUrl!
@@ -444,83 +480,39 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
 
     return Scaffold(
       backgroundColor: colors.background,
-      body: GestureDetector(
-        onLongPressStart: (_) => _setPaused(true),
-        onLongPressEnd: (_) => _setPaused(false),
-        onVerticalDragEnd: (details) {
-          if ((details.primaryVelocity ?? 0) > 280) {
-            Navigator.of(context).pop();
-          }
-        },
-        onTapUp: (details) {
-          final width = MediaQuery.sizeOf(context).width;
-          if (details.globalPosition.dx < width * 0.35) {
-            _prevPanel();
-          } else {
-            _nextPanel();
-          }
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Very blurred banner/cover background
-            if (bgImage != null && bgImage.isNotEmpty)
-              ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                child: MangrinNetworkImage(
-                  url: bgImage,
-                  fit: BoxFit.cover,
-                  cacheWidth: 420,
-                  fallbackColor: colors.surfaceElevated,
-                ),
-              )
-            else
-              Container(color: colors.surfaceElevated),
-            Container(
-              color: Colors.black.withValues(alpha: 0.56),
-            ),
-
-            // Story Body (Updates first, then News)
-            Positioned.fill(
-              top: topInset + 110,
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 240),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (child, anim) => FadeTransition(
-                      opacity: anim,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0.04, 0),
-                          end: Offset.zero,
-                        ).animate(anim),
-                        child: child,
-                      ),
-                    ),
-                    child: _currentPanel.isNews
-                        ? _NewsPanelBody(
-                            key: ValueKey('news_${_bundleIndex}_$_panelIndex'),
-                            news: _currentPanel.news!,
-                          )
-                        : _UpdatePanelBody(
-                            key: ValueKey('upd_${_bundleIndex}_$_panelIndex'),
-                            text: _currentPanel.updateText ?? '',
-                          ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Very blurred banner/cover background (clamped & overscaled so edges don't vignette)
+          if (bgImage != null && bgImage.isNotEmpty)
+            ClipRect(
+              child: Transform.scale(
+                scale: 1.14,
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(
+                    sigmaX: 26,
+                    sigmaY: 26,
+                    tileMode: TileMode.clamp,
+                  ),
+                  child: MangrinNetworkImage(
+                    url: bgImage,
+                    fit: BoxFit.cover,
+                    cacheWidth: 420,
+                    fallbackColor: colors.surfaceElevated,
                   ),
                 ),
               ),
-            ),
+            )
+          else
+            Container(color: colors.surfaceElevated),
+          Container(
+            color: Colors.black.withValues(alpha: 0.56),
+          ),
 
-            // Top tertiary inverted-curve area (progress bars + name + Stack category)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: CustomPaint(
+          // Lay out header & body in a Column so scaled header text never overlaps story content
+          Column(
+            children: [
+              CustomPaint(
                 painter: InvertedCapsulePainter(
                   color: headerBg,
                   curveRadius: curveRadius,
@@ -530,7 +522,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                     16,
                     topInset + 10,
                     16,
-                    curveRadius + 14,
+                    curveRadius + 10,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -578,7 +570,9 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                                             builder: (context, _) {
                                               return CustomPaint(
                                                 size: Size(
-                                                    constraints.maxWidth, 6),
+                                                  constraints.maxWidth,
+                                                  6,
+                                                ),
                                                 painter: SquiggleWavePainter(
                                                   startX: 0,
                                                   endX: constraints.maxWidth,
@@ -586,7 +580,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                                                           .value *
                                                       2 *
                                                       math.pi,
-                                                  color: colors.secondary,
+                                                  color: squiggleColor,
                                                   strokeWidth: 1.6,
                                                   amplitude: 1.5,
                                                   cycles: 4,
@@ -628,15 +622,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
-                                    color: headerFg
-                                        .withValues(alpha: 0.68),
+                                    color: headerFg.withValues(alpha: 0.72),
                                   ),
                                 ),
                               ],
                             ),
                           ),
                           IconButton(
-                            onPressed: () => Navigator.of(context).pop(),
+                            onPressed: _safePop,
                             icon: Icon(
                               Icons.close_rounded,
                               color: headerFg,
@@ -648,9 +641,63 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onLongPressStart: (_) => _setPaused(true),
+                  onLongPressEnd: (_) => _setPaused(false),
+                  onVerticalDragEnd: (details) {
+                    if ((details.primaryVelocity ?? 0) > 280) {
+                      _safePop();
+                    }
+                  },
+                  onTapUp: (details) {
+                    final width = MediaQuery.sizeOf(context).width;
+                    if (details.globalPosition.dx < width * 0.35) {
+                      _prevPanel();
+                    } else {
+                      _nextPanel();
+                    }
+                  },
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 240),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0.04, 0),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        ),
+                        child: _currentPanel.isNews
+                            ? _NewsPanelBody(
+                                key: ValueKey(
+                                  'news_${_bundleIndex}_$_panelIndex',
+                                ),
+                                news: _currentPanel.news!,
+                              )
+                            : _UpdatePanelBody(
+                                key: ValueKey(
+                                  'upd_${_bundleIndex}_$_panelIndex',
+                                ),
+                                text: _currentPanel.updateText ?? '',
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -663,14 +710,16 @@ class _UpdatePanelBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 26,
-          fontWeight: FontWeight.w800,
-          height: 1.25,
+      child: SingleChildScrollView(
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 26,
+            fontWeight: FontWeight.w800,
+            height: 1.25,
+          ),
         ),
       ),
     );
@@ -756,12 +805,12 @@ class _NewsPanelBody extends StatelessWidget {
                       } catch (_) {}
                     },
                     customBorder: const CircleBorder(),
-                    child: const SizedBox(
+                    child: SizedBox(
                       width: 44,
                       height: 44,
                       child: Icon(
                         Icons.open_in_new_rounded,
-                        color: Colors.white,
+                        color: colors.onPrimary,
                         size: 20,
                       ),
                     ),

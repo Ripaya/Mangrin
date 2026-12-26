@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +14,7 @@ import '../../content/media_collection_view.dart';
 import '../../shell/widgets/header_search_controller.dart';
 import '../../shell/widgets/mangrin_header.dart';
 import '../../shell/widgets/mangrin_image.dart';
+import '../../shell/widgets/mangrin_motion.dart';
 
 /// Full Top 50 Rankings screen with morphed "Rankings" header, expandable search/
 /// filter/sort, Top 3 showcase carousel, #4-#50 layout-aware list, and invisible
@@ -108,7 +108,11 @@ class _RankingsScreenState extends State<RankingsScreen> {
         );
         break;
       case 'Title':
-        list.sort((a, b) => a.item.title.compareTo(b.item.title));
+        list.sort(
+          (a, b) => a.item.title
+              .toLowerCase()
+              .compareTo(b.item.title.toLowerCase()),
+        );
         break;
       case 'Rank':
       default:
@@ -121,10 +125,11 @@ class _RankingsScreenState extends State<RankingsScreen> {
   double? _holdStartY;
 
   void _startEdgeHold(bool isRight, double dy, double screenHeight) {
+    if (_indexedItems.isEmpty) return;
     _holdTimer?.cancel();
     _holdStartY = dy;
     _holdTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (!mounted) return;
+      if (!mounted || _indexedItems.isEmpty) return;
       HapticFeedback.mediumImpact();
       setState(() {
         _sliderActive = true;
@@ -145,9 +150,10 @@ class _RankingsScreenState extends State<RankingsScreen> {
     if (!_scrollController.hasClients) return;
     final entriesCount = _indexedItems.length;
     if (entriesCount == 0) return;
-    final topPad = MediaQuery.paddingOf(context).top + 90;
-    const bottomPad = 60.0;
-    final usable = (screenHeight - topPad - bottomPad).clamp(120.0, 900.0);
+    final mediaPad = MediaQuery.paddingOf(context);
+    final topPad = mediaPad.top + 90;
+    final bottomPad = 60.0 + mediaPad.bottom;
+    final usable = (screenHeight - topPad - bottomPad).clamp(120.0, screenHeight);
     final fraction = ((dy - topPad) / usable).clamp(0.0, 1.0);
     final span = (entriesCount - 1).clamp(1, entriesCount);
     final targetRank = (1 + fraction * span).round().clamp(1, entriesCount);
@@ -178,7 +184,10 @@ class _RankingsScreenState extends State<RankingsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final screenHeight = MediaQuery.sizeOf(context).height;
+    final mq = MediaQuery.of(context);
+    final screenHeight = mq.size.height;
+    final topEdgeOffset = mq.padding.top + 116;
+    final bottomInset = mq.padding.bottom;
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -197,7 +206,9 @@ class _RankingsScreenState extends State<RankingsScreen> {
             children: [
               CustomScrollView(
                 controller: _scrollController,
-                physics: const BouncingScrollPhysics(),
+                physics: _sliderActive
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(),
                 slivers: [
                   MangrinSliverHeader(
                     searchController: _searchController,
@@ -256,28 +267,48 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         ),
                       ),
                     ),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
-                    sliver: SliverToBoxAdapter(
-                      child: MediaCollectionView(
-                        items: rest.map((e) => e.item).toList(),
-                        ranks: rest.map((e) => e.rank).toList(),
-                        layout: layout,
-                        gridColumns: widget.prefs?.gridColumns ?? 3,
-                        onTapItem: (item) => ContentDetailScreen.open(
-                          context,
-                          media: item,
-                          library: widget.library,
+                  if (entries.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: Text(
+                          'No matching rankings',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: colors.mutedInk,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        4,
+                        20,
+                        24 + bottomInset,
+                      ),
+                      sliver: SliverToBoxAdapter(
+                        child: MediaCollectionView(
+                          items: rest.map((e) => e.item).toList(),
+                          ranks: rest.map((e) => e.rank).toList(),
+                          layout: layout,
+                          gridColumns: widget.prefs?.gridColumns ?? 3,
+                          onTapItem: (item) => ContentDetailScreen.open(
+                            context,
+                            media: item,
+                            library: widget.library,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
               Positioned(
                 left: 0,
-                top: 120,
-                bottom: 40,
+                top: topEdgeOffset,
+                bottom: 40 + bottomInset,
                 width: 26,
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
@@ -291,8 +322,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
               ),
               Positioned(
                 right: 0,
-                top: 120,
-                bottom: 40,
+                top: topEdgeOffset,
+                bottom: 40 + bottomInset,
                 width: 26,
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
@@ -308,8 +339,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 Positioned(
                   right: _sliderOnRight ? 14 : null,
                   left: _sliderOnRight ? null : 14,
-                  top: MediaQuery.paddingOf(context).top + 90,
-                  bottom: 60,
+                  top: mq.padding.top + 90,
+                  bottom: 60 + bottomInset,
                   child: IgnorePointer(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -322,27 +353,21 @@ class _RankingsScreenState extends State<RankingsScreen> {
                           ),
                           const SizedBox(width: 10),
                         ],
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                '${_rankMilestoneLabel(_sliderRank)} • #$_sliderRank',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13,
-                                ),
-                              ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primary,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${_rankMilestoneLabel(_sliderRank)} • #$_sliderRank',
+                            style: TextStyle(
+                              color: colors.onPrimary,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
                             ),
                           ),
                         ),
@@ -420,20 +445,20 @@ class _Top3Card extends StatelessWidget {
     final colors = MangrinColors.of(context);
     return Align(
       alignment: Alignment.bottomCenter,
-      child: GestureDetector(
-        onTap: onTap,
+      child: MangrinPressScale(
+        pressedScale: 0.96,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(24),
-          child: Container(
+          child: SizedBox(
             width: width,
             height: height,
-            color: colors.surfaceElevated,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 MangrinNetworkImage(
                   url: item.coverUrl,
                   fit: BoxFit.cover,
+                  cacheWidth: (width * 3).round(),
                   fallbackColor: colors.surfaceElevated,
                 ),
                 Container(
@@ -462,8 +487,8 @@ class _Top3Card extends StatelessWidget {
                     ),
                     child: Text(
                       '#$rank',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: colors.onPrimary,
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
                       ),
@@ -485,6 +510,10 @@ class _Top3Card extends StatelessWidget {
                       height: 1.15,
                     ),
                   ),
+                ),
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(onTap: onTap),
                 ),
               ],
             ),

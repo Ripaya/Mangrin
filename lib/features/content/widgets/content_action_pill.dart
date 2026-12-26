@@ -164,46 +164,49 @@ class _ContentActionPillState extends State<ContentActionPill> {
           // Right 3 parts: solid opaque "Read" / "Continue" button in primary color
           Expanded(
             flex: 3,
-            child: Material(
-              color: colors.primary,
-              borderRadius: rightRadius,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: widget.loading ? null : widget.onReadTap,
+            child: Opacity(
+              opacity: widget.onReadTap == null && !widget.loading ? 0.52 : 1.0,
+              child: Material(
+                color: colors.primary,
                 borderRadius: rightRadius,
-                child: Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (widget.loading)
-                        const SizedBox(
-                          width: 17,
-                          height: 17,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: Colors.white,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: widget.loading ? null : widget.onReadTap,
+                  borderRadius: rightRadius,
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.loading)
+                          SizedBox(
+                            width: 17,
+                            height: 17,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: colors.onPrimary,
+                            ),
+                          )
+                        else
+                          Icon(
+                            Icons.menu_book_rounded,
+                            color: colors.onPrimary,
+                            size: 19,
                           ),
-                        )
-                      else
-                        const Icon(
-                          Icons.menu_book_rounded,
-                          color: Colors.white,
-                          size: 19,
-                        ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.onPrimary,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

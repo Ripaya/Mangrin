@@ -48,6 +48,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
   Timer? _timer;
   TrailerInfo? _trailer;
   bool _readyToShow = false;
+  bool _playerPlaying = false;
   bool _paused = false;
   String? _playedMediaId;
   MethodChannel? _trailerChannel;
@@ -107,6 +108,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
 
   @override
   void dispose() {
+    final wasPlaying = _playerPlaying && !_paused;
     WidgetsBinding.instance.removeObserver(this);
     trailerRouteObserver.unsubscribe(this);
     _subscribedRoute = null;
@@ -114,6 +116,11 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     _timer?.cancel();
     _sendPaused(true);
     _detachChannel();
+    if (wasPlaying) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.onPlayingChanged?.call(false);
+      });
+    }
     super.dispose();
   }
 
@@ -235,12 +242,30 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     _trailerChannel = null;
   }
 
+  void _notifyPlaying(bool playing) {
+    final cb = widget.onPlayingChanged;
+    if (cb == null) return;
+    if (_inBuildPhase) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) cb(playing);
+      });
+    } else {
+      cb(playing);
+    }
+  }
+
   void _bindChannel(int viewId) {
     _detachChannel();
     final channel = MethodChannel('manga.grin/trailer_$viewId');
     _trailerChannel = channel;
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'ended' && mounted) {
+      if (!mounted) return null;
+      if (call.method == 'playing') {
+        if (!_playerPlaying) {
+          setState(() => _playerPlaying = true);
+          if (!_paused) _notifyPlaying(true);
+        }
+      } else if (call.method == 'ended') {
         _handleTrailerEnded();
       }
       return null;
@@ -260,21 +285,23 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     if (_paused == paused) return;
     _paused = paused;
     _sendPaused(paused);
-    if (mounted && _readyToShow && !_inBuildPhase) {
+    if (mounted && _readyToShow && _playerPlaying && !_inBuildPhase) {
       setState(() {});
-      widget.onPlayingChanged?.call(!paused);
-    } else if (_readyToShow) {
-      widget.onPlayingChanged?.call(!paused);
+      _notifyPlaying(!paused);
+    } else if (_readyToShow && _playerPlaying) {
+      _notifyPlaying(!paused);
     }
   }
 
   void _clearTrailer({required bool notify}) {
     final hadTrailer = _readyToShow || _trailer != null;
+    final wasPlaying = _playerPlaying;
     _sendPaused(true);
     _detachChannel();
     _paused = false;
+    _playerPlaying = false;
     if (!hadTrailer) return;
-    if (notify) {
+    if (notify && !_inBuildPhase) {
       setState(() {
         _readyToShow = false;
         _trailer = null;
@@ -282,8 +309,9 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     } else {
       _readyToShow = false;
       _trailer = null;
+      if (notify && mounted) _scheduleEvaluate();
     }
-    widget.onPlayingChanged?.call(false);
+    if (wasPlaying) _notifyPlaying(false);
   }
 
   void _hideTrailer() => _clearTrailer(notify: true);
@@ -320,9 +348,15 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
     if (totalArea <= 0) return 0.0;
     final screen = _screenSize ?? MediaQuery.maybeSizeOf(context);
     if (screen == null || screen.isEmpty) return 1.0;
+    final pad = MediaQuery.maybePaddingOf(context) ?? EdgeInsets.zero;
     final rect = renderObject.localToGlobal(Offset.zero) & size;
-    final screenRect = Offset.zero & screen;
-    final overlap = rect.intersect(screenRect);
+    final visibleRect = Rect.fromLTRB(
+      pad.left,
+      pad.top,
+      math.max(pad.left, screen.width - pad.right),
+      math.max(pad.top, screen.height - pad.bottom),
+    );
+    final overlap = rect.intersect(visibleRect);
     final w = math.max(0.0, overlap.width);
     final h = math.max(0.0, overlap.height);
     return ((w * h) / totalArea).clamp(0.0, 1.0);
@@ -382,11 +416,11 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
       }
       _playedMediaId = expectedId;
       _paused = false;
+      _playerPlaying = false;
       setState(() {
         _trailer = found;
         _readyToShow = true;
       });
-      widget.onPlayingChanged?.call(true);
     });
   }
 
@@ -400,6 +434,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
         _tickerEnabled &&
         _routeIsCurrent &&
         _lifecycleActive;
+    final visible = _playerPlaying && !_paused;
     return SizedBox.expand(
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 400),
@@ -409,8 +444,8 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
             ? IgnorePointer(
                 key: ValueKey('trailer_${_trailer!.videoId}'),
                 child: AnimatedOpacity(
-                  opacity: _paused ? 0.0 : 1.0,
-                  duration: const Duration(milliseconds: 220),
+                  opacity: visible ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 280),
                   child: AndroidView(
                     viewType: 'manga.grin/trailer_view',
                     onPlatformViewCreated: _bindChannel,

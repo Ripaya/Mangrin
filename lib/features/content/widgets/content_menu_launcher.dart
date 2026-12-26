@@ -53,7 +53,11 @@ class ContentMenuLauncher {
     GlobalKey? anchorKey,
     VoidCallback? onDismissed,
   }) {
-    dismissActive();
+    // Synchronously remove any prior overlay before inserting a new one so
+    // rapid re-taps never leave two overlapping menus or race onClosed.
+    _activeEntry?.remove();
+    _activeEntry = null;
+    _activeDismiss = null;
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
     final hostContext = Navigator.of(context).context;
@@ -183,6 +187,10 @@ class _ExpandingCapsuleMenuOverlayState
   void initState() {
     super.initState();
     widget.closeNotifier.addListener(_onExternalClose);
+    if (widget.closeNotifier.closing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => widget.onClosed());
+      return;
+    }
     unawaited(_controller.forward());
   }
 
@@ -196,7 +204,11 @@ class _ExpandingCapsuleMenuOverlayState
   ]) async {
     if (_closing) return;
     _closing = true;
-    await _controller.reverse();
+    final disableAnim =
+        mounted ? MediaQuery.disableAnimationsOf(context) : true;
+    if (!disableAnim && _controller.value > 0) {
+      await _controller.reverse();
+    }
     widget.onClosed();
     if (afterOpen != null && widget.hostContext.mounted) {
       await afterOpen(widget.hostContext, widget.menu);
@@ -216,16 +228,31 @@ class _ExpandingCapsuleMenuOverlayState
     final mq = MediaQuery.of(context);
     final screenH = mq.size.height;
     final screenW = mq.size.width;
+    final minLeft = mq.padding.left + 14.0;
+    final maxLeft = (screenW - mq.padding.right - 220.0).clamp(minLeft, screenW);
     final anchor = widget.anchorRect;
     final openUpward = anchor == null || anchor.center.dy > screenH * 0.52;
-    final leftPos = ((anchor?.left ?? 20.0)).clamp(14.0, screenW - 220.0);
+    final leftPos = (anchor?.left ?? (mq.padding.left + 20.0)).clamp(
+      minLeft,
+      maxLeft,
+    );
 
+    final bottomMax = (screenH - mq.padding.top - 12.0).clamp(16.0, screenH);
     final bottomOffset = anchor != null
-        ? (screenH - anchor.top + 10).clamp(16.0, screenH - 120.0)
-        : (mq.padding.bottom + 82.0);
+        ? (screenH - anchor.top + 10).clamp(mq.padding.bottom + 12.0, bottomMax)
+        : (mq.padding.bottom + 82.0).clamp(16.0, bottomMax);
+    final topMin = mq.padding.top + 12.0;
+    final topMax = (screenH - mq.padding.bottom - 12.0).clamp(topMin, screenH);
     final topOffset = anchor != null
-        ? (anchor.bottom + 10).clamp(mq.padding.top + 12.0, screenH - 120.0)
-        : (mq.padding.top + 88.0);
+        ? (anchor.bottom + 10).clamp(topMin, topMax)
+        : (mq.padding.top + 88.0).clamp(topMin, topMax);
+    final maxMenuHeight = openUpward
+        ? (screenH - bottomOffset - mq.padding.top - 16.0).clamp(120.0, screenH)
+        : (screenH - topOffset - mq.padding.bottom - 16.0).clamp(120.0, screenH);
+    final maxMenuWidth = (screenW - leftPos - mq.padding.right - 16.0).clamp(
+      120.0,
+      screenW,
+    );
 
     return Material(
       type: MaterialType.transparency,
@@ -249,33 +276,39 @@ class _ExpandingCapsuleMenuOverlayState
             top: openUpward ? null : topOffset,
             bottom: openUpward ? bottomOffset : null,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: screenW - leftPos - 16),
-              child: ListenableBuilder(
-                listenable: Listenable.merge([
-                  widget.menu.library,
-                  ChapterDownloadService.shared,
-                ]),
-                builder: (context, _) {
-                  final specs = _buildSpecs(colors);
-                  final ordered = openUpward
-                      ? specs.reversed.toList()
-                      : specs;
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (var i = 0; i < ordered.length; i++) ...[
-                        _buildAnimatedCapsule(
-                          spec: ordered[i],
-                          index: openUpward ? (ordered.length - 1 - i) : i,
-                          total: ordered.length,
-                          openUpward: openUpward,
-                        ),
-                        if (i < ordered.length - 1) const SizedBox(height: 8),
+              constraints: BoxConstraints(
+                maxWidth: maxMenuWidth,
+                maxHeight: maxMenuHeight,
+              ),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    widget.menu.library,
+                    ChapterDownloadService.shared,
+                  ]),
+                  builder: (context, _) {
+                    final specs = _buildSpecs(colors);
+                    final ordered = openUpward
+                        ? specs.reversed.toList()
+                        : specs;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var i = 0; i < ordered.length; i++) ...[
+                          _buildAnimatedCapsule(
+                            spec: ordered[i],
+                            index: openUpward ? (ordered.length - 1 - i) : i,
+                            total: ordered.length,
+                            openUpward: openUpward,
+                          ),
+                          if (i < ordered.length - 1) const SizedBox(height: 8),
+                        ],
                       ],
-                    ],
-                  );
-                },
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -303,17 +336,35 @@ class _ExpandingCapsuleMenuOverlayState
     final offlineCount = countOfflineChapters(
       record?.downloadedChapterKeys ?? const {},
     );
-    final activeQueue = ChapterDownloadService.shared.queue
+    final activeQueueTasks = ChapterDownloadService.shared.queue
         .where(
           (t) =>
               t.mediaId == widget.menu.media.id &&
-              t.status != DownloadTaskStatus.completed,
+              (t.status == DownloadTaskStatus.queued ||
+                  t.status == DownloadTaskStatus.downloading),
         )
         .length;
+    final pausedQueueTasks = ChapterDownloadService.shared.queue
+        .where(
+          (t) =>
+              t.mediaId == widget.menu.media.id &&
+              t.status == DownloadTaskStatus.paused,
+        )
+        .length;
+    final failedQueueTasks = ChapterDownloadService.shared.queue
+        .where(
+          (t) =>
+              t.mediaId == widget.menu.media.id &&
+              t.status == DownloadTaskStatus.failed,
+        )
+        .length;
+    final totalBadge = activeQueueTasks + pausedQueueTasks + failedQueueTasks;
     final downloadsSubtitle = [
       if (offlineCount > 0) '$offlineCount offline',
-      if (activeQueue > 0) '$activeQueue queued',
-      if (offlineCount == 0 && activeQueue == 0) 'Offline & presets',
+      if (activeQueueTasks > 0) '$activeQueueTasks active',
+      if (pausedQueueTasks > 0) '$pausedQueueTasks paused',
+      if (failedQueueTasks > 0) '$failedQueueTasks failed',
+      if (offlineCount == 0 && totalBadge == 0) 'Offline & presets',
     ].join(' · ');
     final extrasCount = record?.customTags.length ?? 0;
     final extrasSubtitle = [
@@ -343,9 +394,9 @@ class _ExpandingCapsuleMenuOverlayState
         icon: Icons.download_rounded,
         label: 'Downloads',
         subtitle: downloadsSubtitle,
-        accent: activeQueue > 0 ? colors.primaryInk : colors.secondaryInk,
-        accentTint: activeQueue > 0 ? colors.primaryTint : colors.secondaryTint,
-        badgeCount: activeQueue,
+        accent: totalBadge > 0 ? colors.primaryInk : colors.secondaryInk,
+        accentTint: totalBadge > 0 ? colors.primaryTint : colors.secondaryTint,
+        badgeCount: totalBadge,
         open: ContentDownloadsSheet.show,
       ),
       _CapsuleEntrySpec(
@@ -399,8 +450,7 @@ class _ExpandingSectionCapsule extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final capsuleBg = isDark ? const Color(0xFF1D1C19) : Colors.white;
+    final capsuleBg = Theme.of(context).popupMenuTheme.color ?? colors.surfaceElevated;
     return Material(
       color: capsuleBg,
       elevation: 8,
@@ -468,10 +518,10 @@ class _ExpandingSectionCapsule extends StatelessWidget {
                   ),
                   child: Text(
                     '${spec.badgeCount}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: colors.onPrimary,
                     ),
                   ),
                 ),
@@ -512,7 +562,7 @@ Future<bool> showScanlatorLimitDialog(
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: colors.primary,
-            foregroundColor: Colors.white,
+            foregroundColor: colors.onPrimary,
           ),
           onPressed: () => Navigator.of(ctx).pop(true),
           child: const Text('Continue (switch)'),

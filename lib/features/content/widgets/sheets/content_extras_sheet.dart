@@ -35,6 +35,8 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
   late final TextEditingController _notesCtrl;
   final _newCategoryCtrl = TextEditingController();
   bool _saving = false;
+  String? _notice;
+  bool _noticeIsError = false;
 
   ContentMenuContext get _menu => widget.menu;
 
@@ -121,6 +123,8 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
         return ContentSheetShell(
           title: 'Extras',
           subtitle: _menu.media.title,
+          notice: _notice,
+          noticeIsError: _noticeIsError,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -233,7 +237,6 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
-                activeThumbColor: colors.primary,
                 title: const Text(
                   'Hide from Stack',
                   style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
@@ -259,7 +262,12 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                       await _menu.library.upsertControlState(
                         record.copyWith(clearPerSeriesReaderSettings: true),
                       );
-                      _snack('Reset reader settings to global default');
+                      if (mounted) {
+                        setState(() {
+                          _notice = 'Reset reader settings to global default';
+                          _noticeIsError = false;
+                        });
+                      }
                     },
                     child: const Text('Reset'),
                   ),
@@ -271,18 +279,27 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                   dense: true,
                   leading: Icon(
                     Icons.open_in_new_rounded,
-                    color: colors.primary,
+                    color: colors.primaryInk,
                   ),
                   title: const Text(
                     'Open on AniList',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  onTap: () {
+                  onTap: () async {
                     final uri = Uri.tryParse(_menu.media.siteUrl!);
-                    if (uri != null) {
-                      unawaited(
-                        launchUrl(uri, mode: LaunchMode.externalApplication),
+                    if (uri == null) return;
+                    try {
+                      await launchUrl(
+                        uri,
+                        mode: LaunchMode.externalApplication,
                       );
+                    } catch (_) {
+                      if (mounted) {
+                        setState(() {
+                          _notice = 'Could not open AniList link';
+                          _noticeIsError = true;
+                        });
+                      }
                     }
                   },
                 ),
@@ -293,14 +310,23 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                   onPressed: _saving ? null : _save,
                   style: FilledButton.styleFrom(
                     backgroundColor: colors.primary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: colors.onPrimary,
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(vertical: 13),
                   ),
-                  child: Text(
-                    record?.inStack == true ? 'Save & Sync' : 'Save Extras',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
+                  child: _saving
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: colors.mutedInk,
+                          ),
+                        )
+                      : Text(
+                          record?.inStack == true ? 'Save & Sync' : 'Save Extras',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
                 ),
               ),
             ],

@@ -60,16 +60,18 @@ class _MediaListRow extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         _metaLine(item),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: colors.tertiary,
+                          color: colors.mutedInk,
                         ),
                       ),
                     ],
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded, color: colors.tertiary),
+                Icon(Icons.chevron_right_rounded, color: colors.mutedInk),
               ],
             ),
           ),
@@ -97,88 +99,92 @@ class _MediaEditorialCard extends StatelessWidget {
         ? item.bannerUrl
         : item.coverUrl;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
-      child: Material(
-        color: colors.surfaceElevated,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            height: 164,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (bg != null && bg.isNotEmpty)
-                  MangrinNetworkImage(
-                    url: bg,
-                    fit: BoxFit.cover,
-                    cacheWidth: 720,
-                    fallbackColor: colors.surfaceElevated,
-                  ),
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black.withValues(alpha: 0.12),
-                        Colors.black.withValues(alpha: 0.85),
-                      ],
-                    ),
-                  ),
-                ),
-                if (rank != null)
-                  Positioned(
-                    top: 12,
-                    left: 12,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: colors.primary,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '#$rank',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 14,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _metaLine(item),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.82),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+    return MangrinPressScale(
+      pressedScale: 0.975,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: SizedBox(
+          height: 164,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              MangrinNetworkImage(
+                url: bg,
+                fit: BoxFit.cover,
+                cacheWidth: 720,
+                fallbackColor: colors.surfaceElevated,
+              ),
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.12),
+                      Colors.black.withValues(alpha: 0.85),
                     ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              if (rank != null)
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.primary,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '#$rank',
+                      style: TextStyle(
+                        color: colors.onPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 14,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _metaLine(item),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.82),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(onTap: onTap),
+              ),
+            ],
           ),
         ),
       ),
@@ -208,94 +214,91 @@ class _MediaGridTile extends StatelessWidget {
       pressedScale: 0.96,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(compact ? 14 : 20),
-        child: Material(
-          color: colors.surfaceElevated,
-          child: InkWell(
-            onTap: onTap,
-            child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (item.coverUrl != null && item.coverUrl!.isNotEmpty)
-                MangrinNetworkImage(
-                  url: item.coverUrl!,
-                  fit: BoxFit.cover,
-                  cacheWidth: compact ? 320 : 480,
-                  fallbackColor: colors.surfaceElevated,
-                ),
-              if (!coverOnly)
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.center,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.transparent,
-                        Colors.black.withValues(alpha: 0.88),
-                      ],
-                    ),
-                  ),
-                ),
-              if (rank != null)
-                Positioned(
-                  top: compact ? 6 : 8,
-                  left: compact ? 6 : 8,
-                  child: Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: compact ? 6 : 8,
-                      vertical: compact ? 2 : 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.primary,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '#$rank',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: compact ? 10 : 11.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ),
-              if (!coverOnly)
-                Positioned(
-                  left: compact ? 7 : 10,
-                  right: compact ? 7 : 10,
-                  bottom: compact ? 7 : 10,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: compact ? 1 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: compact ? 11.5 : 13,
-                          fontWeight: FontWeight.w800,
-                          height: 1.15,
-                        ),
-                      ),
-                      if (!compact) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          item.format.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: colors.secondary,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            MangrinNetworkImage(
+              url: item.coverUrl,
+              fit: BoxFit.cover,
+              cacheWidth: compact ? 320 : 480,
+              fallbackColor: colors.surfaceElevated,
+            ),
+            if (!coverOnly)
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.center,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.88),
                     ],
                   ),
                 ),
-              ],
+              ),
+            if (rank != null)
+              Positioned(
+                top: compact ? 6 : 8,
+                left: compact ? 6 : 8,
+                child: Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 6 : 8,
+                    vertical: compact ? 2 : 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.primary,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '#$rank',
+                    style: TextStyle(
+                      color: colors.onPrimary,
+                      fontSize: compact ? 10 : 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            if (!coverOnly)
+              Positioned(
+                left: compact ? 7 : 10,
+                right: compact ? 7 : 10,
+                bottom: compact ? 7 : 10,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      maxLines: compact ? 1 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: compact ? 11.5 : 13,
+                        fontWeight: FontWeight.w800,
+                        height: 1.15,
+                      ),
+                    ),
+                    if (!compact) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        item.format.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: colors.secondary,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(onTap: onTap),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -324,6 +327,8 @@ class _MiniBadge extends StatelessWidget {
       ),
       child: Text(
         label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.w800,
@@ -352,36 +357,31 @@ class _CoverBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final hasUrl = url != null && url!.isNotEmpty;
     final hasLocal = localPath != null && localPath!.trim().isNotEmpty;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: Container(
         width: width,
         height: height,
-        color: colors.background,
+        color: colors.surfaceControl,
         child: hasLocal
             ? Image.file(
                 File(localPath!),
                 fit: BoxFit.cover,
                 cacheWidth: (width * 3).round(),
-                errorBuilder: (_, _, _) => hasUrl
-                    ? MangrinNetworkImage(
-                        url: url!,
-                        fit: BoxFit.cover,
-                        cacheWidth: (width * 3).round(),
-                        fallbackColor: colors.background,
-                      )
-                    : const SizedBox.shrink(),
+                errorBuilder: (_, _, _) => MangrinNetworkImage(
+                  url: url,
+                  fit: BoxFit.cover,
+                  cacheWidth: (width * 3).round(),
+                  fallbackColor: colors.surfaceControl,
+                ),
               )
-            : hasUrl
-                ? MangrinNetworkImage(
-                    url: url!,
-                    fit: BoxFit.cover,
-                    cacheWidth: (width * 3).round(),
-                    fallbackColor: colors.background,
-                  )
-                : null,
+            : MangrinNetworkImage(
+                url: url,
+                fit: BoxFit.cover,
+                cacheWidth: (width * 3).round(),
+                fallbackColor: colors.surfaceControl,
+              ),
       ),
     );
   }

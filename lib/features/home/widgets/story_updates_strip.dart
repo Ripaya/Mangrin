@@ -51,10 +51,11 @@ class StoryUpdatesStrip extends StatelessWidget {
         else
           SizedBox(
             height: (104 * MediaQuery.textScalerOf(context).scale(1.0))
-                .clamp(104.0, 140.0),
+                    .clamp(104.0, 140.0) +
+                6,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
               itemCount: bundles.length,
               separatorBuilder: (_, _) => const SizedBox(width: 12),
               itemBuilder: (context, index) {
@@ -135,6 +136,7 @@ class StoryUpdatesStrip extends StatelessWidget {
                                           ? MangrinNetworkImage(
                                               url: media.coverUrl,
                                               fit: BoxFit.cover,
+                                              cacheWidth: 210,
                                               fallbackColor:
                                                   colors.surfaceElevated,
                                             )
@@ -166,7 +168,10 @@ class StoryUpdatesStrip extends StatelessWidget {
                                     height: 14,
                                     decoration: BoxDecoration(
                                       color: hasNews
-                                          ? colors.secondary
+                                          ? (Theme.of(context).brightness ==
+                                                    Brightness.dark
+                                                ? colors.secondary
+                                                : const Color(0xFF8EA11A))
                                           : colors.primary,
                                       shape: BoxShape.circle,
                                       border: Border.all(
@@ -223,16 +228,14 @@ class _StoryEmptyPrompt extends StatelessWidget {
         decoration: BoxDecoration(
           color: colors.surfaceElevated,
           borderRadius: BorderRadius.circular(22),
-          border: Border.all(
-            color: colors.tertiary.withValues(alpha: 0.22),
-          ),
+          border: Border.all(color: colors.borderSubtle),
         ),
         child: Text(
           message,
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
-            color: colors.tertiary,
+            color: colors.mutedInk,
           ),
         ),
       ),

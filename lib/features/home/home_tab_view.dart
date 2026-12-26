@@ -49,6 +49,7 @@ class HomeTabView extends StatefulWidget {
 
 class _HomeTabViewState extends State<HomeTabView> {
   late final HeaderSearchController _searchController;
+  final ScrollController _scrollController = ScrollController();
   Timer? _searchDebounce;
 
   bool _loading = true;
@@ -61,6 +62,7 @@ class _HomeTabViewState extends State<HomeTabView> {
   List<MediaItem> _newItems = const [];
   List<NewsItem> _newsFeed = const [];
   int _refreshCycle = 0;
+  int _loadGeneration = 0;
   final UpdateEventsService _updateEvents = UpdateEventsService.shared;
 
   void _collectMetadataDiffs(List<MediaItem> fetchedItems) {
@@ -168,6 +170,7 @@ class _HomeTabViewState extends State<HomeTabView> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.removeListener(_onSearchStateChanged);
+    _scrollController.dispose();
     if (widget.externalSearchController == null) {
       _searchController.dispose();
     }
@@ -208,6 +211,15 @@ class _HomeTabViewState extends State<HomeTabView> {
     final signature = _searchSignature();
     if (signature == _scheduledSearchSignature) return;
     _scheduledSearchSignature = signature;
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      unawaited(
+        _scrollController.animateTo(
+          0,
+          duration: MangrinSpecs.fastAnim,
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
     _searchDebounce?.cancel();
     _searchGeneration++;
     if (!_searching) {
@@ -376,13 +388,13 @@ class _HomeTabViewState extends State<HomeTabView> {
         );
     final cachedNews = widget.newsRepository.cachedItems;
 
-    if (mounted &&
-        (cachedTrending != null ||
-            cachedTop50 != null ||
-            cachedFamous != null ||
-            cachedBest != null ||
-            cachedNew != null ||
-            cachedNews != null)) {
+    final hasCachedMedia =
+        cachedTrending != null ||
+        cachedTop50 != null ||
+        cachedFamous != null ||
+        cachedBest != null ||
+        cachedNew != null;
+    if (mounted && (hasCachedMedia || cachedNews != null)) {
       setState(() {
         if (cachedTrending != null) {
           final copy = [...cachedTrending]..shuffle(math.Random());
@@ -393,7 +405,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         if (cachedBest != null) _best = cachedBest;
         if (cachedNew != null) _newItems = cachedNew;
         if (cachedNews != null) _newsFeed = cachedNews;
-        _loading = false;
+        if (hasCachedMedia) _loading = false;
       });
     }
 
@@ -401,13 +413,12 @@ class _HomeTabViewState extends State<HomeTabView> {
     await _loadHomeData(forceRefresh: false);
   }
 
-  bool get _hasHomeContent =>
+  bool get _hasMediaContent =>
       _carouselItems.isNotEmpty ||
       _top50.isNotEmpty ||
       _famous.isNotEmpty ||
       _best.isNotEmpty ||
-      _newItems.isNotEmpty ||
-      _newsFeed.isNotEmpty;
+      _newItems.isNotEmpty;
 
   String _formatLoadError(Object? error) {
     final raw = error
@@ -427,7 +438,8 @@ class _HomeTabViewState extends State<HomeTabView> {
 
   Future<void> _loadHomeData({bool forceRefresh = false}) async {
     if (!mounted) return;
-    if (!_hasHomeContent) {
+    final loadGen = ++_loadGeneration;
+    if (!_hasMediaContent) {
       setState(() {
         _loading = true;
         _error = null;
@@ -456,7 +468,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         .fetchNews(forceRefresh: forceRefresh)
         .catchError((_) => _newsFeed);
     final wave1 = await Future.wait([topFuture, newsFuture]);
-    if (!mounted) return;
+    if (!mounted || loadGen != _loadGeneration) return;
 
     final top50 = wave1[0] as List<MediaItem>;
     final newsFeed = wave1[1] as List<NewsItem>;
@@ -466,11 +478,10 @@ class _HomeTabViewState extends State<HomeTabView> {
     }
 
     final wasNewsEmpty = _newsFeed.isEmpty;
-    final hasContent =
-        top50.isNotEmpty || newsFeed.isNotEmpty || _hasHomeContent;
-    final loadError = hasContent ? null : _formatLoadError(topError);
+    final hasMedia = top50.isNotEmpty || _hasMediaContent;
+    final loadError = hasMedia ? null : _formatLoadError(topError);
     setState(() {
-      if (trending.isNotEmpty) {
+      if (trending.isNotEmpty && (_carouselItems.isEmpty || forceRefresh)) {
         _carouselItems = trending.take(8).toList();
       }
       if (top50.isNotEmpty) {
@@ -479,12 +490,12 @@ class _HomeTabViewState extends State<HomeTabView> {
       if (newsFeed.isNotEmpty) {
         _newsFeed = newsFeed;
       }
-      if (top50.isNotEmpty) {
-        _collectMetadataDiffs(top50);
-      }
       _loading = false;
       _error = loadError;
     });
+    if (top50.isNotEmpty) {
+      _collectMetadataDiffs(top50);
+    }
     if (loadError != null) return;
     _dispatchMatchingNewsNotifications(
       _newsFeed,
@@ -519,13 +530,13 @@ class _HomeTabViewState extends State<HomeTabView> {
           .catchError((_) => _newItems),
     ]);
 
-    if (!mounted) return;
+    if (!mounted || loadGen != _loadGeneration) return;
     setState(() {
       _famous = wave2[0];
       _best = wave2[1];
       _newItems = wave2[2];
-      _collectMetadataDiffs([..._famous, ..._best, ..._newItems]);
     });
+    _collectMetadataDiffs([..._famous, ..._best, ..._newItems]);
   }
 
   @override
@@ -545,11 +556,13 @@ class _HomeTabViewState extends State<HomeTabView> {
         final gridColumns = widget.prefs?.gridColumns ?? 3;
         final enableNews = widget.prefs?.enableMalNews ?? true;
         final expireUpdates = widget.prefs?.autoExpireUpdates ?? true;
+        final navBottomPad = 96 + MediaQuery.paddingOf(context).bottom;
 
         return RefreshIndicator(
           color: colors.primary,
           onRefresh: () => _loadHomeData(forceRefresh: true),
           child: CustomScrollView(
+            controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(
               parent: BouncingScrollPhysics(),
             ),
@@ -562,38 +575,49 @@ class _HomeTabViewState extends State<HomeTabView> {
                 if (_searching || (!_searchCompleted && _searchResults.isEmpty))
                   SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(
-                      child: CircularProgressIndicator(color: colors.primary),
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: navBottomPad),
+                      child: Center(
+                        child: CircularProgressIndicator(color: colors.primary),
+                      ),
                     ),
                   )
                 else if (_searchResults.isEmpty)
                   SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.search_off_rounded,
-                            size: 44,
-                            color: colors.tertiary.withValues(alpha: 0.65),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            'No matching titles',
-                            style: TextStyle(
-                              color: colors.onBackground,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: navBottomPad),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.search_off_rounded,
+                              size: 44,
+                              color: colors.mutedInk,
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 12),
+                            Text(
+                              'No matching titles',
+                              style: TextStyle(
+                                color: colors.onBackground,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   )
                 else
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 112),
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      12,
+                      20,
+                      navBottomPad,
+                    ),
                     sliver: SliverToBoxAdapter(
                       child: MediaCollectionView(
                         items: _searchResults,
@@ -607,39 +631,39 @@ class _HomeTabViewState extends State<HomeTabView> {
                       ),
                     ),
                   )
-              else if (_loading && _carouselItems.isEmpty)
+              else if (_loading && !_hasMediaContent)
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: Center(
-                    child: CircularProgressIndicator(color: colors.primary),
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: navBottomPad),
+                    child: Center(
+                      child: CircularProgressIndicator(color: colors.primary),
+                    ),
                   ),
                 )
-              else if (_error != null && _carouselItems.isEmpty)
+              else if (_error != null && !_hasMediaContent)
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(24, 24, 24, navBottomPad),
+                    child: Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
                             Icons.cloud_off_rounded,
                             size: 36,
-                            color: colors.tertiary,
+                            color: colors.mutedInk,
                           ),
                           const SizedBox(height: 12),
                           Text(
                             _error!,
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: colors.tertiary),
+                            style: TextStyle(color: colors.mutedInk),
                           ),
                           const SizedBox(height: 14),
                           FilledButton(
                             onPressed: () => _loadHomeData(forceRefresh: true),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: colors.primary,
-                            ),
                             child: const Text('Retry'),
                           ),
                         ],
@@ -668,37 +692,47 @@ class _HomeTabViewState extends State<HomeTabView> {
                         prefs: widget.prefs,
                       ),
                     ),
-                    const SizedBox(height: 22),
-                    RankingsStrip(
-                      top50: _top50,
-                      library: widget.library,
-                      prefs: widget.prefs,
+                    if (_top50.isNotEmpty) ...[
+                      const SizedBox(height: 22),
+                      RankingsStrip(
+                        top50: _top50,
+                        library: widget.library,
+                        prefs: widget.prefs,
+                      ),
+                    ],
+                    if (_famous.isNotEmpty) ...[
+                      const SizedBox(height: 24),
+                      ExpandableMediaSection(
+                        title: 'Famous',
+                        items: _famous,
+                        library: widget.library,
+                        layout: layout,
+                        gridColumns: gridColumns,
+                      ),
+                    ],
+                    if (_best.isNotEmpty) ...[
+                      const SizedBox(height: 18),
+                      ExpandableMediaSection(
+                        title: 'Best',
+                        items: _best,
+                        library: widget.library,
+                        layout: layout,
+                        gridColumns: gridColumns,
+                      ),
+                    ],
+                    if (_newItems.isNotEmpty) ...[
+                      const SizedBox(height: 18),
+                      ExpandableMediaSection(
+                        title: 'New',
+                        items: _newItems,
+                        library: widget.library,
+                        layout: layout,
+                        gridColumns: gridColumns,
+                      ),
+                    ],
+                    SizedBox(
+                      height: 96 + MediaQuery.paddingOf(context).bottom,
                     ),
-                    const SizedBox(height: 24),
-                    ExpandableMediaSection(
-                      title: 'Famous',
-                      items: _famous,
-                      library: widget.library,
-                      layout: layout,
-                      gridColumns: gridColumns,
-                    ),
-                    const SizedBox(height: 18),
-                    ExpandableMediaSection(
-                      title: 'Best',
-                      items: _best,
-                      library: widget.library,
-                      layout: layout,
-                      gridColumns: gridColumns,
-                    ),
-                    const SizedBox(height: 18),
-                    ExpandableMediaSection(
-                      title: 'New',
-                      items: _newItems,
-                      library: widget.library,
-                      layout: layout,
-                      gridColumns: gridColumns,
-                    ),
-                    const SizedBox(height: 112),
                   ]),
                 ),
             ],

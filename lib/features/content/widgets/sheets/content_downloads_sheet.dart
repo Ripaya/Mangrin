@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../core/utils/chapter_utils.dart';
-import '../../../../core/utils/mangrin_snackbar.dart';
 import '../../../../core/utils/network_error_utils.dart';
 import '../../../../data/services/chapter_download_service.dart';
 import '../../../../data/services/mahomi_service.dart';
@@ -33,8 +32,10 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
   final ChapterDownloadService _downloads = ChapterDownloadService.shared;
   CachedStackChapters? _cached;
   int? _diskCount;
-  int _lastDlSig = -1;
+  String _lastDlSig = '';
   bool _loadingPreset = false;
+  String? _notice;
+  bool _noticeIsError = false;
 
   ContentMenuContext get _menu => widget.menu;
 
@@ -75,7 +76,10 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
 
   void _snack(String msg, {bool isError = false}) {
     if (!mounted) return;
-    showMangrinSnackBar(context, msg, isError: isError);
+    setState(() {
+      _notice = msg;
+      _noticeIsError = isError;
+    });
   }
 
   Future<void> _downloadPreset(int? nextCount) async {
@@ -192,8 +196,9 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
       builder: (context, _) {
         final record = _menu.library.stateFor(_menu.media.id);
         final dlKeys = record?.downloadedChapterKeys ?? const <String>{};
-        if (dlKeys.length != _lastDlSig) {
-          _lastDlSig = dlKeys.length;
+        final sig = (dlKeys.toList()..sort()).join('|');
+        if (sig != _lastDlSig) {
+          _lastDlSig = sig;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) unawaited(_refreshDiskCount());
           });
@@ -210,6 +215,16 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                   t.status != DownloadTaskStatus.completed,
             )
             .toList();
+        final activeForTitle = queueForTitle
+            .where(
+              (t) =>
+                  t.status == DownloadTaskStatus.queued ||
+                  t.status == DownloadTaskStatus.downloading,
+            )
+            .length;
+        final pausedForTitle = queueForTitle
+            .where((t) => t.status == DownloadTaskStatus.paused)
+            .length;
         final failedForTitle = queueForTitle
             .where((t) => t.status == DownloadTaskStatus.failed)
             .toList();
@@ -223,6 +238,8 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
           subtitle: total > 0
               ? '$downloadedCount / $total offline'
               : '$downloadedCount offline',
+          notice: _notice,
+          noticeIsError: _noticeIsError,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -233,8 +250,8 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                       queueForTitle.isEmpty
                           ? 'Saved on device · used offline first'
                           : [
-                              if (queueForTitle.length > failedForTitle.length)
-                                '${queueForTitle.length - failedForTitle.length} queued',
+                              if (activeForTitle > 0) '$activeForTitle active',
+                              if (pausedForTitle > 0) '$pausedForTitle paused',
                               if (failedForTitle.isNotEmpty)
                                 '${failedForTitle.length} failed',
                             ].join(' • '),
@@ -242,7 +259,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: failedForTitle.isNotEmpty
-                            ? colors.primary
+                            ? colors.primaryInk
                             : colors.mutedInk,
                       ),
                     ),
@@ -267,34 +284,43 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                 const LinearProgressIndicator(),
               ],
               const SizedBox(height: 8),
-              GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 2,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 3.1,
+              Row(
                 children: [
-                  _PresetPill(
-                    label: 'Next 5',
-                    icon: Icons.filter_5_rounded,
-                    onTap: _loadingPreset ? null : () => _downloadPreset(5),
+                  Expanded(
+                    child: _PresetPill(
+                      label: 'Next 5',
+                      icon: Icons.filter_5_rounded,
+                      onTap: _loadingPreset ? null : () => _downloadPreset(5),
+                    ),
                   ),
-                  _PresetPill(
-                    label: 'Next 15',
-                    icon: Icons.download_rounded,
-                    onTap: _loadingPreset ? null : () => _downloadPreset(15),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _PresetPill(
+                      label: 'Next 15',
+                      icon: Icons.download_rounded,
+                      onTap: _loadingPreset ? null : () => _downloadPreset(15),
+                    ),
                   ),
-                  _PresetPill(
-                    label: 'Next 20',
-                    icon: Icons.downloading_rounded,
-                    onTap: _loadingPreset ? null : () => _downloadPreset(20),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _PresetPill(
+                      label: 'Next 20',
+                      icon: Icons.downloading_rounded,
+                      onTap: _loadingPreset ? null : () => _downloadPreset(20),
+                    ),
                   ),
-                  _PresetPill(
-                    label: 'All Unread',
-                    icon: Icons.library_add_check_rounded,
-                    highlight: true,
-                    onTap: _loadingPreset ? null : () => _downloadPreset(null),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _PresetPill(
+                      label: 'All Unread',
+                      icon: Icons.library_add_check_rounded,
+                      highlight: true,
+                      onTap: _loadingPreset ? null : () => _downloadPreset(null),
+                    ),
                   ),
                 ],
               ),
@@ -324,7 +350,11 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                             : Icons.pause_rounded,
                         size: 18,
                       ),
-                      label: Text(showResume ? 'Resume' : 'Pause All'),
+                      label: Text(
+                        showResume ? 'Resume' : 'Pause All',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -334,11 +364,15 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                           ? null
                           : _deleteAll,
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: colors.primary,
+                        foregroundColor: colors.primaryInk,
                         shape: const StadiumBorder(),
                       ),
                       icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      label: const Text('Delete All'),
+                      label: const Text(
+                        'Delete All',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ],
@@ -353,11 +387,15 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                       prefs: _menu.prefs,
                     ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: colors.primary,
+                      foregroundColor: colors.primaryInk,
                       shape: const StadiumBorder(),
                     ),
                     icon: const Icon(Icons.refresh_rounded, size: 18),
-                    label: Text('Retry ${failedForTitle.length} Failed'),
+                    label: Text(
+                      'Retry ${failedForTitle.length} Failed',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               ],
@@ -421,7 +459,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                                     icon: Icon(
                                       Icons.refresh_rounded,
                                       size: 16,
-                                      color: colors.primary,
+                                      color: colors.primaryInk,
                                     ),
                                     onPressed: () => _downloads.retryTask(
                                       task.mediaId,
@@ -457,7 +495,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                               style: TextStyle(
                                 fontSize: 11,
                                 color: task.status == DownloadTaskStatus.failed
-                                    ? colors.primary
+                                    ? colors.primaryInk
                                     : colors.mutedInk,
                               ),
                             ),
@@ -466,7 +504,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                               value: progressValue,
                               color: task.status == DownloadTaskStatus.failed
                                   ? colors.primary
-                                  : colors.secondary,
+                                  : colors.secondaryInk,
                               minHeight: 3,
                             ),
                           ],
@@ -475,6 +513,18 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
                     },
                   ),
                 ],
+                if (queueForTitle.length > 6)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '+${queueForTitle.length - 6} more in Queue',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: colors.mutedInk,
+                      ),
+                    ),
+                  ),
               ],
             ],
           ),
@@ -502,32 +552,38 @@ class _PresetPill extends StatelessWidget {
     final colors = MangrinColors.of(context);
     final bg = highlight ? colors.secondary : colors.surfaceElevated;
     final fg = highlight ? colors.onSecondary : colors.onBackground;
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
+    return Opacity(
+      opacity: onTap == null ? 0.5 : 1.0,
+      child: Material(
+        color: bg,
         borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 17, color: fg),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: fg,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 46),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 17, color: fg),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

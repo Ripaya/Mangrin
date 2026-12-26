@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -60,66 +59,69 @@ class PosterAndCoverHero extends StatelessWidget {
                       ],
                     ).createShader(rect),
                     blendMode: BlendMode.dstIn,
-                    child: hasBanner
-                        ? MangrinNetworkImage(
-                            url: media.bannerUrl,
-                            fit: BoxFit.cover,
-                            fallbackColor: dominantColor,
-                          )
-                        : DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  dominantColor,
-                                  Color.lerp(
-                                        dominantColor,
-                                        colors.background,
-                                        0.45,
-                                      ) ??
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        hasBanner
+                            ? MangrinNetworkImage(
+                                url: media.bannerUrl,
+                                fit: BoxFit.cover,
+                                fallbackColor: dominantColor,
+                              )
+                            : DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
                                       dominantColor,
-                                ],
+                                      Color.lerp(
+                                            dominantColor,
+                                            colors.background,
+                                            0.45,
+                                          ) ??
+                                          dominantColor,
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                  ),
-                  Builder(
-                    builder: (context) {
-                      final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-                      if (prefs == null) {
-                        return TrailerBannerOverlay(
-                          media: media,
-                          enabled: trailerEnabled,
-                        );
-                      }
-                      return ListenableBuilder(
-                        listenable: prefs,
-                        builder: (context, _) => TrailerBannerOverlay(
-                          media: media,
-                          enabled: trailerEnabled && prefs.showTrailers,
+                        Builder(
+                          builder: (context) {
+                            final prefs =
+                                MangrinShellScope.maybeOf(context)?.prefs;
+                            if (prefs == null) {
+                              return TrailerBannerOverlay(
+                                media: media,
+                                enabled: trailerEnabled,
+                              );
+                            }
+                            return ListenableBuilder(
+                              listenable: prefs,
+                              builder: (context, _) => TrailerBannerOverlay(
+                                media: media,
+                                enabled: trailerEnabled && prefs.showTrailers,
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
+                      ],
+                    ),
                   ),
                   Positioned(
-                    left: -30,
-                    right: -30,
-                    bottom: -16,
-                    height: 110,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 88,
                     child: IgnorePointer(
-                      child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 24),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                dominantColor.withValues(alpha: 0.22),
-                                colors.background.withValues(alpha: 0.0),
-                              ],
-                            ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              dominantColor.withValues(alpha: 0.0),
+                              colors.background.withValues(alpha: 0.72),
+                            ],
                           ),
                         ),
                       ),
@@ -202,14 +204,16 @@ class OpaqueBackButton extends StatelessWidget {
     final colors = MangrinColors.of(context);
     return Material(
       color: colors.background,
-      shape: const CircleBorder(),
+      shape: CircleBorder(
+        side: BorderSide(color: colors.borderSubtle, width: 0.8),
+      ),
       elevation: 2,
       child: InkWell(
         onTap: onTap,
         customBorder: const CircleBorder(),
         child: SizedBox(
-          width: 42,
-          height: 42,
+          width: MangrinSpecs.circleButtonSize,
+          height: MangrinSpecs.circleButtonSize,
           child: Icon(
             Icons.arrow_back_rounded,
             size: 20,
@@ -228,11 +232,13 @@ class ContentMorphHeader extends StatelessWidget {
     required this.title,
     required this.topPad,
     required this.onBack,
+    this.active = true,
   });
 
   final String title;
   final double topPad;
   final VoidCallback onBack;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
@@ -251,39 +257,45 @@ class ContentMorphHeader extends StatelessWidget {
         curveRadius: curveRadius,
       ),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(16, topPad + 10, 20, curveRadius + 10),
-        child: Row(
-          children: [
-            OpaqueBackButton(onTap: onBack),
-            const SizedBox(width: 12),
-            Expanded(
-              child: SlidingMarqueeTitle(
-                title: title,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: headerFg,
-                ),
+        padding: EdgeInsets.fromLTRB(
+          16 + MangrinSpecs.circleButtonSize + 12,
+          topPad + 10,
+          20,
+          curveRadius + 10,
+        ),
+        child: SizedBox(
+          height: MangrinSpecs.circleButtonSize,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: SlidingMarqueeTitle(
+              title: title,
+              active: active,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: headerFg,
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Slides long titles across 4 times on initial display, or 3 times on tap,
+/// Slides long titles across 4 times once visible, or 3 times on tap,
 /// then settles back to normal truncated start view.
 class SlidingMarqueeTitle extends StatefulWidget {
   const SlidingMarqueeTitle({
     super.key,
     required this.title,
     required this.style,
+    this.active = true,
   });
 
   final String title;
   final TextStyle style;
+  final bool active;
 
   @override
   State<SlidingMarqueeTitle> createState() => _SlidingMarqueeTitleState();
@@ -292,11 +304,33 @@ class SlidingMarqueeTitle extends StatefulWidget {
 class _SlidingMarqueeTitleState extends State<SlidingMarqueeTitle> {
   final ScrollController _scrollController = ScrollController();
   bool _animating = false;
+  bool _hasPlayed = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _playCycles(4));
+    if (widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartInitial());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SlidingMarqueeTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.title != widget.title) {
+      _hasPlayed = false;
+      if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    }
+    if (widget.active && !_hasPlayed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartInitial());
+    }
+  }
+
+  void _maybeStartInitial() {
+    if (!mounted || !widget.active || _hasPlayed) return;
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _hasPlayed = true;
+    _playCycles(4);
   }
 
   @override
@@ -307,6 +341,7 @@ class _SlidingMarqueeTitleState extends State<SlidingMarqueeTitle> {
 
   Future<void> _playCycles(int cycles) async {
     if (_animating || !mounted || !_scrollController.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) return;
     final maxExtent = _scrollController.position.maxScrollExtent;
     if (maxExtent <= 4) return;
 
@@ -340,15 +375,25 @@ class _SlidingMarqueeTitleState extends State<SlidingMarqueeTitle> {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () => _playCycles(3),
-      child: SingleChildScrollView(
-        controller: _scrollController,
-        scrollDirection: Axis.horizontal,
-        physics: const NeverScrollableScrollPhysics(),
-        child: Text(
-          widget.title,
-          maxLines: 1,
-          softWrap: false,
-          style: widget.style,
+      child: ShaderMask(
+        shaderCallback: (bounds) => const LinearGradient(
+          colors: [Colors.white, Colors.white, Colors.transparent],
+          stops: [0.0, 0.92, 1.0],
+        ).createShader(bounds),
+        blendMode: BlendMode.dstIn,
+        child: SingleChildScrollView(
+          controller: _scrollController,
+          scrollDirection: Axis.horizontal,
+          physics: const NeverScrollableScrollPhysics(),
+          child: Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Text(
+              widget.title,
+              maxLines: 1,
+              softWrap: false,
+              style: widget.style,
+            ),
+          ),
         ),
       ),
     );
@@ -374,12 +419,8 @@ class BadgeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final child = Container(
+    final inner = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(18),
-      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -387,22 +428,32 @@ class BadgeChip extends StatelessWidget {
             Icon(icon, size: 13, color: fg),
             const SizedBox(width: 5),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: fg,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
             ),
           ),
         ],
       ),
     );
-    if (onTap == null) return child;
-    return InkWell(
-      onTap: onTap,
+    return Material(
+      color: bg,
       borderRadius: BorderRadius.circular(18),
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? inner
+          : InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(18),
+              child: inner,
+            ),
     );
   }
 }
@@ -436,7 +487,7 @@ class StatBox extends StatelessWidget {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: colors.tertiary,
+              color: colors.mutedInk,
             ),
           ),
           const SizedBox(height: 4),

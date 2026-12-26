@@ -72,6 +72,7 @@ class _ExpandableMediaSectionState extends State<ExpandableMediaSection> {
           ),
           const SizedBox(height: 10),
           AnimatedSize(
+            alignment: Alignment.topCenter,
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
             child: MediaCollectionView(
@@ -106,7 +107,7 @@ class _ExpandableMediaSectionState extends State<ExpandableMediaSection> {
                         _expanded ? 'Show less' : 'Show more',
                         key: ValueKey(_expanded),
                         style: TextStyle(
-                          color: colors.primary,
+                          color: colors.primaryInk,
                           fontWeight: FontWeight.w800,
                           fontSize: 13,
                         ),
@@ -120,7 +121,7 @@ class _ExpandableMediaSectionState extends State<ExpandableMediaSection> {
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
                         size: 18,
-                        color: colors.primary,
+                        color: colors.primaryInk,
                       ),
                     ),
                   ],

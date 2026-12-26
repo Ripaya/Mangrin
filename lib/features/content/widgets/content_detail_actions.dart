@@ -74,9 +74,11 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
   Future<bool> _tryOpenOfflineDownloads({
     required bool openReaderDirectly,
   }) async {
+    final currentMedia =
+        widget.library.stateFor(widget.media.id)?.media ?? widget.media;
     final offline = await ChapterDownloadService.shared.listDownloadedEpisodes(
-      widget.media.id,
-      title: widget.media.title,
+      currentMedia.id,
+      title: currentMedia.title,
     );
     if (offline.isEmpty || !mounted) return false;
     final scope = MangrinShellScope.maybeOf(context);
@@ -220,6 +222,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
               itemType: ItemType.manga,
             );
             _navigatingToChapters = true;
+            var continueWithNextScanlator = false;
             final ctrl = ReadingSessionLauncher.buildController(
               media: state?.media ?? widget.media,
               source: source,
@@ -259,14 +262,10 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
                   );
                 }
                 if (mounted) {
-                  _navigatingToChapters = false;
+                  continueWithNextScanlator = true;
                   if (Navigator.of(context).canPop()) {
                     Navigator.of(context).pop();
                   }
-                  await _triggerLoadChapters(
-                    openReaderDirectly: true,
-                    overrideStickToScanlator: false,
-                  );
                 }
               },
             );
@@ -281,6 +280,12 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
                 _navigatingToChapters = false;
                 _syncCachedFromShared();
               }
+            }
+            if (continueWithNextScanlator && mounted) {
+              await _triggerLoadChapters(
+                openReaderDirectly: true,
+                overrideStickToScanlator: false,
+              );
             }
             return;
           }
@@ -460,6 +465,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
           chapters,
           title: confirmedMedia.title,
         );
+        var continueWithNextScanlator = false;
         final ctrl = ReadingSessionLauncher.buildController(
           media: confirmedMedia,
           source: matchedSource,
@@ -505,14 +511,10 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
               );
             }
             if (mounted) {
-              _navigatingToChapters = false;
+              continueWithNextScanlator = true;
               if (Navigator.of(context).canPop()) {
                 Navigator.of(context).pop();
               }
-              await _triggerLoadChapters(
-                openReaderDirectly: true,
-                overrideStickToScanlator: false,
-              );
             }
           },
         );
@@ -527,6 +529,12 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
             _navigatingToChapters = false;
             _syncCachedFromShared();
           }
+        }
+        if (continueWithNextScanlator && mounted) {
+          await _triggerLoadChapters(
+            openReaderDirectly: true,
+            overrideStickToScanlator: false,
+          );
         }
       } else {
         try {
@@ -629,6 +637,9 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
       if (prevSourceId != null &&
           overrideSourceId == null &&
           !clearManualMatch) {
+        _pullUpProgress.value = 0.0;
+        _navigatingToChapters = false;
+        _rebuild(() => _fetchingChapters = false);
         final allowSwitch = await showSourceSwitchConsentDialog(
           context,
           currentSourceName: MahomiService.shared.sourceDisplayName(
@@ -637,18 +648,10 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
           reason: mahomiErrorMessage(e),
         );
         if (allowSwitch && mounted) {
-          _pullUpProgress.value = 0.0;
-          _navigatingToChapters = false;
-          _rebuild(() => _fetchingChapters = false);
           await _openManualMatchPicker(openReaderDirectly: openReaderDirectly);
           return;
         }
-        _pullUpProgress.value = 0.0;
-        _navigatingToChapters = false;
-        _rebuild(() {
-          _fetchingChapters = false;
-          _chaptersError = true;
-        });
+        _rebuild(() => _chaptersError = true);
         if (!mounted) return;
         showMangrinSnackBar(context, mahomiErrorMessage(e), isError: true);
         return;

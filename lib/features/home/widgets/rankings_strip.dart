@@ -51,7 +51,7 @@ class RankingsStrip extends StatelessWidget {
           height: 222,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             itemCount: top10.length + 1,
             itemBuilder: (context, index) {
               if (index == top10.length) {
@@ -60,10 +60,9 @@ class RankingsStrip extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: Material(
                       color: colors.surfaceElevated,
+                      clipBehavior: Clip.antiAlias,
                       shape: CircleBorder(
-                        side: BorderSide(
-                          color: colors.tertiary.withValues(alpha: 0.25),
-                        ),
+                        side: BorderSide(color: colors.borderSubtle),
                       ),
                       child: InkWell(
                         onTap: () => RankingsScreen.open(
@@ -78,7 +77,7 @@ class RankingsStrip extends StatelessWidget {
                           height: 54,
                           child: Icon(
                             Icons.arrow_forward_rounded,
-                            color: colors.primary,
+                            color: colors.primaryInk,
                             size: 26,
                           ),
                         ),
@@ -90,6 +89,9 @@ class RankingsStrip extends StatelessWidget {
 
               final item = top10[index];
               final rank = index + 1;
+              final isDoubleDigit = rank >= 10;
+              final slotWidth = isDoubleDigit ? 198.0 : 172.0;
+              final coverLeft = isDoubleDigit ? 66.0 : 42.0;
 
               return TweenAnimationBuilder<double>(
                 key: ValueKey('rank_${item.id}'),
@@ -106,61 +108,63 @@ class RankingsStrip extends StatelessWidget {
                 child: MangrinPressScale(
                   pressedScale: 0.94,
                   child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => ContentDetailScreen.open(
-                  context,
-                  media: item,
-                  library: library,
-                ),
-                child: SizedBox(
-                  width: 172,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Positioned(
-                        left: 2,
-                        bottom: 4,
-                        child: Text(
-                          '$rank',
-                          style: TextStyle(
-                            fontSize: rank >= 10 ? 92 : 108,
-                            fontWeight: FontWeight.w800,
-                            height: 0.85,
-                            letterSpacing: -4,
-                            color: colors.primary,
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: 40,
-                        top: 4,
-                        right: 4,
-                        bottom: 14,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: colors.surfaceElevated,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.14),
-                                blurRadius: 14,
-                                offset: const Offset(0, 6),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => ContentDetailScreen.open(
+                      context,
+                      media: item,
+                      library: library,
+                    ),
+                    child: SizedBox(
+                      width: slotWidth,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned(
+                            left: 2,
+                            bottom: 8,
+                            child: Text(
+                              '$rank',
+                              textScaler: TextScaler.noScaling,
+                              style: TextStyle(
+                                fontSize: isDoubleDigit ? 82 : 108,
+                                fontWeight: FontWeight.w800,
+                                height: 0.85,
+                                letterSpacing: isDoubleDigit ? -5 : -4,
+                                color: colors.primary,
                               ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(20),
-                            child: MangrinNetworkImage(
-                              url: item.coverUrl,
-                              fit: BoxFit.cover,
-                              fallbackColor: colors.surfaceElevated,
                             ),
                           ),
-                        ),
+                          Positioned(
+                            left: coverLeft,
+                            top: 4,
+                            right: 4,
+                            bottom: 14,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.surfaceElevated,
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.14),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(20),
+                                child: MangrinNetworkImage(
+                                  url: item.coverUrl,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 384,
+                                  fallbackColor: colors.surfaceElevated,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
                   ),
                 ),
               );

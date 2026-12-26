@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/mangrin_theme.dart';
-import '../../../../core/utils/mangrin_snackbar.dart';
 import '../../../../data/services/mahomi_service.dart';
 import '../../../../data/services/stack_content_cache.dart';
 import 'content_sheet_shell.dart';
@@ -39,10 +38,13 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
   final _searchCtrl = TextEditingController();
   bool _searching = false;
   bool _hasSearched = false;
+  int _searchRequestId = 0;
   String? _searchError;
   String? _searchChallengeSourceId;
   List<MahomiSearchCandidate> _candidates = const [];
   bool _applying = false;
+  String? _notice;
+  bool _noticeIsError = false;
   CachedStackChapters? _cached;
 
   ContentMenuContext get _menu => widget.menu;
@@ -88,7 +90,10 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
 
   void _snack(String message, {bool isError = false}) {
     if (!mounted) return;
-    showMangrinSnackBar(context, message, isError: isError);
+    setState(() {
+      _notice = message;
+      _noticeIsError = isError;
+    });
   }
 
   bool _cacheMatchesSelection(CachedStackChapters? cache) {
@@ -149,6 +154,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
   Future<void> _search() async {
     final q = _searchCtrl.text.trim();
     if (q.isEmpty) return;
+    final reqId = ++_searchRequestId;
     final chosenSource = _selectedSourceId;
     final matching = _matchingCache;
     setState(() {
@@ -168,20 +174,20 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
         expectedChapterCount: _menu.resolveTotalChapters(matching),
         prefs: _menu.prefs,
       );
-      if (!mounted) return;
+      if (!mounted || reqId != _searchRequestId) return;
       setState(() {
         _candidates = results;
         _searching = false;
       });
     } on MahomiChallengeException catch (e) {
-      if (!mounted) return;
+      if (!mounted || reqId != _searchRequestId) return;
       setState(() {
         _searchError = e.message;
         _searchChallengeSourceId = e.sourceId;
         _searching = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || reqId != _searchRequestId) return;
       setState(() {
         _searchError = mahomiErrorMessage(e);
         _searchChallengeSourceId = null;
@@ -233,6 +239,19 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             : (manualMatch?.slug ?? record.matchedSlug),
         clearMatchedSource: shouldClearMatch,
       );
+      if (_menu.onSourceChanged != null) {
+        await _menu.onSourceChanged!(
+          sourceId: effectiveSourceId,
+          clearSource: effectiveSourceId == null,
+          language: _selectedLanguage,
+          clearLanguage: _selectedLanguage == null,
+          scanlator: _selectedScanlator,
+          clearScanlator: _selectedScanlator == null,
+          stickToScanlator: _stickToScanlator,
+          manualMatch: manualMatch,
+          clearManualMatch: shouldClearMatch,
+        );
+      }
       await _menu.library.upsertControlState(updated);
       if (mounted) {
         setState(() {
@@ -246,19 +265,6 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             _matchedTitle = manualMatch.title;
           }
         });
-      }
-      if (_menu.onSourceChanged != null) {
-        await _menu.onSourceChanged!(
-          sourceId: effectiveSourceId,
-          clearSource: effectiveSourceId == null,
-          language: _selectedLanguage,
-          clearLanguage: _selectedLanguage == null,
-          scanlator: _selectedScanlator,
-          clearScanlator: _selectedScanlator == null,
-          stickToScanlator: _stickToScanlator,
-          manualMatch: manualMatch,
-          clearManualMatch: shouldClearMatch,
-        );
       }
       final refreshed = await StackContentCache.shared.get(_menu.media.id);
       if (mounted && refreshed != null) {
@@ -335,6 +341,8 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
     return ContentSheetShell(
       title: 'Source',
       subtitle: _menu.media.title,
+      notice: _notice,
+      noticeIsError: _noticeIsError,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -350,6 +358,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
           DropdownButtonFormField<String?>(
             key: ValueKey('src_$_selectedSourceId'),
             isExpanded: true,
+            dropdownColor: Theme.of(context).popupMenuTheme.color,
             initialValue:
                 (_selectedSourceId == null ||
                     sources.any((s) => s.id == _selectedSourceId))
@@ -362,9 +371,18 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
                 child: Text(autoLabel, overflow: TextOverflow.ellipsis),
               ),
               for (final s in sources)
-                DropdownMenuItem<String?>(value: s.id, child: Text(s.name)),
+                DropdownMenuItem<String?>(
+                  value: s.id,
+                  child: Text(s.name, overflow: TextOverflow.ellipsis),
+                ),
             ],
             onChanged: (v) => setState(() {
+              if (v != _selectedSourceId) {
+                _matchedTitle = null;
+                _matchedSourceId = null;
+              }
+              _searchRequestId++;
+              _searching = false;
               _selectedSourceId = v;
               _sourcePinned = v != null;
               _candidates = const [];
@@ -386,6 +404,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
           DropdownButtonFormField<String?>(
             key: ValueKey('lang_${_selectedLanguage}_${langs.length}'),
             isExpanded: true,
+            dropdownColor: Theme.of(context).popupMenuTheme.color,
             initialValue:
                 (_selectedLanguage == null || langs.contains(_selectedLanguage))
                 ? _selectedLanguage
@@ -394,13 +413,14 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             items: [
               const DropdownMenuItem<String?>(
                 value: null,
-                child: Text('App Default'),
+                child: Text('App Default', overflow: TextOverflow.ellipsis),
               ),
               for (final code in langs)
                 DropdownMenuItem<String?>(
                   value: code,
                   child: Text(
                     MahomiService.knownLanguages[code] ?? code.toUpperCase(),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
             ],
@@ -421,6 +441,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
               'scan_${_selectedScanlator}_${scanlators.length}_${primaryScanlator ?? ''}',
             ),
             isExpanded: true,
+            dropdownColor: Theme.of(context).popupMenuTheme.color,
             initialValue:
                 (_selectedScanlator == null ||
                     scanlators.contains(_selectedScanlator))
@@ -452,7 +473,6 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
           SwitchListTile.adaptive(
             contentPadding: EdgeInsets.zero,
             dense: true,
-            activeThumbColor: colors.primary,
             title: const Text(
               'Stick to this scanlator',
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
@@ -467,16 +487,16 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
               onPressed: _applying ? null : () => _apply(),
               style: FilledButton.styleFrom(
                 backgroundColor: colors.primary,
-                foregroundColor: Colors.white,
+                foregroundColor: colors.onPrimary,
                 shape: const StadiumBorder(),
               ),
               icon: _applying
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Colors.white,
+                        color: colors.mutedInk,
                       ),
                     )
                   : const Icon(Icons.check_rounded, size: 18),
@@ -535,18 +555,23 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
               ),
               const SizedBox(width: 8),
               IconButton.filled(
-                style: IconButton.styleFrom(backgroundColor: colors.primary),
+                style: IconButton.styleFrom(
+                  backgroundColor: colors.primary,
+                  foregroundColor: colors.onPrimary,
+                  disabledBackgroundColor: colors.surfaceControl,
+                  disabledForegroundColor: colors.mutedInk,
+                ),
                 onPressed: _searching ? null : _search,
                 icon: _searching
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 16,
                         height: 16,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Colors.white,
+                          color: colors.mutedInk,
                         ),
                       )
-                    : const Icon(Icons.search_rounded, color: Colors.white),
+                    : Icon(Icons.search_rounded, color: colors.onPrimary),
               ),
             ],
           ),
@@ -554,7 +579,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             const SizedBox(height: 8),
             Text(
               _searchError!,
-              style: TextStyle(fontSize: 12, color: colors.primary),
+              style: TextStyle(fontSize: 12, color: colors.primaryInk),
             ),
             if (_searchChallengeSourceId != null) ...[
               const SizedBox(height: 6),

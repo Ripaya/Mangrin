@@ -9,6 +9,7 @@ import '../../../../core/utils/network_error_utils.dart';
 import '../../../../data/models/reading_status.dart';
 import '../../../../data/models/tracked_entry.dart';
 import '../../../../data/repositories/app_preferences_repository.dart';
+import '../../../../data/services/stack_content_cache.dart';
 import '../../../../data/services/tracking_sync_service.dart';
 import '../../../shell/widgets/mangrin_controls.dart';
 import 'content_sheet_shell.dart';
@@ -82,11 +83,14 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
   late Map<String, TrackerServiceState> _trackerStates;
   late String _selectedService;
   late final TextEditingController _chapterCtrl;
+  final FocusNode _chapterFocus = FocusNode();
   bool _anilistDirty = false;
   bool _hydrating = false;
   bool _saving = false;
   bool _startDateCleared = false;
   bool _endDateCleared = false;
+  String? _notice;
+  bool _noticeIsError = false;
 
   ContentMenuContext get _menu => widget.menu;
   bool get _isSpecific => _menu.prefs?.trackingMode == TrackingMode.specific;
@@ -125,11 +129,20 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
 
   @override
   void dispose() {
+    _chapterFocus.dispose();
     _chapterCtrl.dispose();
     super.dispose();
   }
 
   void _snack(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    setState(() {
+      _notice = msg;
+      _noticeIsError = isError;
+    });
+  }
+
+  void _hostSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
     showMangrinSnackBar(context, msg, isError: isError);
   }
@@ -187,7 +200,9 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
         if (!_anilistDirty) {
           _drafts['AniList'] = _TrackingDraft.fromTracker(_state, remote);
         }
-        _chapterCtrl.text = formatChapterNumber(_activeDraft.chaptersRead);
+        if (!_chapterFocus.hasFocus) {
+          _chapterCtrl.text = formatChapterNumber(_activeDraft.chaptersRead);
+        }
       });
     } catch (_) {
     } finally {
@@ -199,24 +214,32 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
     final parsed = parseChapterValue(_chapterCtrl.text);
     if (parsed == null || parsed < 0) return;
     var v = parsed.clamp(0.0, 99999.0).toDouble();
-    final total = _menu.resolveTotalChapters(null);
+    final total = _menu.resolveTotalChapters(
+      StackContentCache.shared.peek(_menu.media.id),
+    );
     if (total != null && total > 0 && v > total) v = total.toDouble();
     _activeDraft.chaptersRead = v;
   }
 
   Future<void> _addToStack() async {
+    if (_saving) return;
     _syncChapterInput();
     final local = _drafts['Local']!;
-    await _menu.library.trackMedia(
-      _menu.media,
-      status: local.status,
-      chaptersRead: local.chaptersRead,
-    );
-    _snack('Added to Stack');
-    if (mounted) setState(() {});
+    setState(() => _saving = true);
+    try {
+      await _menu.library.trackMedia(
+        _menu.media,
+        status: local.status,
+        chaptersRead: local.chaptersRead,
+      );
+      _snack('Added to Stack');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _removeFromStack() async {
+    if (_saving) return;
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -241,12 +264,16 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
       ),
     );
     if (choice == null || choice == 'cancel') return;
-    await _menu.library.removeFromStack(
-      _menu.media.id,
-      keepControlState: choice == 'keep',
-    );
-    _snack('Removed from Stack');
-    if (mounted) setState(() {});
+    setState(() => _saving = true);
+    try {
+      await _menu.library.removeFromStack(
+        _menu.media.id,
+        keepControlState: choice == 'keep',
+      );
+      _snack('Removed from Stack');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _pickDate({required bool isStart}) async {
@@ -328,7 +355,7 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
 
       if (!updated.inStack && target != 'AniList') {
         await _menu.library.upsertControlState(updated);
-        _snack('Saved locally');
+        _hostSnack('Saved locally');
       } else {
         final res = await TrackingSyncService.saveAndSyncEntry(
           entry: updated,
@@ -337,7 +364,7 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
           anilistAuth: _menu.anilistAuth,
           targetService: target,
         );
-        _snack(res.hasError ? res.error! : 'Saved', isError: res.hasError);
+        _hostSnack(res.hasError ? res.error! : 'Saved', isError: res.hasError);
       }
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
@@ -359,7 +386,9 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
     final mode = _menu.prefs?.trackingMode ?? TrackingMode.global;
     final strategy =
         _menu.prefs?.globalStrategy ?? GlobalUpdateStrategy.autoHighest;
-    final total = _menu.resolveTotalChapters(null);
+    final total = _menu.resolveTotalChapters(
+      StackContentCache.shared.peek(_menu.media.id),
+    );
 
     return ListenableBuilder(
       listenable: _menu.library,
@@ -382,6 +411,8 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
           subtitle: mode == TrackingMode.global
               ? 'Global · ${strategy.label}'
               : 'Specific Tracking',
+          notice: _notice,
+          noticeIsError: _noticeIsError,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -390,9 +421,9 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                   Expanded(
                     child: inStack
                         ? OutlinedButton.icon(
-                            onPressed: _removeFromStack,
+                            onPressed: _saving ? null : _removeFromStack,
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: colors.primary,
+                              foregroundColor: colors.primaryInk,
                               side: BorderSide(
                                 color: colors.primary.withValues(alpha: 0.4),
                               ),
@@ -507,10 +538,18 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                   ),
                   const SizedBox(width: 6),
                   SizedBox(
-                    width: 72,
+                    width: 84,
                     child: TextField(
                       controller: _chapterCtrl,
+                      focusNode: _chapterFocus,
                       textAlign: TextAlign.center,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                      ),
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -587,76 +626,91 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => _pickDate(isStart: true),
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.event_rounded, size: 16),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _pickDate(isStart: true),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.event_rounded, size: 16),
+                            label: Text(
                               draft.startDate == null
-                                  ? 'Start Date'
+                                  ? 'Start'
                                   : formatReadingDate(draft.startDate!),
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
-                          if (draft.startDate != null)
-                            GestureDetector(
-                              onTap: () => setState(() {
-                                draft.startDate = null;
-                                _startDateCleared = true;
-                                if (_selectedService == 'AniList') {
-                                  _anilistDirty = true;
-                                }
-                              }),
-                              child: const Icon(Icons.close_rounded, size: 15),
-                            ),
-                        ],
-                      ),
+                        ),
+                        if (draft.startDate != null)
+                          IconButton(
+                            tooltip: 'Clear start date',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            onPressed: () => setState(() {
+                              draft.startDate = null;
+                              _startDateCleared = true;
+                              if (_selectedService == 'AniList') {
+                                _anilistDirty = true;
+                              }
+                            }),
+                          ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => _pickDate(isStart: false),
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.event_available_rounded, size: 16),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _pickDate(isStart: false),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.event_available_rounded,
+                              size: 16,
+                            ),
+                            label: Text(
                               draft.endDate == null
-                                  ? 'End Date'
+                                  ? 'Finish'
                                   : formatReadingDate(draft.endDate!),
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
-                          if (draft.endDate != null)
-                            GestureDetector(
-                              onTap: () => setState(() {
-                                draft.endDate = null;
-                                _endDateCleared = true;
-                                if (_selectedService == 'AniList') {
-                                  _anilistDirty = true;
-                                }
-                              }),
-                              child: const Icon(Icons.close_rounded, size: 15),
-                            ),
-                        ],
-                      ),
+                        ),
+                        if (draft.endDate != null)
+                          IconButton(
+                            tooltip: 'Clear end date',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            onPressed: () => setState(() {
+                              draft.endDate = null;
+                              _endDateCleared = true;
+                              if (_selectedService == 'AniList') {
+                                _anilistDirty = true;
+                              }
+                            }),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -668,17 +722,17 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                   onPressed: _saving ? null : _save,
                   style: FilledButton.styleFrom(
                     backgroundColor: colors.primary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: colors.onPrimary,
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(vertical: 13),
                   ),
                   child: _saving
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Colors.white,
+                            color: colors.mutedInk,
                           ),
                         )
                       : Text(

@@ -174,8 +174,9 @@ class TrackedCollectionView extends StatelessWidget {
         final isCoverOnly = layout == ContentViewLayout.coverOnlyGrid;
         return SliverGrid.builder(
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount:
-                isCompact ? (gridColumns + 1).clamp(3, 6) : gridColumns.clamp(2, 6),
+            crossAxisCount: isCompact
+                ? (gridColumns + 1).clamp(3, 5)
+                : gridColumns.clamp(2, 4),
             mainAxisSpacing: isCompact ? 8 : 12,
             crossAxisSpacing: isCompact ? 8 : 12,
             childAspectRatio: 0.68,
@@ -184,6 +185,7 @@ class TrackedCollectionView extends StatelessWidget {
           itemBuilder: (context, i) => _TrackedGridTile(
             entry: entries[i],
             selected: selectedIds.contains(entries[i].id),
+            compact: isCompact,
             coverOnly: isCoverOnly,
             showUnreadBadges: showUnreadBadges,
             showDownloadedBadges: showDownloadedBadges,

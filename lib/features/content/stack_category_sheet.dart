@@ -267,23 +267,14 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Center(
-                        child: Container(
-                          width: 36,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: colors.tertiary.withValues(alpha: 0.45),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
+                      const MangrinSheetHandle(),
                       const SizedBox(height: 14),
                       Text(
                         'Add to Stack',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: colors.primary,
+                          color: colors.primaryInk,
                           letterSpacing: 0.4,
                         ),
                       ),
@@ -312,6 +303,8 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           icon: const Icon(Icons.layers_rounded, size: 18),
                           label: Text(
                             'Quick Add to ${widget.prefs?.defaultCategory ?? AppPreferencesRepository.initialDefaultCategory}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
                         ),
@@ -322,7 +315,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
-                          color: colors.tertiary,
+                          color: colors.mutedInk,
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -331,36 +324,12 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                         runSpacing: 8,
                         children: ReadingStatus.values.map((status) {
                           final selected = existing?.status == status;
-                          return InkWell(
-                            onTap: _saving ? null : () => _selectStatus(status),
-                            borderRadius: BorderRadius.circular(999),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? colors.primary
-                                    : colors.surfaceElevated,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: selected
-                                      ? colors.primary
-                                      : colors.tertiary.withValues(alpha: 0.25),
-                                ),
-                              ),
-                              child: Text(
-                                status.label,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: selected
-                                      ? Colors.white
-                                      : colors.onBackground,
-                                ),
-                              ),
-                            ),
+                          return MangrinSelectChip(
+                            label: status.label,
+                            selected: selected,
+                            onTap: () {
+                              if (!_saving) _selectStatus(status);
+                            },
                           );
                         }).toList(),
                       ),
@@ -372,64 +341,22 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           ...customTags.map((tag) {
                             final active =
                                 existing?.customTags.contains(tag) ?? false;
-                            return InkWell(
-                              onTap: () => _toggleCustomCategory(tag),
-                              borderRadius: BorderRadius.circular(999),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: active
-                                      ? colors.secondary
-                                      : colors.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: active
-                                        ? colors.secondary
-                                        : colors.tertiary
-                                            .withValues(alpha: 0.25),
-                                  ),
-                                ),
-                                child: Text(
-                                  '#$tag',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: active
-                                        ? colors.onSecondary
-                                        : colors.onBackground,
-                                  ),
-                                ),
-                              ),
+                            return MangrinSelectChip(
+                              label: '#$tag',
+                              selected: active,
+                              tone: MangrinTone.secondary,
+                              dense: true,
+                              onTap: () {
+                                if (!_saving) _toggleCustomCategory(tag);
+                              },
                             );
                           }),
-                          InkWell(
+                          MangrinSelectChip(
+                            label: '+ New Category',
+                            selected: _creatingCategory,
+                            dense: true,
                             onTap: () => setState(
                               () => _creatingCategory = !_creatingCategory,
-                            ),
-                            borderRadius: BorderRadius.circular(999),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.surfaceElevated,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: colors.primary.withValues(alpha: 0.4),
-                                ),
-                              ),
-                              child: Text(
-                                '+ New Category',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: colors.primary,
-                                ),
-                              ),
                             ),
                           ),
                         ],
@@ -469,7 +396,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
-                            color: colors.tertiary,
+                            color: colors.mutedInk,
                           ),
                         ),
                         const SizedBox(height: 10),

@@ -219,8 +219,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   Future<void> _launchUrl(String rawUrl) async {
     final uri = Uri.tryParse(rawUrl);
-    if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        showMangrinSnackBar(context, 'Could not open link', isError: true);
+      }
+    }
   }
 
   @override
@@ -336,7 +342,12 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                     ),
                   ),
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      14,
+                      20,
+                      28 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     sliver: SliverList(
                       delegate: SliverChildListDelegate([
                         // Title under cover
@@ -363,7 +374,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
-                                color: colors.tertiary,
+                                color: colors.mutedInk,
                               ),
                             ),
                           ),
@@ -389,7 +400,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                       style: TextStyle(
                                         fontSize: 13.5,
                                         fontWeight: FontWeight.w700,
-                                        color: colors.tertiary,
+                                        color: colors.mutedInk,
                                       ),
                                     ),
                                   ),
@@ -402,7 +413,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                       child: Icon(
                                         Icons.keyboard_arrow_down_rounded,
                                         size: 18,
-                                        color: colors.tertiary,
+                                        color: colors.mutedInk,
                                       ),
                                     ),
                                   ],
@@ -446,7 +457,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                                 style: TextStyle(
                                                   fontSize: 11.5,
                                                   fontWeight: FontWeight.w600,
-                                                  color: colors.tertiary,
+                                                  color: colors.mutedInk,
                                                 ),
                                               ),
                                             ],
@@ -490,7 +501,6 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                         if (tracked != null &&
                             effectiveTotalChapters != null &&
                             effectiveTotalChapters > 0) ...[
-                          const SizedBox(height: 12),
                           MangrinSquiggleProgressBar(
                             value:
                                 (tracked.chaptersRead / effectiveTotalChapters)
@@ -521,7 +531,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                 value: media.averageScore != null
                                     ? '${media.averageScore!.toStringAsFixed(1)}/10'
                                     : 'N/A',
-                                accent: colors.primary,
+                                accent: colors.primaryInk,
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -547,35 +557,47 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           Row(
                             children: [
                               Expanded(
-                                child: InkWell(
+                                child: Material(
+                                  color: colors.surfaceElevated,
                                   borderRadius: BorderRadius.circular(18),
-                                  onTap: () => ContentMenuLauncher.showTracking(
-                                    context,
-                                    menu: _buildMenuContext(),
-                                  ),
-                                  child: StatBox(
-                                    label: 'Started',
-                                    value: startDateLabel,
-                                    accent: state?.startDate != null
-                                        ? colors.onBackground
-                                        : colors.tertiary,
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(18),
+                                    onTap: () =>
+                                        ContentMenuLauncher.showTracking(
+                                      context,
+                                      menu: _buildMenuContext(),
+                                    ),
+                                    child: StatBox(
+                                      label: 'Started',
+                                      value: startDateLabel,
+                                      accent: state?.startDate != null
+                                          ? colors.onBackground
+                                          : colors.mutedInk,
+                                    ),
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
-                                child: InkWell(
+                                child: Material(
+                                  color: colors.surfaceElevated,
                                   borderRadius: BorderRadius.circular(18),
-                                  onTap: () => ContentMenuLauncher.showTracking(
-                                    context,
-                                    menu: _buildMenuContext(),
-                                  ),
-                                  child: StatBox(
-                                    label: 'Finished',
-                                    value: endDateLabel,
-                                    accent: state?.endDate != null
-                                        ? colors.onBackground
-                                        : colors.tertiary,
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(18),
+                                    onTap: () =>
+                                        ContentMenuLauncher.showTracking(
+                                      context,
+                                      menu: _buildMenuContext(),
+                                    ),
+                                    child: StatBox(
+                                      label: 'Finished',
+                                      value: endDateLabel,
+                                      accent: state?.endDate != null
+                                          ? colors.onBackground
+                                          : colors.mutedInk,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -609,10 +631,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                               ...media.tags.take(8).map(
                                     (t) => BadgeChip(
                                       label: '#$t',
-                                      bg: colors.tertiary.withValues(
-                                        alpha: 0.14,
-                                      ),
-                                      fg: colors.tertiary,
+                                      bg: colors.surfaceControl,
+                                      fg: colors.mutedInk,
                                       onTap: () {
                                         final scope =
                                             MangrinShellScope.maybeOf(context);
@@ -657,7 +677,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                 ),
                                 style: TextButton.styleFrom(
                                   padding: EdgeInsets.zero,
-                                  foregroundColor: colors.primary,
+                                  foregroundColor: colors.primaryInk,
                                 ),
                                 child: Text(
                                   _descExpanded ? 'Show less' : 'Show more',
@@ -689,7 +709,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                     avatar: Icon(
                                       Icons.open_in_new_rounded,
                                       size: 15,
-                                      color: colors.primary,
+                                      color: colors.primaryInk,
                                     ),
                                     label: Text(
                                       link.site,
@@ -699,7 +719,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                       ),
                                     ),
                                     backgroundColor: colors.surfaceElevated,
-                                    side: BorderSide.none,
+                                    side: BorderSide(
+                                      color: colors.borderSubtle,
+                                      width: 0.9,
+                                    ),
                                     shape: const StadiumBorder(),
                                     onPressed: () => _launchUrl(link.url),
                                   ),
@@ -758,7 +781,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                             : Icons.arrow_upward_rounded,
                                         size: 20,
                                         color: _chaptersError
-                                            ? colors.primary
+                                            ? colors.primaryInk
                                             : colors.onBackground,
                                       ),
                                     ],
@@ -775,8 +798,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
                                     color: _chaptersError
-                                        ? colors.primary
-                                        : colors.tertiary,
+                                        ? colors.primaryInk
+                                        : colors.mutedInk,
                                   ),
                                 ),
                               ],
@@ -791,38 +814,31 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
               ),
               ),
 
-              // Floating opaque back button when header is hidden
-              if (_headerProgress < 0.75)
-                Positioned(
-                  top: topPad + 12,
-                  left: 16,
-                  child: AnimatedOpacity(
-                    opacity: (1.0 - _headerProgress * 1.4).clamp(0.0, 1.0),
-                    duration: const Duration(milliseconds: 120),
-                    child: OpaqueBackButton(
-                      onTap: () => Navigator.of(context).pop(),
-                    ),
-                  ),
-                ),
-
               // Morphing Content View Header (appears when title scrolls out)
               Positioned(
                 top: 0,
                 left: 0,
                 right: 0,
                 child: IgnorePointer(
-                  ignoring: _headerProgress < 0.15,
+                  ignoring: _headerProgress < 0.45,
                   child: Opacity(
                     opacity: _headerProgress,
-                    child: Transform.translate(
-                      offset: Offset(0, -18 * (1.0 - _headerProgress)),
-                      child: ContentMorphHeader(
-                        title: media.title,
-                        topPad: topPad,
-                        onBack: () => Navigator.of(context).pop(),
-                      ),
+                    child: ContentMorphHeader(
+                      title: media.title,
+                      topPad: topPad,
+                      active: _headerProgress >= 0.45,
+                      onBack: () => Navigator.of(context).pop(),
                     ),
                   ),
+                ),
+              ),
+
+              // Single persistent opaque back button (no double-button ghosting)
+              Positioned(
+                top: topPad + 10,
+                left: 16,
+                child: OpaqueBackButton(
+                  onTap: () => Navigator.of(context).pop(),
                 ),
               ),
 
@@ -841,25 +857,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                     child: AnimatedOpacity(
                       opacity: _showFloatingPill ? 1.0 : 0.0,
                       duration: const Duration(milliseconds: 220),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(28),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.28),
-                              blurRadius: 18,
-                              offset: const Offset(0, 8),
-                            ),
-                          ],
-                        ),
-                        child: ContentActionPill(
-                          tracked: state,
-                          loading: _fetchingChapters,
-                          activeDownloadCount: activeTitleDownloads,
-                          menu: _buildMenuContext(),
-                          onReadTap: () =>
-                              _triggerLoadChapters(openReaderDirectly: true),
-                        ),
+                      child: ContentActionPill(
+                        tracked: state,
+                        loading: _fetchingChapters,
+                        activeDownloadCount: activeTitleDownloads,
+                        menu: _buildMenuContext(),
+                        onReadTap: () =>
+                            _triggerLoadChapters(openReaderDirectly: true),
                       ),
                     ),
                   ),

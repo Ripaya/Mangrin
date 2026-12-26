@@ -11,6 +11,7 @@ import '../../../../data/repositories/library_repository.dart';
 import '../../../../data/services/anilist_auth_service.dart';
 import '../../../../data/services/mahomi_service.dart';
 import '../../../../data/services/stack_content_cache.dart';
+import '../../../shell/widgets/mangrin_controls.dart';
 
 /// Callback invoked when the user changes source/language/scanlator/match so
 /// the hosting screen (`ContentDetailScreen` or `ChaptersScreen`) reloads.
@@ -108,6 +109,8 @@ class ContentSheetShell extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.subtitleAccent = false,
+    this.notice,
+    this.noticeIsError = false,
     this.maxHeightFactor = 0.84,
     required this.child,
   });
@@ -115,44 +118,47 @@ class ContentSheetShell extends StatelessWidget {
   final String title;
   final String? subtitle;
   final bool subtitleAccent;
+  final String? notice;
+  final bool noticeIsError;
   final double maxHeightFactor;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    final maxHeight = MediaQuery.sizeOf(context).height * maxHeightFactor;
+    final mq = MediaQuery.of(context);
+    final bottomInset = mq.viewInsets.bottom;
+    final available =
+        (mq.size.height - mq.padding.top - bottomInset - 36.0).clamp(
+          140.0,
+          mq.size.height * maxHeightFactor,
+        );
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceBg = (isDark ? const Color(0xFF121210) : Colors.white)
+        .withValues(alpha: 0.96);
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(12, 24, 12, 12 + bottomInset),
+      padding: EdgeInsets.fromLTRB(12, 16, 12, 12 + bottomInset),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: Material(
-            color: colors.background.withValues(alpha: 0.94),
+            color: surfaceBg,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-              side: BorderSide(color: colors.tertiary.withValues(alpha: 0.28)),
+              side: BorderSide(color: colors.borderSubtle),
             ),
             clipBehavior: Clip.antiAlias,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxHeight),
+              constraints: BoxConstraints(maxHeight: available),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: colors.tertiary.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
+                    const MangrinSheetHandle(),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
@@ -197,7 +203,35 @@ class ContentSheetShell extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    if (notice != null && notice!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: noticeIsError
+                              ? colors.primaryTint
+                              : colors.surfaceControl,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          notice!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: noticeIsError
+                                ? colors.primaryInk
+                                : colors.onBackground,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
                     Flexible(
                       child: SingleChildScrollView(
                         physics: const BouncingScrollPhysics(),
