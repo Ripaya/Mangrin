@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
 import '../models/source_models.dart';
 
@@ -14,234 +12,21 @@ import '../../core/services/native_platform_service.dart';
 import '../../core/services/native_webview_service.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../../core/utils/media_match_utils.dart';
-import '../../core/utils/network_error_utils.dart';
 import '../models/media_item.dart';
 import '../repositories/app_preferences_repository.dart';
 import '../sources/anilist_source.dart';
 import 'cookie_store.dart';
+import 'mahomi/mahomi_adapters.dart';
+import 'mahomi/mahomi_cache_codec.dart';
+import 'mahomi/mahomi_models.dart';
+import 'mahomi/mahomi_transports.dart';
 import 'mahomi_bundle_store.dart';
 import 'mahomi_response_cache.dart';
 import 'mangrin_bridge_network.dart';
 import 'source_key_service.dart';
 
-/// Raised when Mahomi hits Cloudflare, CAPTCHA, or another anti-bot gate and
-/// the user should solve it via the in-app WebView.
-class MahomiChallengeException implements Exception {
-  const MahomiChallengeException({
-    required this.sourceId,
-    required this.url,
-    required this.message,
-    this.isWaf = false,
-  });
+export 'mahomi/mahomi_models.dart';
 
-  final String sourceId;
-  final String url;
-  final String message;
-  final bool isWaf;
-
-  @override
-  String toString() => message;
-}
-
-/// Raised when no chapters exist in the requested language, carrying all
-/// available languages so the user can pick a fallback for that title only.
-class MahomiLanguageUnavailableException implements Exception {
-  const MahomiLanguageUnavailableException({
-    required this.requestedLanguage,
-    required this.availableLanguages,
-    required this.matchedId,
-    this.matchedSlug,
-    this.matchedUrl,
-    this.matchedTitle,
-  });
-
-  final String requestedLanguage;
-  final List<String> availableLanguages;
-  final String matchedId;
-  final String? matchedSlug;
-  final String? matchedUrl;
-  final String? matchedTitle;
-
-  @override
-  String toString() => availableLanguages.isEmpty
-      ? 'No chapters available for this title.'
-      : 'No chapters in "$requestedLanguage". Available: ${availableLanguages.join(', ')}';
-}
-
-/// Candidate match returned when searching Mahomi manually or disambiguating.
-class MahomiSearchCandidate {
-  const MahomiSearchCandidate({
-    required this.id,
-    required this.title,
-    required this.score,
-    this.sourceId,
-    this.slug,
-    this.url,
-    this.posterUrl,
-    this.year,
-    this.latestChapter,
-  });
-
-  final String id;
-  final String title;
-  final int score;
-
-  /// The Mahomi source that produced this result, so selecting a manual match
-  /// keeps chapters and pages on the same source.
-  final String? sourceId;
-  final String? slug;
-  final String? url;
-  final String? posterUrl;
-  final int? year;
-  final num? latestChapter;
-}
-
-/// Converts Mahomi/plugin failures into concise, actionable user-facing copy
-/// (never exposing raw `MahomiSourceException[...]` diagnostics or treating
-/// expired signing keys as a Cloudflare challenge).
-String mahomiErrorMessage(Object error) {
-  if (error is MahomiChallengeException) return error.message;
-  if (error is MahomiLanguageUnavailableException) return error.toString();
-  if (error is MahomiSourceException) {
-    if (error.isKeyRotation) {
-      final msg = error.message.trim();
-      final lower = msg.toLowerCase();
-      if (lower.contains('refresh') || lower.contains('rotated')) {
-        return msg;
-      }
-      return 'Mahomi source signing keys expired or rotated. '
-          'Refresh the Mahomi bundle in You → Mahomi, or choose another source.';
-    }
-    if (error.kind == 'network_error' ||
-        error.kind == 'timeout' ||
-        isNetworkError(error)) {
-      return friendlyErrorMessage(
-        error,
-        fallback:
-            'Network request failed. Check your connection and try again.',
-      );
-    }
-    final msg = error.message.trim();
-    if (msg.isNotEmpty) return msg;
-  }
-  if (error is StateError) return error.message;
-  return friendlyErrorMessage(
-    error,
-    fallback: 'Mahomi request failed. Please try again.',
-  );
-}
-
-class MahomiLoadResult {
-  const MahomiLoadResult({
-    required this.source,
-    required this.chapters,
-    required this.language,
-    required this.availableLanguages,
-    required this.scanlators,
-    required this.matchedId,
-    this.matchedTitle,
-    this.matchedUrl,
-    this.matchedSlug,
-    this.usedFallbackProvider = false,
-    this.primaryScanlator,
-    this.primaryScanlatorMaxChapter,
-    this.continuationScanlators = const [],
-    this.scanlatorChapterCounts = const {},
-    this.confirmedChapterCount,
-    this.sourceChapterCount,
-    this.chapterCountFromSource = false,
-  });
-
-  final Source source;
-  final List<DEpisode> chapters;
-  final String language;
-  final List<String> availableLanguages;
-  final List<String> scanlators;
-  final String matchedId;
-  final String? matchedTitle;
-  final String? matchedUrl;
-  final String? matchedSlug;
-  final bool usedFallbackProvider;
-  final String? primaryScanlator;
-  final double? primaryScanlatorMaxChapter;
-  final List<String> continuationScanlators;
-  final Map<String, int> scanlatorChapterCounts;
-
-  /// Confirmed chapter count from AniList (or updated from source when AniList
-  /// did not report one).
-  final int? confirmedChapterCount;
-
-  /// Highest integer chapter number scraped from the source.
-  final int? sourceChapterCount;
-
-  /// True when AniList had no chapter count and [confirmedChapterCount] came
-  /// from the scraped source.
-  final bool chapterCountFromSource;
-
-  bool get hasScanlatorContinuation =>
-      primaryScanlator != null &&
-      primaryScanlatorMaxChapter != null &&
-      continuationScanlators.isNotEmpty;
-}
-
-/// Tracks per-source runtime error state so `MahomiScreen` displays the
-/// WebView button on demand in Auto mode.
-class MahomiSourceStatus {
-  const MahomiSourceStatus({
-    required this.id,
-    required this.name,
-    required this.origin,
-    this.version,
-    this.capabilities = const {},
-    this.blocked = false,
-    this.disabled = false,
-    this.healthStatus = 'ok',
-    this.overallScore,
-    this.lastError,
-  });
-
-  final String id;
-  final String name;
-  final String origin;
-  final String? version;
-  final Set<String> capabilities;
-  final bool blocked;
-  final bool disabled;
-  final String healthStatus;
-  final double? overallScore;
-  final String? lastError;
-
-  MahomiSourceStatus copyWith({
-    String? name,
-    String? origin,
-    String? version,
-    Set<String>? capabilities,
-    bool? blocked,
-    bool? disabled,
-    String? healthStatus,
-    double? overallScore,
-    String? lastError,
-    bool clearError = false,
-  }) => MahomiSourceStatus(
-    id: id,
-    name: name ?? this.name,
-    origin: origin ?? this.origin,
-    version: version ?? this.version,
-    capabilities: capabilities ?? this.capabilities,
-    blocked: blocked ?? this.blocked,
-    disabled: disabled ?? this.disabled,
-    healthStatus: healthStatus ?? this.healthStatus,
-    overallScore: overallScore ?? this.overallScore,
-    lastError: clearError ? null : (lastError ?? this.lastError),
-  );
-}
-
-/// Bridges Mahomi's native Dart client into Mangrin's `ChaptersScreen` and
-/// `ReaderScreen` with single-file `bundle.json` loading (direct HTTPS Google
-/// Drive link + atomic local cache + kill-switches + domain overrides),
-/// disk-persisted cookies, Cloudflare WebView challenge reporting,
-/// language/scanlator deduplication, improved search disambiguation, and
-/// Auto/Manual source routing.
 class MahomiService extends ChangeNotifier {
   MahomiService({
     CookieStore? cookieStore,
@@ -279,7 +64,7 @@ class MahomiService extends ChangeNotifier {
           fallbackMirrors: fallbackMirrors,
           appVersion: appVersion ?? AppConstants.appVersion,
           cache: bundleCache ?? FileMahomiBundleStore(),
-          fetcher: _FastDriveBundleFetcher(),
+          fetcher: FastDriveBundleFetcher(),
           cacheBuster: () => DateTime.now().millisecondsSinceEpoch.toString(),
           defaultCheckInterval: AppConstants.mahomiBundleCheckInterval,
           onBundleUpdated: _applyBundle,
@@ -406,16 +191,60 @@ class MahomiService extends ChangeNotifier {
     return true;
   }
 
-  /// Ordered candidate source IDs for [capability]. In Manual mode with an
-  /// explicit manual choice only that source is returned. In Auto mode blocked,
-  /// disabled, and key-expired sources are skipped whenever another usable
-  /// source is available, with any preferred/bound source tried first.
+  /// Exposes source candidate ordering for deterministic routing unit tests.
+  @visibleForTesting
+  List<String> debugCandidateSourceIds(
+    String capability, {
+    String? forcedSourceId,
+    bool strictSource = false,
+    AppPreferencesRepository? prefs,
+  }) => _candidateSourceIds(
+    capability,
+    forcedSourceId: forcedSourceId,
+    strictSource: strictSource,
+    prefs: prefs,
+  );
+
+  /// Marks a source blocked or in key-rotation cooldown for routing tests.
+  @visibleForTesting
+  void debugMarkSourceState(
+    String sourceId, {
+    bool blocked = false,
+    bool keysRotated = false,
+  }) {
+    if (blocked) {
+      _markBlocked(sourceId, 'Blocked for test');
+    } else {
+      _markSuccess(sourceId);
+    }
+    if (keysRotated) {
+      _keysRotatedUntil[sourceId] = DateTime.now().add(
+        const Duration(minutes: 10),
+      );
+    } else {
+      _keysRotatedUntil.remove(sourceId);
+    }
+  }
+
+  /// Ordered candidate source IDs for [capability].
+  ///
+  /// When [strictSource] is `true` and [forcedSourceId] is set, only that
+  /// exact source is returned — even in Auto mode and even if it is blocked,
+  /// in key-rotation cooldown, or lower ranked — so explicit user source
+  /// choices and manual searches are never silently overridden.
   List<String> _candidateSourceIds(
     String capability, {
     String? forcedSourceId,
+    bool strictSource = false,
     AppPreferencesRepository? prefs,
   }) {
     if (_statuses.isEmpty) return const [];
+
+    if (strictSource && forcedSourceId != null && forcedSourceId.isNotEmpty) {
+      return _statuses.containsKey(forcedSourceId)
+          ? [forcedSourceId]
+          : const [];
+    }
 
     if (prefs != null && prefs.mahomiSourceMode == MahomiSourceMode.manual) {
       // In Manual mode an explicit source binding (or the user's manual
@@ -622,7 +451,7 @@ class MahomiService extends ChangeNotifier {
       ? _userAgentOverride!
       : MangrinBridgeNetwork.defaultBrowserUserAgent;
 
-  late final _CookieAwareTransport _transport = _CookieAwareTransport(
+  late final CookieAwareTransport _transport = CookieAwareTransport(
     cookieStore: _cookieStore,
     userAgentGetter: () => _effectiveUserAgent,
   );
@@ -746,7 +575,7 @@ class MahomiService extends ChangeNotifier {
     return _clientInstance!;
   }
 
-  _MahomiAdapterClient _adapterFor(String sourceId) {
+  MahomiAdapterClient _adapterFor(String sourceId) {
     final normalized = sourceId.trim().toLowerCase();
     final cfgRaw = activeBundle?.configs['sources'];
     String? adapterName;
@@ -763,27 +592,27 @@ class MahomiService extends ChangeNotifier {
     }
     final kind = adapterName ?? normalized;
     if (kind == 'mangaball') {
-      return _MangaballAdapterClient(
+      return MangaballAdapterClient(
         origin: _publicOriginFor(sourceId),
         http: _http,
         userAgentGetter: () => _effectiveUserAgent,
       );
     }
     if (kind == 'mangadex') {
-      return _MangadexAdapterClient(
+      return MangadexAdapterClient(
         origin: _publicOriginFor(sourceId),
         http: _http,
         userAgentGetter: () => _effectiveUserAgent,
       );
     }
     if (kind == 'fanfox') {
-      return _FanfoxAdapterClient(
+      return FanfoxAdapterClient(
         origin: _publicOriginFor(sourceId),
         http: _http,
         userAgentGetter: () => _effectiveUserAgent,
       );
     }
-    return _MangafireAdapterClient(_clientFor(sourceId));
+    return MangafireAdapterClient(_clientFor(sourceId));
   }
 
   /// Loads cached `bundle.json` once without network calls so offline startup
@@ -1232,6 +1061,9 @@ class MahomiService extends ChangeNotifier {
     }
   }
 
+  /// Human-readable display name for [sourceId].
+  String sourceDisplayName(String sourceId) => _sourceDisplayName(sourceId);
+
   String _sourceDisplayName(String sourceId) =>
       _statuses[sourceId]?.name ?? _humanizeSourceId(sourceId);
 
@@ -1345,6 +1177,12 @@ class MahomiService extends ChangeNotifier {
 
   /// Public entry point for searching candidates for [media].
   ///
+  /// When [forcedSourceId] is set (and [strictSource] is `true`, the default),
+  /// searches ONLY that source — never searching other sources or switching
+  /// to the preferred source. When [forcedSourceId] is `null` and
+  /// [searchAllSources] is `true`, queries all usable candidate sources in
+  /// parallel and merges results with each candidate retaining its `sourceId`.
+  ///
   /// If the first attempt fails because Mahomi signing keys rotated, the
   /// bundle is refreshed once (single-flight) and the operation is retried
   /// once.
@@ -1352,6 +1190,8 @@ class MahomiService extends ChangeNotifier {
     MediaItem media, {
     String? customQuery,
     String? forcedSourceId,
+    bool strictSource = true,
+    bool searchAllSources = false,
     int? expectedChapterCount,
     AppPreferencesRepository? prefs,
   }) {
@@ -1360,39 +1200,82 @@ class MahomiService extends ChangeNotifier {
         media,
         customQuery: customQuery,
         forcedSourceId: forcedSourceId,
+        strictSource: strictSource,
+        searchAllSources: searchAllSources,
         expectedChapterCount: expectedChapterCount,
         prefs: prefs,
       ),
     );
   }
 
-  /// Searches across all normalized query variants and returns ranked candidates
+  /// Searches across normalized query variants and returns ranked candidates
   /// for both auto-selection and manual disambiguation.
-  ///
-  /// Candidate sources are tried in ranking order (preferred/bound source
-  /// first). Blocked, disabled, and key-expired sources are skipped in Auto
-  /// mode; Manual mode with an explicit source stays strict.
-  ///
-  /// When [expectedChapterCount] is supplied (e.g. confirmed from AniList),
-  /// candidates with matching/similar chapter counts receive a tie-breaking
-  /// boost so wrong series with similar names are avoided.
   Future<List<MahomiSearchCandidate>> _searchCandidatesForMediaImpl(
     MediaItem media, {
     String? customQuery,
     String? forcedSourceId,
+    bool strictSource = true,
+    bool searchAllSources = false,
     int? expectedChapterCount,
     AppPreferencesRepository? prefs,
   }) async {
     await ensureBundleLoaded();
+    final hasForced = forcedSourceId != null && forcedSourceId.isNotEmpty;
     final candidates = _candidateSourceIds(
       'search',
       forcedSourceId: forcedSourceId,
+      strictSource: hasForced && strictSource,
       prefs: prefs,
     );
     if (candidates.isEmpty) {
+      if (hasForced && strictSource) {
+        throw StateError(
+          'Source "${_sourceDisplayName(forcedSourceId)}" is not available in the loaded Mahomi bundle.',
+        );
+      }
       throw StateError(
         'No Mahomi sources loaded yet. Refresh the Mahomi bundle.',
       );
+    }
+
+    if (searchAllSources && !hasForced && candidates.length > 1) {
+      final merged = <MahomiSearchCandidate>[];
+      MahomiChallengeException? challengeError;
+      MahomiSourceException? keyRotationError;
+      Object? firstError;
+      await Future.wait(
+        candidates.map((sourceId) async {
+          try {
+            final results = await _searchSourceCandidates(
+              media,
+              sourceId: sourceId,
+              customQuery: customQuery,
+              expectedChapterCount: expectedChapterCount,
+            );
+            merged.addAll(results);
+          } on MahomiChallengeException catch (e) {
+            challengeError ??= e;
+          } on MahomiLanguageUnavailableException {
+            // Skip in multi-source search.
+          } on MahomiSourceException catch (e) {
+            if (e.isKeyRotation) {
+              keyRotationError ??= e;
+            } else {
+              firstError ??= e;
+            }
+          } catch (e) {
+            firstError ??= e;
+          }
+        }),
+      );
+      if (merged.isNotEmpty) {
+        merged.sort((a, b) => b.score.compareTo(a.score));
+        return merged;
+      }
+      if (challengeError != null) throw challengeError!;
+      if (keyRotationError != null) throw keyRotationError!;
+      if (firstError != null) throw firstError!;
+      return const [];
     }
 
     MahomiChallengeException? challengeError;
@@ -1406,7 +1289,7 @@ class MahomiService extends ChangeNotifier {
           customQuery: customQuery,
           expectedChapterCount: expectedChapterCount,
         );
-        if (results.isNotEmpty) return results;
+        if (results.isNotEmpty || (hasForced && strictSource)) return results;
       } on MahomiChallengeException catch (e) {
         challengeError ??= e;
       } on MahomiLanguageUnavailableException {
@@ -1444,7 +1327,7 @@ class MahomiService extends ChangeNotifier {
       media.subtitle ?? '',
       media.synonyms.join('|'),
     ].join('\u0001');
-    final cached = _decodeSearchCandidates(
+    final cached = decodeMahomiSearchCandidates(
       await _responseCache.get(_searchCacheNamespace, cacheKey),
     );
     if (cached != null) return cached;
@@ -1463,7 +1346,7 @@ class MahomiService extends ChangeNotifier {
         await _responseCache.put(
           _searchCacheNamespace,
           cacheKey,
-          _encodeSearchCandidates(results),
+          encodeMahomiSearchCandidates(results),
           ttl: searchCacheTtl,
         );
       }
@@ -1631,6 +1514,12 @@ class MahomiService extends ChangeNotifier {
 
   /// Public entry point for loading chapters for [media].
   ///
+  /// When [forcedSourceId] is supplied and [strictSource] is `true` (default),
+  /// only that source is queried — no hedged racing and no silent failover to
+  /// higher-ranked sources. Pass `strictSource: false` for auto-bound entries
+  /// that the user did not manually pin so Auto mode can still recover if an
+  /// auto-selected source goes down.
+  ///
   /// If the first attempt fails because Mahomi signing keys rotated, the
   /// bundle is refreshed once (single-flight) and the operation is retried
   /// once.
@@ -1640,6 +1529,7 @@ class MahomiService extends ChangeNotifier {
     String? preferredScanlator,
     bool stickToScanlator = false,
     String? forcedSourceId,
+    bool strictSource = true,
     String? forcedMatchedId,
     String? forcedMatchedUrl,
     String? forcedMatchedSlug,
@@ -1654,6 +1544,7 @@ class MahomiService extends ChangeNotifier {
         preferredScanlator: preferredScanlator,
         stickToScanlator: stickToScanlator,
         forcedSourceId: forcedSourceId,
+        strictSource: strictSource,
         forcedMatchedId: forcedMatchedId,
         forcedMatchedUrl: forcedMatchedUrl,
         forcedMatchedSlug: forcedMatchedSlug,
@@ -1681,6 +1572,7 @@ class MahomiService extends ChangeNotifier {
     String? preferredScanlator,
     bool stickToScanlator = false,
     String? forcedSourceId,
+    bool strictSource = true,
     String? forcedMatchedId,
     String? forcedMatchedUrl,
     String? forcedMatchedSlug,
@@ -1689,12 +1581,20 @@ class MahomiService extends ChangeNotifier {
     bool forceRefresh = false,
   }) async {
     await ensureBundleLoaded();
+    final hasForced = forcedSourceId != null && forcedSourceId.isNotEmpty;
+    final effectiveStrict = hasForced && strictSource;
     final candidates = _candidateSourceIds(
       'chapters',
       forcedSourceId: forcedSourceId,
+      strictSource: effectiveStrict,
       prefs: prefs,
     );
     if (candidates.isEmpty) {
+      if (effectiveStrict) {
+        throw StateError(
+          'Source "${_sourceDisplayName(forcedSourceId)}" is not available in the loaded Mahomi bundle.',
+        );
+      }
       throw StateError(
         'No Mahomi sources loaded yet. Refresh the Mahomi bundle.',
       );
@@ -1715,13 +1615,14 @@ class MahomiService extends ChangeNotifier {
       preferredScanlator ?? '',
       stickToScanlator ? '1' : '0',
       forcedSourceId ?? '',
+      effectiveStrict ? '1' : '0',
       forcedMatchedId ?? '',
       forcedMatchedUrl ?? '',
       forcedMatchedSlug ?? '',
       forcedMatchedTitle ?? '',
     ].join('\u0001');
     if (!forceRefresh) {
-      final cached = _decodeLoadResult(
+      final cached = decodeMahomiLoadResult(
         await _responseCache.get(_chaptersCacheNamespace, cacheKey),
       );
       if (cached != null && cached.chapters.isNotEmpty) return cached;
@@ -1734,6 +1635,7 @@ class MahomiService extends ChangeNotifier {
       preferredScanlator: preferredScanlator,
       stickToScanlator: stickToScanlator,
       forcedSourceId: forcedSourceId,
+      strictSource: effectiveStrict,
       forcedMatchedId: forcedMatchedId,
       forcedMatchedUrl: forcedMatchedUrl,
       forcedMatchedSlug: forcedMatchedSlug,
@@ -1747,7 +1649,7 @@ class MahomiService extends ChangeNotifier {
         await _responseCache.put(
           _chaptersCacheNamespace,
           cacheKey,
-          _encodeLoadResult(result),
+          encodeMahomiLoadResult(result),
           ttl: chaptersCacheTtl,
         );
       }
@@ -1765,6 +1667,7 @@ class MahomiService extends ChangeNotifier {
     String? preferredScanlator,
     bool stickToScanlator = false,
     String? forcedSourceId,
+    bool strictSource = true,
     String? forcedMatchedId,
     String? forcedMatchedUrl,
     String? forcedMatchedSlug,
@@ -1772,12 +1675,19 @@ class MahomiService extends ChangeNotifier {
     AppPreferencesRepository? prefs,
   }) async {
     await ensureBundleLoaded();
+    final hasForced = forcedSourceId != null && forcedSourceId.isNotEmpty;
     final candidates = _candidateSourceIds(
       'chapters',
       forcedSourceId: forcedSourceId,
+      strictSource: hasForced && strictSource,
       prefs: prefs,
     );
     if (candidates.isEmpty) {
+      if (hasForced && strictSource) {
+        throw StateError(
+          'Source "${_sourceDisplayName(forcedSourceId)}" is not available in the loaded Mahomi bundle.',
+        );
+      }
       throw StateError(
         'No Mahomi sources loaded yet. Refresh the Mahomi bundle.',
       );
@@ -2317,7 +2227,7 @@ class MahomiService extends ChangeNotifier {
     ].join('\u0001');
     List<String>? rawUrls;
     if (!forceRefresh) {
-      rawUrls = _decodePageUrls(
+      rawUrls = decodeMahomiPageUrls(
         await _responseCache.get(_pagesCacheNamespace, cacheKey),
       );
     }
@@ -2390,1006 +2300,3 @@ class MahomiService extends ChangeNotifier {
   }
 }
 
-Map<String, dynamic> _encodeLoadResult(MahomiLoadResult r) => {
-  'source': {
-    'id': r.source.id,
-    'name': r.source.name,
-    'baseUrl': r.source.baseUrl,
-    'lang': r.source.lang,
-  },
-  'language': r.language,
-  'availableLanguages': r.availableLanguages,
-  'scanlators': r.scanlators,
-  'matchedId': r.matchedId,
-  'matchedTitle': r.matchedTitle,
-  'matchedUrl': r.matchedUrl,
-  'matchedSlug': r.matchedSlug,
-  'usedFallbackProvider': r.usedFallbackProvider,
-  'primaryScanlator': r.primaryScanlator,
-  'primaryScanlatorMaxChapter': r.primaryScanlatorMaxChapter,
-  'continuationScanlators': r.continuationScanlators,
-  'scanlatorChapterCounts': r.scanlatorChapterCounts,
-  'confirmedChapterCount': r.confirmedChapterCount,
-  'sourceChapterCount': r.sourceChapterCount,
-  'chapterCountFromSource': r.chapterCountFromSource,
-  'chapters': r.chapters
-      .map(
-        (c) => {
-          'episodeNumber': c.episodeNumber,
-          'name': c.name,
-          'url': c.url,
-          'scanlator': c.scanlator,
-          'language': c.language,
-          'dateUpload': c.dateUpload,
-          'altScanlators': c.altScanlators,
-        },
-      )
-      .toList(growable: false),
-};
-
-MahomiLoadResult? _decodeLoadResult(Object? raw) {
-  if (raw is! Map) return null;
-  final sourceRaw = raw['source'];
-  final chaptersRaw = raw['chapters'];
-  final matchedId = raw['matchedId']?.toString() ?? '';
-  if (sourceRaw is! Map || chaptersRaw is! List || matchedId.isEmpty) {
-    return null;
-  }
-  final chapters = <DEpisode>[];
-  for (final item in chaptersRaw) {
-    if (item is! Map) continue;
-    chapters.add(
-      DEpisode(
-        episodeNumber: item['episodeNumber']?.toString() ?? '',
-        name: item['name']?.toString(),
-        url: item['url']?.toString(),
-        scanlator: item['scanlator']?.toString(),
-        language: item['language']?.toString(),
-        dateUpload: item['dateUpload']?.toString(),
-        altScanlators: (item['altScanlators'] as List? ?? const [])
-            .map((e) => e.toString())
-            .toList(growable: false),
-      ),
-    );
-  }
-  if (chapters.isEmpty) return null;
-  final counts = <String, int>{};
-  final rawCounts = raw['scanlatorChapterCounts'];
-  if (rawCounts is Map) {
-    rawCounts.forEach((k, v) {
-      if (v is num) counts[k.toString()] = v.toInt();
-    });
-  }
-  final rawMax = raw['primaryScanlatorMaxChapter'];
-  return MahomiLoadResult(
-    source: Source(
-      id: sourceRaw['id']?.toString(),
-      name: sourceRaw['name']?.toString(),
-      baseUrl: sourceRaw['baseUrl']?.toString(),
-      lang: sourceRaw['lang']?.toString(),
-      itemType: ItemType.manga,
-    ),
-    chapters: chapters,
-    language: raw['language']?.toString() ?? 'en',
-    availableLanguages: (raw['availableLanguages'] as List? ?? const [])
-        .map((e) => e.toString())
-        .toList(growable: false),
-    scanlators: (raw['scanlators'] as List? ?? const [])
-        .map((e) => e.toString())
-        .toList(growable: false),
-    matchedId: matchedId,
-    matchedTitle: raw['matchedTitle']?.toString(),
-    matchedUrl: raw['matchedUrl']?.toString(),
-    matchedSlug: raw['matchedSlug']?.toString(),
-    usedFallbackProvider: raw['usedFallbackProvider'] == true,
-    primaryScanlator: raw['primaryScanlator']?.toString(),
-    primaryScanlatorMaxChapter: rawMax is num ? rawMax.toDouble() : null,
-    continuationScanlators:
-        (raw['continuationScanlators'] as List? ?? const [])
-            .map((e) => e.toString())
-            .toList(growable: false),
-    scanlatorChapterCounts: counts,
-    confirmedChapterCount: (raw['confirmedChapterCount'] as num?)?.toInt(),
-    sourceChapterCount: (raw['sourceChapterCount'] as num?)?.toInt(),
-    chapterCountFromSource: raw['chapterCountFromSource'] == true,
-  );
-}
-
-List<Map<String, dynamic>> _encodeSearchCandidates(
-  List<MahomiSearchCandidate> candidates,
-) => candidates
-    .map(
-      (c) => {
-        'id': c.id,
-        'title': c.title,
-        'score': c.score,
-        'sourceId': c.sourceId,
-        'slug': c.slug,
-        'url': c.url,
-        'posterUrl': c.posterUrl,
-        'year': c.year,
-        'latestChapter': c.latestChapter,
-      },
-    )
-    .toList(growable: false);
-
-List<MahomiSearchCandidate>? _decodeSearchCandidates(Object? raw) {
-  if (raw is! List) return null;
-  final result = <MahomiSearchCandidate>[];
-  for (final item in raw) {
-    if (item is! Map) continue;
-    final id = item['id']?.toString() ?? '';
-    final title = item['title']?.toString() ?? '';
-    if (id.isEmpty) continue;
-    final scoreRaw = item['score'];
-    final latest = item['latestChapter'];
-    result.add(
-      MahomiSearchCandidate(
-        id: id,
-        title: title,
-        score: scoreRaw is num ? scoreRaw.toInt() : 0,
-        sourceId: item['sourceId']?.toString(),
-        slug: item['slug']?.toString(),
-        url: item['url']?.toString(),
-        posterUrl: item['posterUrl']?.toString(),
-        year: (item['year'] as num?)?.toInt(),
-        latestChapter: latest is num ? latest : null,
-      ),
-    );
-  }
-  return result;
-}
-
-List<String>? _decodePageUrls(Object? raw) {
-  if (raw is! List) return null;
-  final result = raw
-      .map((e) => e.toString().trim())
-      .where((e) => e.startsWith('https://') || e.startsWith('http://'))
-      .toList(growable: false);
-  return result.isEmpty ? null : result;
-}
-
-/// Unified internal adapter interface so MahomiService talks natively to
-/// MangaFire, MangaBall, MangaDex, and FanFox instead of forcing every source
-/// through MangaFire's VRF/AES-GCM client.
-abstract class _MahomiAdapterClient {
-  Future<EngineResult> search({
-    String keyword = '',
-    int page = 1,
-    int limit = 25,
-  });
-  Future<EngineResult> getMetadata(String id);
-  Future<EngineResult> getChapters(
-    String id, {
-    String language = 'en',
-    int pageLimit = 200,
-    int maxPages = 25,
-  });
-  Future<EngineResult> getPages(String chapterId);
-}
-
-class _MangafireAdapterClient implements _MahomiAdapterClient {
-  const _MangafireAdapterClient(this._inner);
-  final MangafireClient _inner;
-
-  @override
-  Future<EngineResult> search({
-    String keyword = '',
-    int page = 1,
-    int limit = 25,
-  }) => _inner.search(keyword: keyword, page: page, limit: limit);
-
-  @override
-  Future<EngineResult> getMetadata(String id) => _inner.getMetadata(id);
-
-  @override
-  Future<EngineResult> getChapters(
-    String id, {
-    String language = 'en',
-    int pageLimit = 200,
-    int maxPages = 25,
-  }) => _inner.getChapters(
-    id,
-    language: language,
-    pageLimit: pageLimit,
-    maxPages: maxPages,
-  );
-
-  @override
-  Future<EngineResult> getPages(String chapterId) => _inner.getPages(chapterId);
-}
-
-class _MangaballAdapterClient implements _MahomiAdapterClient {
-  _MangaballAdapterClient({
-    required this.origin,
-    required this.http,
-    required this.userAgentGetter,
-  });
-
-  final String origin;
-  final HttpPolicy http;
-  final String Function() userAgentGetter;
-  static const String _apiBase = 'https://api.mangaball.net/api/v1';
-
-  Map<String, String> get _headers => {
-    'User-Agent': userAgentGetter(),
-    'Origin': origin,
-    'Referer': '$origin/',
-    'Accept': 'application/json',
-  };
-
-  String? _resolvePoster(Map<String, dynamic> raw) {
-    final image = raw['image'] is Map
-        ? Map<String, dynamic>.from(raw['image'] as Map)
-        : const <String, dynamic>{};
-    final cdn =
-        (image['cdn_mangadex'] ??
-                raw['cdn_mangadex'] ??
-                image['cdn_mangaupdate'])
-            ?.toString()
-            .trim();
-    if (cdn != null && cdn.startsWith('https://')) return cdn;
-    final cover = image['cover'] is Map
-        ? Map<String, dynamic>.from(image['cover'] as Map)
-        : const <String, dynamic>{};
-    final path = (cover['path'] ?? image['path'])?.toString().trim();
-    if (path != null && path.isNotEmpty) {
-      final norm = path.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
-      return norm.startsWith('https://') ? norm : '$origin/storage/$norm';
-    }
-    return null;
-  }
-
-  Future<Map<String, dynamic>> _getJson(String url) async {
-    final res = await http.fetch(
-      Uri.parse(url),
-      method: 'GET',
-      headers: _headers,
-    );
-    if (res.status < 200 || res.status >= 300) {
-      throw MahomiSourceException(
-        res.status == 404
-            ? 'not_found'
-            : res.status == 403
-            ? 'blocked'
-            : res.status == 429
-            ? 'rate_limited'
-            : 'http_error',
-        'MangaBall HTTP ${res.status}',
-        httpStatus: res.status,
-      );
-    }
-    final decoded = jsonDecode(res.text);
-    if (decoded is! Map) {
-      throw const MahomiSourceException(
-        'schema_error',
-        'MangaBall returned unexpected JSON payload',
-      );
-    }
-    return Map<String, dynamic>.from(decoded);
-  }
-
-  @override
-  Future<EngineResult> search({
-    String keyword = '',
-    int page = 1,
-    int limit = 25,
-  }) async {
-    final url =
-        '$_apiBase/title/search-advanced?keyword=${Uri.encodeQueryComponent(keyword)}&page=$page&limit=$limit';
-    final parsed = await _getJson(url);
-    final rawList = parsed['data'] is List ? parsed['data'] as List : const [];
-    final items = rawList.whereType<Map>().map((e) {
-      final raw = Map<String, dynamic>.from(e);
-      final id = (raw['id'] ?? raw['_id'] ?? '').toString();
-      final slug = raw['slug']?.toString();
-      final titleUrl = slug != null && slug.isNotEmpty
-          ? '$origin/title-detail/$id-$slug'
-          : '$origin/title-detail/$id';
-      return <String, dynamic>{
-        'id': id,
-        'slug': slug,
-        'title': (raw['name'] ?? raw['title'] ?? '').toString().trim(),
-        'url': titleUrl,
-        'poster_url': _resolvePoster(raw),
-        'year': raw['date_published'] is num
-            ? (raw['date_published'] as num).toInt()
-            : null,
-        'latest_chapter': raw['latest_chapter'] is num
-            ? raw['latest_chapter']
-            : null,
-      };
-    }).toList();
-    return EngineResult(items: items);
-  }
-
-  @override
-  Future<EngineResult> getMetadata(String id) async {
-    final parsed = await _getJson(
-      '$_apiBase/title/detail/${Uri.encodeComponent(id)}',
-    );
-    final raw = parsed['data'] is Map
-        ? Map<String, dynamic>.from(parsed['data'] as Map)
-        : const <String, dynamic>{};
-    final langs = raw['availableTranslatedLanguages'] is List
-        ? (raw['availableTranslatedLanguages'] as List)
-              .map((e) => e.toString())
-              .toList()
-        : const <String>[];
-    return EngineResult(
-      item: {
-        'id': (raw['id'] ?? raw['_id'] ?? id).toString(),
-        'title': (raw['name'] ?? raw['title'] ?? '').toString(),
-        'poster_url': _resolvePoster(raw),
-        'languages': langs,
-      },
-    );
-  }
-
-  @override
-  Future<EngineResult> getChapters(
-    String id, {
-    String language = 'en',
-    int pageLimit = 200,
-    int maxPages = 25,
-  }) async {
-    final body = <String, dynamic>{'title_id': id, 'user_id': 'demo_user'};
-    if (language.isNotEmpty && language != 'all') body['lang'] = language;
-    final res = await http.fetch(
-      Uri.parse('$_apiBase/chapter/chapter-listing-by-title-id'),
-      method: 'POST',
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: Uint8List.fromList(utf8.encode(jsonEncode(body))),
-    );
-    if (res.status < 200 || res.status >= 300) {
-      throw MahomiSourceException(
-        res.status == 404 ? 'not_found' : 'http_error',
-        'MangaBall chapters HTTP ${res.status}',
-        httpStatus: res.status,
-      );
-    }
-    final decoded = jsonDecode(res.text);
-    final parsed = decoded is Map
-        ? Map<String, dynamic>.from(decoded)
-        : const <String, dynamic>{};
-    final rawList = parsed['data'] is List ? parsed['data'] as List : const [];
-    final items = rawList
-        .whereType<Map>()
-        .map((e) {
-          final raw = Map<String, dynamic>.from(e);
-          final chId = (raw['id'] ?? raw['_id'] ?? '').toString();
-          final lang = (raw['lang'] ?? raw['translatedLanguage'] ?? language)
-              .toString();
-          return <String, dynamic>{
-            'id': chId,
-            'url': chId.isNotEmpty ? '$origin/chapter-detail/$chId' : null,
-            'number': raw['chapter_number'] ?? raw['number'],
-            'name': raw['name'] ?? raw['title'],
-            'volume': raw['volume'],
-            'language': lang,
-            'scanlator': extractScanlatorName(raw),
-            'updated_at': raw['updated_at'] ?? raw['created_at'],
-          };
-        })
-        .where((c) => (c['id']?.toString() ?? '').isNotEmpty)
-        .toList();
-    return EngineResult(items: items);
-  }
-
-  @override
-  Future<EngineResult> getPages(String chapterId) async {
-    final cleanId = chapterId.contains('/chapter-detail/')
-        ? chapterId.split('/chapter-detail/').last.split(RegExp(r'[/?#]')).first
-        : chapterId.trim();
-    final parsed = await _getJson(
-      '$_apiBase/chapter-detail?chapter_id=${Uri.encodeQueryComponent(cleanId)}&user_id=demo_user',
-    );
-    final data = parsed['data'] is Map
-        ? Map<String, dynamic>.from(parsed['data'] as Map)
-        : const <String, dynamic>{};
-    final chapter = data['chapter'] is Map
-        ? Map<String, dynamic>.from(data['chapter'] as Map)
-        : data;
-    final rawPages = chapter['pages'] is List
-        ? chapter['pages'] as List
-        : const [];
-    final items = <Map<String, dynamic>>[];
-    for (var i = 0; i < rawPages.length; i++) {
-      final entry = rawPages[i];
-      var u = entry is Map
-          ? (entry['url'] ?? entry['path'])?.toString()
-          : entry?.toString();
-      if (u == null) continue;
-      u = u.trim().replaceAll('\\', '/');
-      if (u.startsWith('//')) u = 'https:$u';
-      if (!u.startsWith('https://')) continue;
-      items.add({'index': i, 'page': i + 1, 'url': u});
-    }
-    return EngineResult(items: items);
-  }
-}
-
-class _MangadexAdapterClient implements _MahomiAdapterClient {
-  _MangadexAdapterClient({
-    required this.origin,
-    required this.http,
-    required this.userAgentGetter,
-  });
-
-  final String origin;
-  final HttpPolicy http;
-  final String Function() userAgentGetter;
-  static const String _apiBase = 'https://api.mangadex.org';
-
-  Map<String, String> get _headers => {
-    'User-Agent': userAgentGetter(),
-    'Accept': 'application/json',
-  };
-
-  String? _pickTitle(Map<String, dynamic> attrs) {
-    final title = attrs['title'];
-    if (title is Map) {
-      for (final k in const ['en', 'ja-ro', 'ja', 'ko-ro', 'zh-ro']) {
-        final v = title[k]?.toString().trim();
-        if (v != null && v.isNotEmpty) return v;
-      }
-      for (final v in title.values) {
-        final s = v?.toString().trim();
-        if (s != null && s.isNotEmpty) return s;
-      }
-    }
-    return null;
-  }
-
-  String? _coverUrl(Map<String, dynamic> raw) {
-    final id = raw['id']?.toString() ?? '';
-    final rels = raw['relationships'];
-    if (id.isEmpty || rels is! List) return null;
-    for (final r in rels) {
-      if (r is Map && r['type'] == 'cover_art') {
-        final attrs = r['attributes'];
-        final file = attrs is Map ? attrs['fileName']?.toString() : null;
-        if (file != null && file.isNotEmpty) {
-          return 'https://uploads.mangadex.org/covers/$id/$file';
-        }
-      }
-    }
-    return null;
-  }
-
-  Future<Map<String, dynamic>> _getJson(String url) async {
-    final res = await http.fetch(
-      Uri.parse(url),
-      method: 'GET',
-      headers: _headers,
-    );
-    if (res.status < 200 || res.status >= 300) {
-      throw MahomiSourceException(
-        res.status == 404
-            ? 'not_found'
-            : res.status == 403
-            ? 'blocked'
-            : res.status == 429
-            ? 'rate_limited'
-            : 'http_error',
-        'MangaDex HTTP ${res.status}',
-        httpStatus: res.status,
-      );
-    }
-    final decoded = jsonDecode(res.text);
-    if (decoded is! Map) {
-      throw const MahomiSourceException(
-        'schema_error',
-        'MangaDex returned unexpected JSON payload',
-      );
-    }
-    return Map<String, dynamic>.from(decoded);
-  }
-
-  @override
-  Future<EngineResult> search({
-    String keyword = '',
-    int page = 1,
-    int limit = 25,
-  }) async {
-    final offset = (page - 1) * limit;
-    final url =
-        '$_apiBase/manga?title=${Uri.encodeQueryComponent(keyword)}&limit=$limit&offset=$offset&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive';
-    final parsed = await _getJson(url);
-    final rawList = parsed['data'] is List ? parsed['data'] as List : const [];
-    final items = rawList.whereType<Map>().map((e) {
-      final raw = Map<String, dynamic>.from(e);
-      final attrs = raw['attributes'] is Map
-          ? Map<String, dynamic>.from(raw['attributes'] as Map)
-          : const <String, dynamic>{};
-      final id = raw['id']?.toString() ?? '';
-      return <String, dynamic>{
-        'id': id,
-        'slug': id,
-        'title': _pickTitle(attrs) ?? id,
-        'url': '$origin/title/$id',
-        'poster_url': _coverUrl(raw),
-        'year': attrs['year'] is num ? (attrs['year'] as num).toInt() : null,
-        'latest_chapter': num.tryParse(attrs['lastChapter']?.toString() ?? ''),
-      };
-    }).toList();
-    return EngineResult(items: items);
-  }
-
-  @override
-  Future<EngineResult> getMetadata(String id) async {
-    final parsed = await _getJson(
-      '$_apiBase/manga/${Uri.encodeComponent(id)}?includes[]=cover_art',
-    );
-    final raw = parsed['data'] is Map
-        ? Map<String, dynamic>.from(parsed['data'] as Map)
-        : const <String, dynamic>{};
-    final attrs = raw['attributes'] is Map
-        ? Map<String, dynamic>.from(raw['attributes'] as Map)
-        : const <String, dynamic>{};
-    final langs = attrs['availableTranslatedLanguages'] is List
-        ? (attrs['availableTranslatedLanguages'] as List)
-              .map((e) => e.toString())
-              .toList()
-        : const <String>[];
-    return EngineResult(
-      item: {
-        'id': (raw['id'] ?? id).toString(),
-        'title': _pickTitle(attrs) ?? '',
-        'poster_url': _coverUrl(raw),
-        'languages': langs,
-      },
-    );
-  }
-
-  @override
-  Future<EngineResult> getChapters(
-    String id, {
-    String language = 'en',
-    int pageLimit = 500,
-    int maxPages = 10,
-  }) async {
-    // MangaDex /feed supports up to 500 items per page — maximize page size
-    // and fetch remaining pages in parallel once page 0 returns `total`.
-    final effLimit = pageLimit <= 200 ? 500 : pageLimit.clamp(1, 500);
-    final cappedMaxPages = maxPages.clamp(1, 10);
-    final langQuery = (language.isNotEmpty && language != 'all')
-        ? '&translatedLanguage[]=${Uri.encodeQueryComponent(language)}'
-        : '';
-
-    List<Map<String, dynamic>> parseFeed(List rawList) {
-      final parsedItems = <Map<String, dynamic>>[];
-      for (final e in rawList) {
-        if (e is! Map) continue;
-        final raw = Map<String, dynamic>.from(e);
-        final attrs = raw['attributes'] is Map
-            ? Map<String, dynamic>.from(raw['attributes'] as Map)
-            : const <String, dynamic>{};
-        final rels = raw['relationships'] is List
-            ? raw['relationships'] as List
-            : const [];
-        String? scanlator;
-        for (final r in rels) {
-          if (r is Map && r['type'] == 'scanlation_group') {
-            final ra = r['attributes'];
-            final name = ra is Map ? ra['name']?.toString().trim() : null;
-            if (name != null && name.isNotEmpty) {
-              scanlator = name;
-              break;
-            }
-          }
-        }
-        final chId = raw['id']?.toString() ?? '';
-        final ext = attrs['externalUrl']?.toString();
-        final pages = attrs['pages'] is num
-            ? (attrs['pages'] as num).toInt()
-            : 0;
-        parsedItems.add({
-          'id': chId,
-          'url': '$origin/chapter/$chId',
-          'number': attrs['chapter'],
-          'name': attrs['title'],
-          'volume': attrs['volume'],
-          'language': attrs['translatedLanguage'] ?? language,
-          'scanlator': scanlator,
-          'external_url': ext,
-          'pages_count': pages,
-          'updated_at': attrs['updatedAt'] ?? attrs['publishAt'],
-        });
-      }
-      return parsedItems;
-    }
-
-    Future<Map<String, dynamic>> fetchPage(int pageIndex) {
-      final offset = pageIndex * effLimit;
-      final url =
-          '$_apiBase/manga/${Uri.encodeComponent(id)}/feed?limit=$effLimit&offset=$offset&order[chapter]=desc$langQuery&includes[]=scanlation_group&contentRating[]=safe&contentRating[]=suggestive';
-      return _getJson(url);
-    }
-
-    final firstParsed = await fetchPage(0);
-    final firstRaw = firstParsed['data'] is List
-        ? firstParsed['data'] as List
-        : const [];
-    final all = <Map<String, dynamic>>[...parseFeed(firstRaw)];
-    final total = firstParsed['total'] is num
-        ? (firstParsed['total'] as num).toInt()
-        : null;
-
-    if (firstRaw.length >= effLimit &&
-        total != null &&
-        total > firstRaw.length) {
-      final totalPages = ((total + effLimit - 1) ~/ effLimit).clamp(
-        1,
-        cappedMaxPages,
-      );
-      if (totalPages > 1) {
-        final extraPages = await Future.wait([
-          for (var p = 1; p < totalPages; p++) fetchPage(p),
-        ]);
-        for (final pageJson in extraPages) {
-          final rawList = pageJson['data'] is List
-              ? pageJson['data'] as List
-              : const [];
-          all.addAll(parseFeed(rawList));
-        }
-      }
-    }
-
-    final hosted = all.where((c) {
-      final ext = c['external_url']?.toString() ?? '';
-      final pages = c['pages_count'] is int ? c['pages_count'] as int : 0;
-      return ext.isEmpty && pages > 0;
-    }).toList();
-    return EngineResult(items: hosted.isNotEmpty ? hosted : all);
-  }
-
-  @override
-  Future<EngineResult> getPages(String chapterId) async {
-    final parsed = await _getJson(
-      '$_apiBase/at-home/server/${Uri.encodeComponent(chapterId.trim())}',
-    );
-    final base = (parsed['baseUrl'] ?? '').toString().replaceAll(
-      RegExp(r'/+$'),
-      '',
-    );
-    if (!base.startsWith('https://')) {
-      throw const MahomiSourceException(
-        'schema_error',
-        'MangaDex at-home server returned invalid baseUrl',
-      );
-    }
-    final ch = parsed['chapter'] is Map
-        ? Map<String, dynamic>.from(parsed['chapter'] as Map)
-        : const <String, dynamic>{};
-    final hash = (ch['hash'] ?? '').toString().trim();
-    if (hash.isEmpty || hash.contains('/') || hash.contains('..')) {
-      throw const MahomiSourceException(
-        'schema_error',
-        'MangaDex at-home server returned invalid hash',
-      );
-    }
-    final data = ch['data'] is List ? ch['data'] as List : const [];
-    final items = <Map<String, dynamic>>[];
-    for (var i = 0; i < data.length; i++) {
-      final file = (data[i] ?? '').toString().trim();
-      if (file.isEmpty || file.contains('/') || file.contains('..')) continue;
-      items.add({
-        'index': items.length,
-        'page': items.length + 1,
-        'url':
-            '$base/data/${Uri.encodeComponent(hash)}/${Uri.encodeComponent(file)}',
-      });
-    }
-    return EngineResult(items: items);
-  }
-}
-
-class _FanfoxAdapterClient implements _MahomiAdapterClient {
-  _FanfoxAdapterClient({
-    required this.origin,
-    required this.http,
-    required this.userAgentGetter,
-  });
-
-  final String origin;
-  final HttpPolicy http;
-  final String Function() userAgentGetter;
-
-  Map<String, String> get _headers => {
-    'User-Agent': userAgentGetter(),
-    'Referer': '$origin/',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  };
-
-  String _abs(String raw) {
-    final t = raw.trim().replaceAll('&amp;', '&');
-    if (t.startsWith('//')) return 'https:$t';
-    if (t.startsWith('http')) return t;
-    return '$origin/${t.replaceFirst(RegExp(r'^/+'), '')}';
-  }
-
-  String _chapterPath(String raw) {
-    var s = raw.trim();
-    if (s.contains('/roll_manga/')) s = s.split('/roll_manga/').last;
-    if (s.contains('/manga/')) s = s.split('/manga/').last;
-    s = s.split(RegExp(r'[?#]')).first.replaceAll(RegExp(r'^/+|/+$'), '');
-    return s.replaceFirst(RegExp(r'/\d+\.html?$', caseSensitive: false), '');
-  }
-
-  @override
-  Future<EngineResult> search({
-    String keyword = '',
-    int page = 1,
-    int limit = 25,
-  }) async {
-    final q = Uri.encodeQueryComponent(keyword.trim()).replaceAll('%20', '+');
-    final url = page > 1
-        ? '$origin/search?k=$q&page=$page'
-        : '$origin/search?k=$q';
-    final res = await http.fetch(
-      Uri.parse(url),
-      method: 'GET',
-      headers: _headers,
-    );
-    final html = res.text;
-    final items = <Map<String, dynamic>>[];
-    final blockRe = RegExp(
-      r'<a\s+href="([^"]*/manga/([^"/]+)[^"]*)"[^>]*>.*?<img[^>]*src="([^"]+)"[^>]*>.*?<p\s+class="title">([^<]+)</p>',
-      caseSensitive: false,
-      dotAll: true,
-    );
-    final seen = <String>{};
-    for (final m in blockRe.allMatches(html)) {
-      final slug = m.group(2)!.trim();
-      if (!seen.add(slug)) continue;
-      items.add({
-        'id': slug,
-        'slug': slug,
-        'title': m.group(4)!.trim(),
-        'url': '$origin/manga/$slug',
-        'poster_url': _abs(m.group(3)!),
-      });
-      if (items.length >= limit) break;
-    }
-    return EngineResult(items: items);
-  }
-
-  @override
-  Future<EngineResult> getMetadata(String id) async {
-    final slug = id.contains('/manga/')
-        ? id.split('/manga/').last.split(RegExp(r'[/?#]')).first
-        : id.trim();
-    return EngineResult(
-      item: {
-        'id': slug,
-        'title': slug,
-        'url': '$origin/manga/$slug',
-        'languages': const ['en'],
-      },
-    );
-  }
-
-  @override
-  Future<EngineResult> getChapters(
-    String id, {
-    String language = 'en',
-    int pageLimit = 200,
-    int maxPages = 25,
-  }) async {
-    final slug = id.contains('/manga/')
-        ? id.split('/manga/').last.split(RegExp(r'[/?#]')).first
-        : id.trim();
-    final res = await http.fetch(
-      Uri.parse('$origin/manga/$slug'),
-      method: 'GET',
-      headers: _headers,
-    );
-    final html = res.text;
-    final items = <Map<String, dynamic>>[];
-    final seen = <String>{};
-    final chRe = RegExp(
-      r'<a\s+href="([^"]*/manga/[^"]+/c(\d+(?:\.\d+)?)/1\.html)"[^>]*>(.*?)</a>',
-      caseSensitive: false,
-      dotAll: true,
-    );
-    for (final m in chRe.allMatches(html)) {
-      final path = _chapterPath(m.group(1)!);
-      if (!seen.add(path)) continue;
-      final numStr = m.group(2)!;
-      items.add({
-        'id': path,
-        'url': '$origin/manga/$path/1.html',
-        'number': double.tryParse(numStr) ?? numStr,
-        'name': 'Ch $numStr',
-        'language': 'en',
-        'scanlator': null,
-        'updated_at': null,
-      });
-    }
-    return EngineResult(items: items);
-  }
-
-  @override
-  Future<EngineResult> getPages(String chapterId) async {
-    final path = _chapterPath(chapterId);
-    final rollRes = await http.fetch(
-      Uri.parse('$origin/roll_manga/$path/1.html'),
-      method: 'GET',
-      headers: _headers,
-    );
-    final rollRe = RegExp(r'data-original="([^"]+)"', caseSensitive: false);
-    final items = <Map<String, dynamic>>[];
-    for (final m in rollRe.allMatches(rollRes.text)) {
-      final url = _abs(m.group(1)!);
-      if (url.contains('MF-Loading') || url.contains('nopicture')) continue;
-      items.add({'index': items.length, 'page': items.length + 1, 'url': url});
-    }
-    if (items.isNotEmpty) return EngineResult(items: items);
-
-    // Fallback: split-page reader (/manga/{slug}/{chapter}/1.html, 2.html, ...)
-    final p1 = await http.fetch(
-      Uri.parse('$origin/manga/$path/1.html'),
-      method: 'GET',
-      headers: _headers,
-    );
-    final imgRe = RegExp(
-      r'<img[^>]*id="image"[^>]*src="([^"]+)"',
-      caseSensitive: false,
-    );
-    final selectBlock = RegExp(
-      r'<select[^>]*page[^>]*>([\s\S]*?)</select>',
-      caseSensitive: false,
-    ).firstMatch(p1.text)?.group(1);
-    final optRe = RegExp(r'<option[^>]*value="([^"]+)"', caseSensitive: false);
-    final firstImg = imgRe.firstMatch(p1.text)?.group(1);
-    if (firstImg != null) {
-      items.add({'index': 0, 'page': 1, 'url': _abs(firstImg)});
-    }
-    final pageUrlSource = selectBlock ?? p1.text;
-    final pageUrls = optRe
-        .allMatches(pageUrlSource)
-        .map((m) => _abs(m.group(1)!))
-        .where((u) => RegExp(r'/\d+\.html?(?:[?#]|$)', caseSensitive: false).hasMatch(u))
-        .toSet()
-        .skip(1)
-        .take(199)
-        .toList();
-    for (var start = 0; start < pageUrls.length; start += 4) {
-      final batch = pageUrls.skip(start).take(4).toList();
-      final results = await Future.wait(
-        batch.map((u) async {
-          try {
-            final pr = await http.fetch(
-              Uri.parse(u),
-              method: 'GET',
-              headers: _headers,
-            );
-            return imgRe.firstMatch(pr.text)?.group(1);
-          } catch (_) {
-            return null;
-          }
-        }),
-      );
-      for (final src in results) {
-        if (src != null) {
-          items.add({
-            'index': items.length,
-            'page': items.length + 1,
-            'url': _abs(src),
-          });
-        }
-      }
-    }
-    return EngineResult(items: items);
-  }
-}
-
-/// Fast Google Drive HTTP fetcher with persistent connection reuse, gzip
-/// compression, no-cache headers, and automatic virus-scan confirmation bypass
-/// so newer `bundle.json` releases load quickly and reliably.
-class _FastDriveBundleFetcher implements BundleHttpFetcher {
-  _FastDriveBundleFetcher()
-    : _client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 8)
-        ..idleTimeout = const Duration(seconds: 15)
-        ..autoUncompress = true;
-
-  final HttpClient _client;
-
-  @override
-  Future<BundleHttpResponse> get(
-    Uri url, {
-    Map<String, String> headers = const {},
-    Duration timeout = const Duration(seconds: 12),
-    int maxBytes = 8 * 1024 * 1024,
-  }) async {
-    final request = await _client.getUrl(url).timeout(timeout);
-    request.followRedirects = false;
-    request.headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-    request.headers.set('Pragma', 'no-cache');
-    request.headers.set('Accept-Encoding', 'gzip');
-    request.headers.set('User-Agent', AppConstants.userAgent);
-    headers.forEach((k, v) => request.headers.set(k, v));
-
-    final response = await request.close().timeout(timeout);
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(timeout)) {
-      builder.add(chunk);
-      if (builder.length > maxBytes) {
-        await response
-            .detachSocket()
-            .then((socket) => socket.destroy())
-            .catchError((_) {});
-        throw MahomiSourceException(
-          'response_too_large',
-          'Bundle exceeded $maxBytes bytes',
-          httpStatus: response.statusCode,
-        );
-      }
-    }
-    final responseHeaders = <String, String>{};
-    response.headers.forEach((name, values) {
-      responseHeaders[name.toLowerCase()] = values.join(', ');
-    });
-    return BundleHttpResponse(
-      status: response.statusCode,
-      headers: responseHeaders,
-      body: builder.takeBytes(),
-    );
-  }
-}
-
-/// Wraps [IoHttpTransport] to inject persisted cookies & capture `Set-Cookie`
-/// responses automatically across all Mahomi API requests.
-class _CookieAwareTransport implements HttpTransport {
-  _CookieAwareTransport({
-    required this.cookieStore,
-    required this.userAgentGetter,
-  });
-
-  final CookieStore cookieStore;
-  final String Function() userAgentGetter;
-  final IoHttpTransport _inner = IoHttpTransport();
-
-  @override
-  Future<TransportResponse> send(
-    String method,
-    Uri url, {
-    Map<String, String> headers = const {},
-    Uint8List? body,
-    Duration timeout = const Duration(seconds: 25),
-    int maxBytes = 8 * 1024 * 1024,
-  }) async {
-    final effectiveHeaders = Map<String, String>.from(headers);
-    final hasCookie = effectiveHeaders.keys.any(
-      (k) => k.toLowerCase() == 'cookie',
-    );
-    if (!hasCookie) {
-      final cookie = cookieStore.cookieHeaderForUrl(url.toString());
-      if (cookie != null && cookie.isNotEmpty) {
-        effectiveHeaders['Cookie'] = cookie;
-      }
-    }
-    if (!effectiveHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
-      effectiveHeaders['User-Agent'] = userAgentGetter();
-    }
-
-    final response = await _inner.send(
-      method,
-      url,
-      headers: effectiveHeaders,
-      body: body,
-      timeout: timeout,
-      maxBytes: maxBytes,
-    );
-
-    final setCookie = response.header('set-cookie');
-    if (setCookie != null && setCookie.isNotEmpty) {
-      unawaited(
-        cookieStore.setCookieHeaders(url.toString(), setCookie.split('\n')),
-      );
-    }
-    return response;
-  }
-}
