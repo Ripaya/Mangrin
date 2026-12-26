@@ -1,7 +1,7 @@
 # BRANDING.md — Mangrin Brand Identity Specification
 
 ## Brand Essence: "Mangrin" (Manga + Grin)
-Mangrin's visual identity pairs stark, high-contrast manga print drama with sharp acid-editorial accents. The redesigned **Symmetrical Manga-M Grin Crest** is mathematically mirrored around the vertical centerline (`x = 54`): a clean crimson `"M"` emblem with two happy chartreuse crescent eye arches and a wide negative-space anime grin—no tilt, no drop-shadow echo, no floating dot, and no mismatched cutouts across launcher, monochrome, splash, and `24dp` notification icons.
+Mangrin's visual identity pairs stark, high-contrast manga print drama with sharp acid-editorial accents. The **Origami-M Grin Crest** (Concept C) unites a symmetrical, flared origami `"M"` monogram (`#E00001`) with a razor-clean tapered chartreuse grin swoosh (`#BED050`)—zero tilt, zero drop-shadow echo, zero stray dots or face clutter, and 100% identical geometry across launcher, monochrome, splash, banner, and `24dp` notification icons.
 
 ---
 
@@ -9,8 +9,8 @@ Mangrin's visual identity pairs stark, high-contrast manga print drama with shar
 
 | Role | Name | Hex | Usage |
 | :--- | :--- | :--- | :--- |
-| **Primary** | **Crimson Lipstick** | `#E00001` | Crest silhouette, `"mang"` wordmark fill, active nav capsule, primary CTAs |
-| **Secondary** | **Acid Chartreuse** | `#BED050` | Symmetric eye arches, squiggle accent, active highlights (always paired with dark `#141508` ink!) |
+| **Primary** | **Crimson Lipstick** | `#E00001` | Flared origami `"M"` monogram, `"mang"` wordmark fill, active nav capsule, primary CTAs |
+| **Secondary** | **Acid Chartreuse** | `#BED050` | Tapered grin swoosh, squiggle accent, active highlights (always paired with dark `#141508` ink!) |
 | **Silhouette / Touch** | **Warm Stone** | `#98938B` | Header accents, subtle dividers, tertiary surfaces |
 | **Light Surface** | **Pure Paper** | `#FFFFFF` | Light canvas & daytime launcher background (cards `#F5F4F2`, controls `#EAE7E1`, muted text `#524E47`) |
 | **Dark Surface** | **OLED Ink** | `#000000` | Dark canvas & night launcher background (cards `#141413`, controls `#262521`, muted text `#C4BFB7`) |
@@ -18,11 +18,11 @@ Mangrin's visual identity pairs stark, high-contrast manga print drama with shar
 ---
 
 ## Logo & Adaptive Icon Rules
-- **Strict Symmetry:** Zero rotation, zero echo shadow layer, zero stray circles/tails. Centered cleanly at `(54, 54)` inside the `66dp` Android adaptive safe zone (`x ∈ [24.5, 83.5]`, `y ∈ [27.5, 79.5]`).
-- **Even-Odd Consistency:** The exact same crest, grin, and eye-arch vector paths power:
-  - `res/drawable/ic_launcher_foreground.xml` (crimson crest with transparent grin + chartreuse `#BED050` eyes)
-  - `res/drawable/ic_launcher_monochrome.xml` (even-odd cutouts for grin + both eyes)
-  - `res/drawable/ic_notification.xml` (`24dp` status-bar icon — exact same grin + both eyes silhouette!)
+- **Strict Symmetry:** Zero rotation, zero echo shadow layer, zero stray circles/tails. Centered cleanly at `(54, 54)` inside the `66dp` Android adaptive safe zone.
+- **Identical Geometry:** The exact same flared `"M"` and tapered grin-swoosh vector paths power:
+  - `res/drawable/ic_launcher_foreground.xml` (crimson `"M"` + chartreuse `#BED050` grin swoosh)
+  - `res/drawable/ic_launcher_monochrome.xml` (monochrome Material You themed icon)
+  - `res/drawable/ic_notification.xml` (`24dp` status-bar icon — exact same `"M"` + grin silhouette!)
   - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` & `ic_launcher_round.png`
   - `res/drawable/launch_background.xml` & `drawable-v21/launch_background.xml`
 
