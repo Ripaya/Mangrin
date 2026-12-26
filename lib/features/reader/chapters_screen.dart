@@ -220,6 +220,45 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
 
   void _rebuild(VoidCallback fn) => setState(fn);
 
+  DEpisode? _targetChapterForPill({
+    required TrackedEntry? tracked,
+    required double chaptersReadCount,
+    required double? chapterWatermark,
+    required Set<String> readKeys,
+    required Set<String> unreadKeys,
+  }) {
+    final ordered = _canonicalAscendingChapters();
+    if (ordered.isEmpty) return null;
+    final savedCh = tracked?.lastPageChapterNumber;
+    final savedPage = tracked?.lastPageIndex;
+    if (savedCh != null && savedCh > 0 && savedPage != null && savedPage > 0) {
+      final savedIdx = ordered.indexWhere((ep) {
+        final numVal = parseEpisodeNumber(ep, title: widget.media.title);
+        return numVal != null && (numVal - savedCh).abs() < 1e-6;
+      });
+      if (savedIdx >= 0 &&
+          !isChapterMarkedRead(
+            ordered[savedIdx],
+            chaptersRead: chaptersReadCount,
+            chapterReadWatermark: chapterWatermark,
+            readKeys: readKeys,
+            unreadKeys: unreadKeys,
+            title: widget.media.title,
+          )) {
+        return ordered[savedIdx];
+      }
+    }
+    final idx = nextUnreadChapterIndex(
+      ordered,
+      chaptersReadCount,
+      chapterReadWatermark: chapterWatermark,
+      readKeys: readKeys,
+      unreadKeys: unreadKeys,
+      title: widget.media.title,
+    );
+    return ordered[idx];
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
@@ -229,15 +268,17 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     final prefs = widget.prefs ?? scope?.prefs;
     final anilistAuth = widget.anilistAuth ?? scope?.anilistAuth;
 
-    final displayMode = prefs?.chapterDisplayMode ?? ChapterDisplayMode.full;
-    final swipeLeft =
-        prefs?.chapterSwipeLeftAction ?? ChapterSwipeAction.toggleRead;
-    final swipeRight =
-        prefs?.chapterSwipeRightAction ?? ChapterSwipeAction.toggleBookmark;
-    final hideGaps = prefs?.hideMissingChapterGaps ?? false;
-    final dlOnly = prefs?.downloadedOnlyMode ?? false;
-
-    return Scaffold(
+    return PopScope(
+      canPop: !_selectionMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectionMode) {
+          setState(() {
+            _selectedIds.clear();
+            _lastSelectedKey = null;
+          });
+        }
+      },
+      child: Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
         listenable: Listenable.merge([
@@ -246,6 +287,15 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           ?prefs,
         ]),
         builder: (context, _) {
+          final displayMode =
+              prefs?.chapterDisplayMode ?? ChapterDisplayMode.full;
+          final swipeLeft =
+              prefs?.chapterSwipeLeftAction ?? ChapterSwipeAction.toggleRead;
+          final swipeRight =
+              prefs?.chapterSwipeRightAction ??
+              ChapterSwipeAction.toggleBookmark;
+          final hideGaps = prefs?.hideMissingChapterGaps ?? false;
+          final dlOnly = prefs?.downloadedOnlyMode ?? false;
           final tracked = widget.library.stateFor(widget.media.id);
           final chaptersReadCount = tracked?.chaptersRead ?? 0;
           final chapterWatermark = tracked?.chapterReadWatermark;
@@ -317,6 +367,14 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           final headerFg =
               isDefaultTertiary ? colors.onBackground : colors.onTertiary;
 
+          final allowFloating = rows.isNotEmpty && _showFloatingPill;
+          final pillTargetChapter = _targetChapterForPill(
+            tracked: tracked,
+            chaptersReadCount: chaptersReadCount,
+            chapterWatermark: chapterWatermark,
+            readKeys: readKeys,
+            unreadKeys: unreadKeys,
+          );
           final activeTitleDownloads = _downloads.queue
               .where(
                 (t) =>
@@ -414,41 +472,33 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                             prefs,
                                             anilistAuth,
                                           ),
-                                          onReadTap: _chapters.isEmpty
+                                          onReadTap: pillTargetChapter == null
                                               ? null
-                                              : () {
-                                                  final ordered =
-                                                      _canonicalAscendingChapters();
-                                                  if (ordered.isEmpty) return;
-                                                  final idx =
-                                                      nextUnreadChapterIndex(
-                                                    ordered,
-                                                    chaptersReadCount,
-                                                    chapterReadWatermark:
-                                                        chapterWatermark,
-                                                    readKeys: readKeys,
-                                                    unreadKeys: unreadKeys,
-                                                    title: widget.media.title,
-                                                  );
-                                                  _openReader(ordered[idx]);
-                                                },
+                                              : () => _openReader(
+                                                  pillTargetChapter,
+                                                ),
                                         ),
                                         if (_chapters.isNotEmpty) ...[
                                           const SizedBox(height: 12),
                                           Row(
                                             children: [
-                                              Text(
-                                                unreadTotal == 0
-                                                    ? 'All caught up'
-                                                    : '$unreadTotal unread · ${_chapters.length} total',
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: colors.mutedInk,
+                                              Expanded(
+                                                child: Text(
+                                                  unreadTotal == 0
+                                                      ? 'All caught up'
+                                                      : '$unreadTotal unread · ${_chapters.length} total',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: colors.mutedInk,
+                                                  ),
                                                 ),
                                               ),
-                                              const Spacer(),
-                                              if (downloadedKeys.isNotEmpty)
+                                              if (downloadedKeys.isNotEmpty) ...[
+                                                const SizedBox(width: 8),
                                                 Text(
                                                   '${countOfflineChapters(downloadedKeys)} offline',
                                                   style: TextStyle(
@@ -457,6 +507,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                                     color: colors.secondaryInk,
                                                   ),
                                                 ),
+                                              ],
                                             ],
                                           ),
                                           const SizedBox(height: 4),
@@ -466,6 +517,12 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                             trackColor: colors.surfaceControl,
                                           ),
                                         ],
+                                        const SizedBox(height: 12),
+                                        _buildFilterSortRow(
+                                          colors: colors,
+                                          prefs: prefs,
+                                          displayMode: displayMode,
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -475,7 +532,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                     child: Padding(
                                       padding: const EdgeInsets.fromLTRB(
                                         24,
-                                        64,
+                                        40,
                                         24,
                                         48,
                                       ),
@@ -505,9 +562,11 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                                 label: 'Clear filter',
                                                 size: MangrinButtonSize.compact,
                                                 tone: MangrinTone.primary,
-                                                onPressed: () => setState(
-                                                  () => _filter = 'All',
-                                                ),
+                                                onPressed: () => setState(() {
+                                                  _filter = 'All';
+                                                  _showFloatingPill = false;
+                                                  _filterSortVisible = true;
+                                                }),
                                               ),
                                             ),
                                           ],
@@ -519,7 +578,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                   SliverPadding(
                                     padding: EdgeInsets.fromLTRB(
                                       16,
-                                      44,
+                                      4,
                                       16,
                                       (_selectionMode ? 104 : 24) + bottomPad,
                                     ),
@@ -650,7 +709,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   color: isRead
-                                      ? colors.tertiary
+                                      ? colors.mutedInk
                                       : colors.onBackground,
                                 ),
                               ),
@@ -737,7 +796,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                         value: dlTask.totalPages > 0
                                             ? dlTask.progress
                                             : null,
-                                        color: colors.secondary,
+                                        color: colors.secondaryInk,
                                       ),
                                     )
                                   else if (dlTask != null &&
@@ -765,7 +824,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       icon: Icon(
                                         Icons.error_outline_rounded,
                                         size: 19,
-                                        color: colors.primary,
+                                        color: colors.primaryInk,
                                       ),
                                       onPressed: () => _downloads.retryTask(
                                         dlTask.mediaId,
@@ -855,7 +914,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                           }
 
                           return Dismissible(
-                            key: ValueKey('swipe_$key'),
+                            key: ValueKey('swipe_${key}_$index'),
                             direction: swipeLeft != ChapterSwipeAction.disabled &&
                                     swipeRight != ChapterSwipeAction.disabled
                                 ? DismissDirection.horizontal
@@ -911,74 +970,48 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               ),
                             ),
                           ),
+                        // Floating Filter/Sort pills placed before the Read pill
+                        // so they tuck cleanly behind it when scrolled away.
+                        _buildFloatingFilterSortPills(
+                          context: context,
+                          colors: colors,
+                          prefs: prefs,
+                          displayMode: displayMode,
+                          shown: allowFloating && _filterSortVisible,
+                          topOffset: 70.0,
+                        ),
                         // Hybrid floating Read+Menu pill at top (mirrors Content View's bottom pill)
                         Positioned(
                           top: 8,
                           left: 20,
                           right: 20,
                           child: IgnorePointer(
-                            ignoring: !_showFloatingPill,
+                            ignoring: !allowFloating,
                             child: AnimatedSlide(
-                              offset: _showFloatingPill
+                              offset: allowFloating
                                   ? Offset.zero
                                   : const Offset(0, -1.4),
                               duration: const Duration(milliseconds: 260),
                               curve: Curves.easeOutCubic,
                               child: AnimatedOpacity(
-                                opacity: _showFloatingPill ? 1.0 : 0.0,
+                                opacity: allowFloating ? 1.0 : 0.0,
                                 duration: const Duration(milliseconds: 200),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(28),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.28,
-                                        ),
-                                        blurRadius: 18,
-                                        offset: const Offset(0, 8),
-                                      ),
-                                    ],
+                                child: ContentActionPill(
+                                  tracked: tracked,
+                                  loading: _refreshing,
+                                  activeDownloadCount: activeTitleDownloads,
+                                  menu: _buildMenuContext(
+                                    tracked,
+                                    prefs,
+                                    anilistAuth,
                                   ),
-                                  child: ContentActionPill(
-                                    tracked: tracked,
-                                    loading: _refreshing,
-                                    activeDownloadCount: activeTitleDownloads,
-                                    menu: _buildMenuContext(
-                                      tracked,
-                                      prefs,
-                                      anilistAuth,
-                                    ),
-                                    onReadTap: _chapters.isEmpty
-                                        ? null
-                                        : () {
-                                            final ordered =
-                                                _canonicalAscendingChapters();
-                                            if (ordered.isEmpty) return;
-                                            final idx = nextUnreadChapterIndex(
-                                              ordered,
-                                              chaptersReadCount,
-                                              chapterReadWatermark:
-                                                  chapterWatermark,
-                                              readKeys: readKeys,
-                                              unreadKeys: unreadKeys,
-                                              title: widget.media.title,
-                                            );
-                                            _openReader(ordered[idx]);
-                                          },
-                                  ),
+                                  onReadTap: pillTargetChapter == null
+                                      ? null
+                                      : () => _openReader(pillTargetChapter),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                        _buildFloatingFilterSortPills(
-                          context: context,
-                          colors: colors,
-                          prefs: prefs,
-                          displayMode: displayMode,
-                          visible: visible,
-                          topOffset: _showFloatingPill ? 70.0 : 120.0,
                         ),
                       ],
                     ),
@@ -1001,6 +1034,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
             ],
           );
         },
+      ),
       ),
     );
   }

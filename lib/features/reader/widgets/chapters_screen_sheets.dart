@@ -106,7 +106,11 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
                         label: f,
                         selected: _filter == f,
                         onTap: () {
-                          _rebuild(() => _filter = f);
+                          _rebuild(() {
+                            _filter = f;
+                            _showFloatingPill = false;
+                            _filterSortVisible = true;
+                          });
                           setModalState(() {});
                         },
                       ),
@@ -164,16 +168,7 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colors.tertiary.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
+                const MangrinSheetHandle(),
                 const SizedBox(height: 14),
                 Text(
                   'Sort',
@@ -198,8 +193,8 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
                               : Icons.arrow_upward_rounded)
                           : Icons.sort_rounded,
                       color: _sortBy == option
-                          ? colors.primary
-                          : colors.tertiary,
+                          ? colors.primaryInk
+                          : colors.mutedInk,
                     ),
                     trailing: _sortBy == option
                         ? Text(
@@ -207,7 +202,7 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              color: colors.primary,
+                              color: colors.primaryInk,
                             ),
                           )
                         : null,
@@ -302,33 +297,38 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
             st.copyWith(stickToScanlator: false),
           );
         }
-        if (mounted && Navigator.of(context).canPop()) {
+        try {
+          await _refreshChapters(
+            overrideStickToScanlator: false,
+            clearScanlator: true,
+            forceRefresh: true,
+            rethrowOnError: true,
+          );
+        } catch (e) {
+          if (mounted) _showMessage(mahomiErrorMessage(e));
+          return;
+        }
+        if (!mounted || _chapters.isEmpty) return;
+        final asc = _canonicalAscendingChapters();
+        var nextIdx = asc.indexWhere((c) {
+          final scanMatch = (c.scanlator ?? '').trim().toLowerCase() ==
+              nextScanlator.trim().toLowerCase();
+          final numVal = parseEpisodeNumber(c, title: widget.media.title);
+          if (prevLimit != null && numVal != null) {
+            return scanMatch && numVal > prevLimit + 1e-6;
+          }
+          return scanMatch;
+        });
+        if (nextIdx < 0 && prevLimit != null) {
+          nextIdx = asc.indexWhere((c) {
+            final numVal = parseEpisodeNumber(c, title: widget.media.title);
+            return numVal != null && numVal > prevLimit + 1e-6;
+          });
+        }
+        if (Navigator.of(context).canPop()) {
           Navigator.of(context).pop();
         }
-        await _refreshChapters(
-          overrideStickToScanlator: false,
-          clearScanlator: true,
-          forceRefresh: true,
-        );
-        if (mounted && _chapters.isNotEmpty) {
-          final asc = _canonicalAscendingChapters();
-          var nextIdx = asc.indexWhere((c) {
-            final scanMatch = (c.scanlator ?? '').trim().toLowerCase() ==
-                nextScanlator.trim().toLowerCase();
-            final numVal = parseEpisodeNumber(c, title: widget.media.title);
-            if (prevLimit != null && numVal != null) {
-              return scanMatch && numVal > prevLimit + 1e-6;
-            }
-            return scanMatch;
-          });
-          if (nextIdx < 0 && prevLimit != null) {
-            nextIdx = asc.indexWhere((c) {
-              final numVal = parseEpisodeNumber(c, title: widget.media.title);
-              return numVal != null && numVal > prevLimit + 1e-6;
-            });
-          }
-          _openReader(asc[nextIdx >= 0 ? nextIdx : asc.length - 1]);
-        }
+        _openReader(asc[nextIdx >= 0 ? nextIdx : asc.length - 1]);
       },
     );
     ReaderScreen.open(

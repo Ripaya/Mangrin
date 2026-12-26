@@ -3,15 +3,20 @@ part of '../stack_tab_view.dart';
 /// Filter/sort sheet and bulk action sheets for [_StackTabViewState].
 extension _StackTabSheetsX on _StackTabViewState {
   void _openHalfPillDropdown() {
-    final colors = MangrinColors.of(context);
+    final hostContext = context;
+    final colors = MangrinColors.of(hostContext);
     showModalBottomSheet<void>(
-      context: context,
+      context: hostContext,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => ListenableBuilder(
-          listenable: widget.prefs,
-          builder: (context, _) {
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setModalState) => ListenableBuilder(
+          listenable: Listenable.merge([
+            widget.prefs,
+            ChapterDownloadService.shared,
+          ]),
+          builder: (sheetContext, _) {
             final currentSort = _effectiveSort();
             final currentAsc = _effectiveAscending();
             final currentLayout = _effectiveLayout();
@@ -25,9 +30,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                     color: colors.background.withValues(alpha: 0.94),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(28),
-                      side: BorderSide(
-                        color: colors.tertiary.withValues(alpha: 0.28),
-                      ),
+                      side: BorderSide(color: colors.borderSubtle),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: ConstrainedBox(
@@ -96,9 +99,10 @@ extension _StackTabSheetsX on _StackTabViewState {
                                 icon: Icons.download_rounded,
                                 selected: false,
                                 onTap: () {
-                                  Navigator.of(context).pop();
+                                  Navigator.of(sheetContext).pop();
+                                  if (!mounted) return;
                                   DownloadsQueueSheet.show(
-                                    context,
+                                    hostContext,
                                     library: widget.library,
                                     prefs: widget.prefs,
                                   );
@@ -193,45 +197,46 @@ extension _StackTabSheetsX on _StackTabViewState {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
-                                  color: colors.tertiary,
+                                  color: colors.mutedInk,
                                 ),
                               ),
                               const Spacer(),
-                              InkWell(
+                              Material(
+                                color: colors.surfaceElevated,
                                 borderRadius: BorderRadius.circular(999),
-                                onTap: () async {
-                                  await _toggleAscending();
-                                  setModalState(() {});
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: colors.surfaceElevated,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        currentAsc
-                                            ? Icons.arrow_upward_rounded
-                                            : Icons.arrow_downward_rounded,
-                                        size: 14,
-                                        color: colors.primary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        currentAsc ? 'Asc' : 'Desc',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: colors.onBackground,
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () async {
+                                    await _toggleAscending();
+                                    setModalState(() {});
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          currentAsc
+                                              ? Icons.arrow_upward_rounded
+                                              : Icons.arrow_downward_rounded,
+                                          size: 14,
+                                          color: colors.primaryInk,
                                         ),
-                                      ),
-                                    ],
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          currentAsc ? 'Asc' : 'Desc',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: colors.onBackground,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -260,7 +265,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
-                              color: colors.tertiary,
+                              color: colors.mutedInk,
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -284,7 +289,6 @@ extension _StackTabSheetsX on _StackTabViewState {
                           SwitchListTile.adaptive(
                             contentPadding: EdgeInsets.zero,
                             dense: true,
-                            activeThumbColor: colors.primary,
                             title: const Text(
                               'Per-category sort & display',
                               style: TextStyle(
@@ -348,18 +352,58 @@ extension _StackTabSheetsX on _StackTabViewState {
 
   Future<void> _bulkMoveCategory() async {
     final cats = widget.library.allCustomTags;
+    final colors = MangrinColors.of(context);
     final picked = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
       builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final c in cats)
-              ListTile(
-                title: Text('#$c'),
-                onTap: () => Navigator.of(ctx).pop(c),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const MangrinSheetHandle(),
+              const SizedBox(height: 12),
+              Text(
+                'Move to Category',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: colors.onBackground,
+                ),
               ),
-          ],
+              const SizedBox(height: 8),
+              if (cats.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Text(
+                    'No custom categories yet',
+                    style: TextStyle(
+                      color: colors.mutedInk,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final c in cats)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '#$c',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          onTap: () => Navigator.of(ctx).pop(c),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -369,18 +413,46 @@ extension _StackTabSheetsX on _StackTabViewState {
   }
 
   Future<void> _bulkSetStatus() async {
+    final colors = MangrinColors.of(context);
     final picked = await showModalBottomSheet<ReadingStatus>(
       context: context,
+      useSafeArea: true,
       builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final s in ReadingStatus.values)
-              ListTile(
-                title: Text(s.label),
-                onTap: () => Navigator.of(ctx).pop(s),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const MangrinSheetHandle(),
+              const SizedBox(height: 12),
+              Text(
+                'Set Reading Status',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: colors.onBackground,
+                ),
               ),
-          ],
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final s in ReadingStatus.values)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          s.label,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onTap: () => Navigator.of(ctx).pop(s),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -390,6 +462,33 @@ extension _StackTabSheetsX on _StackTabViewState {
   }
 
   Future<void> _bulkRemove() async {
+    final count = _selectedIds.length;
+    if (count == 0) return;
+    final colors = MangrinColors.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove from Stack?'),
+        content: Text(
+          'Remove $count selected ${count == 1 ? 'title' : 'titles'} from your Stack?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: TextStyle(color: colors.mutedInk)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.primary,
+              foregroundColor: colors.onPrimary,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
     await widget.library.bulkRemove(Set.from(_selectedIds));
     if (mounted) _rebuild(() => _selectedIds.clear());
   }

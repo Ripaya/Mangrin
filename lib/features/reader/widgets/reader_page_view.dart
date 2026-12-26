@@ -56,6 +56,7 @@ class _CachedReaderPageView extends StatefulWidget {
     required this.fit,
     this.estimatedWidth,
     this.isHorizontal = false,
+    this.isLightBackground = false,
   });
 
   final ReaderController controller;
@@ -63,6 +64,7 @@ class _CachedReaderPageView extends StatefulWidget {
   final BoxFit fit;
   final double? estimatedWidth;
   final bool isHorizontal;
+  final bool isLightBackground;
 
   @override
   State<_CachedReaderPageView> createState() => _CachedReaderPageViewState();
@@ -74,6 +76,9 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
   Future<Uint8List>? _future;
   double? _aspectRatio;
   String? _pageUrl;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageListener;
+  bool _inLifecycleInit = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -81,7 +86,9 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
   @override
   void initState() {
     super.initState();
+    _inLifecycleInit = true;
     _initBytes();
+    _inLifecycleInit = false;
   }
 
   @override
@@ -89,7 +96,25 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pageIndex != widget.pageIndex ||
         oldWidget.controller != widget.controller) {
+      _inLifecycleInit = true;
       _initBytes();
+      _inLifecycleInit = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachImageStream();
+    super.dispose();
+  }
+
+  void _detachImageStream() {
+    final stream = _imageStream;
+    final listener = _imageListener;
+    _imageStream = null;
+    _imageListener = null;
+    if (stream != null && listener != null) {
+      stream.removeListener(listener);
     }
   }
 
@@ -99,25 +124,43 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
       _aspectRatio = cached;
       return;
     }
+    _detachImageStream();
     final provider = MemoryImage(bytes);
     final stream = provider.resolve(const ImageConfiguration());
-    late ImageStreamListener listener;
-    listener = ImageStreamListener((info, _) {
-      final w = info.image.width.toDouble();
-      final h = info.image.height.toDouble();
-      if (w > 0 && h > 0) {
-        final ratio = w / h;
-        widget.controller.cache.putAspectRatio(url, ratio);
-        if (mounted && _pageUrl == url && _aspectRatio == null) {
-          setState(() => _aspectRatio = ratio);
+    final listener = ImageStreamListener(
+      (info, synchronousCall) {
+        final w = info.image.width.toDouble();
+        final h = info.image.height.toDouble();
+        if (w > 0 && h > 0) {
+          final ratio = w / h;
+          widget.controller.cache.putAspectRatio(url, ratio);
+          if (_pageUrl == url && _aspectRatio == null) {
+            if (synchronousCall && _inLifecycleInit) {
+              _aspectRatio = ratio;
+            } else if (mounted) {
+              if (synchronousCall) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _pageUrl == url && _aspectRatio == null) {
+                    setState(() => _aspectRatio = ratio);
+                  }
+                });
+              } else {
+                setState(() => _aspectRatio = ratio);
+              }
+            }
+          }
         }
-      }
-      stream.removeListener(listener);
-    }, onError: (_, _) => stream.removeListener(listener));
+        _detachImageStream();
+      },
+      onError: (_, _) => _detachImageStream(),
+    );
+    _imageStream = stream;
+    _imageListener = listener;
     stream.addListener(listener);
   }
 
   void _initBytes() {
+    _detachImageStream();
     final ctrl = widget.controller;
     _aspectRatio = null;
     _pageUrl = widget.pageIndex < ctrl.pages.length
@@ -145,10 +188,11 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
         }
         return;
       }
+      final url = _pageUrl!;
       _syncBytes = null;
       _future = ctrl.loadPageBytes(widget.pageIndex).then((bytes) {
-        if (_pageUrl != null) {
-          _resolveAspectRatio(bytes, _pageUrl!);
+        if (mounted && _pageUrl == url) {
+          _resolveAspectRatio(bytes, url);
         }
         return bytes;
       });
@@ -158,6 +202,9 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
   void _retry() => setState(_initBytes);
 
   Widget _placeholder() {
+    final tint = widget.isLightBackground
+        ? Colors.black.withValues(alpha: 0.04)
+        : Colors.white.withValues(alpha: 0.03);
     if (widget.isHorizontal) {
       return const SizedBox(
         width: 280,
@@ -172,7 +219,7 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
         width: w,
         height: h.clamp(220.0, 2600.0),
         child: ColoredBox(
-          color: Colors.white.withValues(alpha: 0.03),
+          color: tint,
           child: const Center(
             child: CircularProgressIndicator(strokeWidth: 2.2),
           ),
@@ -189,7 +236,10 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
     final msg = error == null
         ? 'Failed to load page'
         : friendlyErrorMessage(error, fallback: 'Failed to load page');
+    final iconColor = widget.isLightBackground ? Colors.black45 : Colors.white54;
+    final textColor = widget.isLightBackground ? Colors.black87 : Colors.white70;
     return SizedBox(
+      width: widget.isHorizontal ? 280 : widget.estimatedWidth,
       height: 260,
       child: Center(
         child: Padding(
@@ -197,9 +247,9 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.broken_image_rounded,
-                color: Colors.white54,
+                color: iconColor,
                 size: 32,
               ),
               const SizedBox(height: 8),
@@ -208,7 +258,7 @@ class _CachedReaderPageViewState extends State<_CachedReaderPageView>
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                style: TextStyle(color: textColor, fontSize: 12.5),
               ),
               TextButton(onPressed: _retry, child: const Text('Retry')),
             ],

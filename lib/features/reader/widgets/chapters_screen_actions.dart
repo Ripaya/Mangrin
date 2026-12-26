@@ -84,8 +84,16 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
         forceRefresh: forceRefresh,
       );
       if (!mounted) return;
+      final validKeys = {for (final ep in result.chapters) chapterKey(ep)};
       _rebuild(() {
         _chapters = result.chapters;
+        _selectedIds.retainAll(validKeys);
+        if (_lastSelectedKey != null &&
+            !_selectedIds.contains(_lastSelectedKey)) {
+          _lastSelectedKey = null;
+        }
+        _showFloatingPill = false;
+        _filterSortVisible = true;
         _activeSource = result.source;
         _activeLanguage = result.language;
         _availableLanguages = result.availableLanguages;
@@ -581,19 +589,35 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
     });
     var removed = 0;
     final handled = <String>{};
+    final trackedDlKeys =
+        widget.library.stateFor(widget.media.id)?.downloadedChapterKeys ??
+        const <String>{};
     for (final ep in selectedEpisodes) {
       final k = chapterKey(ep);
+      final canonical = canonicalChapterNumberKey(ep, title: widget.media.title);
       handled.add(k);
+      final hadDl =
+          isChapterDownloaded(ep, trackedDlKeys, title: widget.media.title) ||
+          await _downloads.isChapterDownloadedOnDisk(
+            widget.media.id,
+            k,
+            canonicalKey: canonical,
+          );
+      if (!hadDl) continue;
       await _downloads.deleteDownloadedChapter(
         mediaId: widget.media.id,
         key: k,
-        canonicalKey: canonicalChapterNumberKey(ep, title: widget.media.title),
+        canonicalKey: canonical,
         library: widget.library,
       );
       removed++;
     }
     for (final k in keys) {
       if (handled.contains(k)) continue;
+      final hadDl =
+          trackedDlKeys.contains(k) ||
+          await _downloads.isChapterDownloadedOnDisk(widget.media.id, k);
+      if (!hadDl) continue;
       await _downloads.deleteDownloadedChapter(
         mediaId: widget.media.id,
         key: k,
@@ -601,7 +625,11 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       );
       removed++;
     }
-    _showMessage('Removed $removed download(s)');
+    _showMessage(
+      removed > 0
+          ? 'Removed $removed download(s)'
+          : 'No downloaded chapters in selection',
+    );
   }
 
 }

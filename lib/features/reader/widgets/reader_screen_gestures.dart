@@ -120,7 +120,7 @@ extension _ReaderScreenGesturesX on _ReaderScreenState {
       case ReaderTapZonePreset.kindle:
         if (nx < 0.25 && ny > 0.25) {
           action = isRtl ? 1 : -1;
-        } else if (nx > 0.35 && ny > 0.25) {
+        } else if (nx >= 0.25 && ny > 0.25) {
           action = isRtl ? -1 : 1;
         }
       case ReaderTapZonePreset.lShaped:
@@ -402,6 +402,179 @@ extension _ReaderScreenGesturesX on _ReaderScreenState {
       });
     }
     return false;
+  }
+
+  Widget _buildTapZoneGuide(
+    ReaderSettings s,
+    MangrinColors colors,
+    bool isRtl,
+    bool isLightBg,
+  ) {
+    final preset = s.tapZonePreset;
+    if (preset == ReaderTapZonePreset.off) return const SizedBox.shrink();
+    final invertH =
+        s.tapZoneInvert == ReaderTapZoneInvert.horizontal ||
+        s.tapZoneInvert == ReaderTapZoneInvert.both;
+    final invertV =
+        s.tapZoneInvert == ReaderTapZoneInvert.vertical ||
+        s.tapZoneInvert == ReaderTapZoneInvert.both;
+    final fg = isLightBg ? Colors.black87 : Colors.white;
+    final nextColor = colors.primary.withValues(alpha: 0.16);
+    final prevColor = colors.primary.withValues(alpha: 0.10);
+    final menuColor = colors.secondary.withValues(alpha: 0.16);
+
+    Widget zone(String label, Color color) => Container(
+          decoration: BoxDecoration(
+            color: color,
+            border: Border.all(
+              color: fg.withValues(alpha: 0.14),
+              width: 0.5,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(color: fg, fontWeight: FontWeight.w800),
+          ),
+        );
+
+    Widget raw;
+    switch (preset) {
+      case ReaderTapZonePreset.kindle:
+        raw = Column(
+          children: [
+            Expanded(flex: 25, child: zone('Menu', menuColor)),
+            Expanded(
+              flex: 75,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 25,
+                    child: zone(isRtl ? 'Next' : 'Prev', prevColor),
+                  ),
+                  Expanded(
+                    flex: 75,
+                    child: zone(isRtl ? 'Prev' : 'Next', nextColor),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      case ReaderTapZonePreset.lShaped:
+        raw = Column(
+          children: [
+            Expanded(
+              flex: 28,
+              child: zone(isRtl ? 'Next' : 'Prev', prevColor),
+            ),
+            Expanded(
+              flex: 44,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 32,
+                    child: zone(isRtl ? 'Next' : 'Prev', prevColor),
+                  ),
+                  Expanded(flex: 36, child: zone('Menu', menuColor)),
+                  Expanded(
+                    flex: 32,
+                    child: zone(isRtl ? 'Prev' : 'Next', nextColor),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              flex: 28,
+              child: zone(isRtl ? 'Prev' : 'Next', nextColor),
+            ),
+          ],
+        );
+      case ReaderTapZonePreset.edge:
+      case ReaderTapZonePreset.rightAndLeft:
+      case ReaderTapZonePreset.defaultZone:
+        final side = switch (preset) {
+          ReaderTapZonePreset.edge => 22,
+          ReaderTapZonePreset.rightAndLeft => 35,
+          _ => 30,
+        };
+        final mid = 100 - side * 2;
+        raw = Row(
+          children: [
+            Expanded(
+              flex: side,
+              child: zone(isRtl ? 'Next' : 'Prev', prevColor),
+            ),
+            Expanded(flex: mid, child: zone('Menu', menuColor)),
+            Expanded(
+              flex: side,
+              child: zone(isRtl ? 'Prev' : 'Next', nextColor),
+            ),
+          ],
+        );
+      case ReaderTapZonePreset.off:
+        return const SizedBox.shrink();
+    }
+
+    if (invertH || invertV) {
+      raw = LayoutBuilder(
+        builder: (context, constraints) {
+          final cells = <Widget>[];
+          void addCell(
+            double x0,
+            double y0,
+            double x1,
+            double y1,
+            String label,
+            Color color,
+          ) {
+            final fx0 = invertH ? 1.0 - x1 : x0;
+            final fx1 = invertH ? 1.0 - x0 : x1;
+            final fy0 = invertV ? 1.0 - y1 : y0;
+            final fy1 = invertV ? 1.0 - y0 : y1;
+            cells.add(
+              Positioned(
+                left: fx0 * constraints.maxWidth,
+                top: fy0 * constraints.maxHeight,
+                width: (fx1 - fx0) * constraints.maxWidth,
+                height: (fy1 - fy0) * constraints.maxHeight,
+                child: zone(label, color),
+              ),
+            );
+          }
+
+          final prevLabel = isRtl ? 'Next' : 'Prev';
+          final nextLabel = isRtl ? 'Prev' : 'Next';
+          switch (preset) {
+            case ReaderTapZonePreset.kindle:
+              addCell(0, 0, 1, 0.25, 'Menu', menuColor);
+              addCell(0, 0.25, 0.25, 1, prevLabel, prevColor);
+              addCell(0.25, 0.25, 1, 1, nextLabel, nextColor);
+            case ReaderTapZonePreset.lShaped:
+              addCell(0, 0, 1, 0.28, prevLabel, prevColor);
+              addCell(0, 0.28, 0.32, 0.72, prevLabel, prevColor);
+              addCell(0.32, 0.28, 0.68, 0.72, 'Menu', menuColor);
+              addCell(0.68, 0.28, 1, 0.72, nextLabel, nextColor);
+              addCell(0, 0.72, 1, 1, nextLabel, nextColor);
+            case ReaderTapZonePreset.edge:
+            case ReaderTapZonePreset.rightAndLeft:
+            case ReaderTapZonePreset.defaultZone:
+              final sideFrac = switch (preset) {
+                ReaderTapZonePreset.edge => 0.22,
+                ReaderTapZonePreset.rightAndLeft => 0.35,
+                _ => 0.30,
+              };
+              addCell(0, 0, sideFrac, 1, prevLabel, prevColor);
+              addCell(sideFrac, 0, 1 - sideFrac, 1, 'Menu', menuColor);
+              addCell(1 - sideFrac, 0, 1, 1, nextLabel, nextColor);
+            case ReaderTapZonePreset.off:
+              break;
+          }
+          return Stack(children: cells);
+        },
+      );
+    }
+    return raw;
   }
 
   ColorFilter? _buildColorFilter(ReaderSettings s) {

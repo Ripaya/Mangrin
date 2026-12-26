@@ -381,7 +381,23 @@ class _StackTabViewState extends State<StackTabView> {
           activeAsc ? '$activeSort ↑' : activeSort,
         ].join(' • ');
 
-        return Stack(
+        final bottomPad = MediaQuery.paddingOf(context).bottom;
+        final barBg = colors.onBackground;
+        final deleteColor = barBg.computeLuminance() > 0.5
+            ? const Color(0xFFB00001)
+            : const Color(0xFFFF6B6B);
+        const compactIconConstraints = BoxConstraints.tightFor(
+          width: 38,
+          height: 38,
+        );
+        return PopScope(
+          canPop: !_selectionMode,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _selectionMode) {
+              setState(() => _selectedIds.clear());
+            }
+          },
+          child: Stack(
           children: [
             GestureDetector(
               behavior: HitTestBehavior.translucent,
@@ -480,66 +496,81 @@ class _StackTabViewState extends State<StackTabView> {
                                   ],
                                 ),
                               ),
-                              AnimatedContainer(
-                                duration: const Duration(milliseconds: 160),
-                                curve: Curves.easeOutCubic,
-                                height: _halfPillVisible ? 30 : 0,
-                                constraints:
-                                    const BoxConstraints(maxWidth: 290),
-                                clipBehavior: Clip.antiAlias,
-                                decoration: BoxDecoration(
-                                  color: colors.surfaceElevated,
-                                  borderRadius: const BorderRadius.vertical(
-                                    bottom: Radius.circular(18),
-                                  ),
-                                  border: Border.all(
-                                    color:
-                                        colors.tertiary.withValues(alpha: 0.25),
-                                  ),
-                                ),
-                                child: InkWell(
-                                  onTap: _openHalfPillDropdown,
-                                  borderRadius: const BorderRadius.vertical(
-                                    bottom: Radius.circular(18),
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
+                              ClipRect(
+                                child: AnimatedAlign(
+                                  alignment: Alignment.topCenter,
+                                  heightFactor: _halfPillVisible ? 1.0 : 0.0,
+                                  duration: const Duration(milliseconds: 160),
+                                  curve: Curves.easeOutCubic,
+                                  child: Container(
+                                    height: 30,
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 290,
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          Icons.tune_rounded,
-                                          size: 13,
-                                          color: colors.onBackground,
+                                    clipBehavior: Clip.antiAlias,
+                                    decoration: BoxDecoration(
+                                      color: colors.surfaceElevated,
+                                      borderRadius: const BorderRadius.vertical(
+                                        bottom: Radius.circular(18),
+                                      ),
+                                      border: Border.all(
+                                        color: colors.borderSubtle,
+                                      ),
+                                    ),
+                                    child: Material(
+                                      type: MaterialType.transparency,
+                                      child: InkWell(
+                                        onTap: _openHalfPillDropdown,
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                          bottom: Radius.circular(18),
                                         ),
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: AnimatedSwitcher(
-                                            duration: MangrinSpecs.fastAnim,
-                                            child: Text(
-                                              filterLabel,
-                                              key: ValueKey(filterLabel),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w800,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.tune_rounded,
+                                                size: 13,
                                                 color: colors.onBackground,
                                               ),
-                                            ),
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: AnimatedSwitcher(
+                                                  duration:
+                                                      MangrinSpecs.fastAnim,
+                                                  child: Text(
+                                                    filterLabel,
+                                                    key: ValueKey(filterLabel),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color:
+                                                          colors.onBackground,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Icon(
+                                                Icons
+                                                    .keyboard_arrow_down_rounded,
+                                                size: 15,
+                                                color: colors.primaryInk,
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        const SizedBox(width: 3),
-                                        Icon(
-                                          Icons.keyboard_arrow_down_rounded,
-                                          size: 15,
-                                          color: colors.primary,
-                                        ),
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -560,7 +591,7 @@ class _StackTabViewState extends State<StackTabView> {
                                 Icon(
                                   Icons.layers_outlined,
                                   size: 44,
-                                  color: colors.tertiary.withValues(alpha: 0.7),
+                                  color: colors.mutedInk,
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
@@ -599,7 +630,7 @@ class _StackTabViewState extends State<StackTabView> {
                                       'Clear filters',
                                       style: TextStyle(
                                         fontWeight: FontWeight.w800,
-                                        color: colors.primary,
+                                        color: colors.primaryInk,
                                       ),
                                     ),
                                   ),
@@ -615,7 +646,7 @@ class _StackTabViewState extends State<StackTabView> {
                           18,
                           8,
                           18,
-                          _selectionMode ? 176 : 112,
+                          (_selectionMode ? 176 : 112) + bottomPad,
                         ),
                         sliver: TrackedCollectionView(
                           entries: items,
@@ -673,8 +704,15 @@ class _StackTabViewState extends State<StackTabView> {
                         vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        color: colors.onBackground,
+                        color: barBg,
                         borderRadius: BorderRadius.circular(999),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.24),
+                            blurRadius: 16,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -699,6 +737,9 @@ class _StackTabViewState extends State<StackTabView> {
                           ),
                           IconButton(
                             tooltip: 'Select All',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: compactIconConstraints,
                             icon: Icon(
                               Icons.select_all_rounded,
                               color: colors.background,
@@ -709,6 +750,9 @@ class _StackTabViewState extends State<StackTabView> {
                           ),
                           IconButton(
                             tooltip: 'Invert Selection',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: compactIconConstraints,
                             icon: Icon(
                               Icons.flip_rounded,
                               color: colors.background,
@@ -727,6 +771,9 @@ class _StackTabViewState extends State<StackTabView> {
                           ),
                           IconButton(
                             tooltip: 'Category',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: compactIconConstraints,
                             icon: Icon(
                               Icons.label_outline_rounded,
                               color: colors.background,
@@ -735,6 +782,9 @@ class _StackTabViewState extends State<StackTabView> {
                           ),
                           IconButton(
                             tooltip: 'Status',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: compactIconConstraints,
                             icon: Icon(
                               Icons.check_circle_outline_rounded,
                               color: colors.background,
@@ -743,14 +793,20 @@ class _StackTabViewState extends State<StackTabView> {
                           ),
                           IconButton(
                             tooltip: 'Remove',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: compactIconConstraints,
                             icon: Icon(
                               Icons.delete_outline_rounded,
-                              color: colors.primary,
+                              color: deleteColor,
                             ),
                             onPressed: _bulkRemove,
                           ),
                           IconButton(
                             tooltip: 'Close',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: compactIconConstraints,
                             icon: Icon(
                               Icons.close_rounded,
                               color: colors.background,
@@ -766,6 +822,7 @@ class _StackTabViewState extends State<StackTabView> {
               ),
             ),
           ],
+        ),
         );
       },
     );

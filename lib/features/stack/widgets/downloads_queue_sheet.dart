@@ -7,6 +7,7 @@ import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/chapter_download_service.dart';
+import '../../shell/widgets/mangrin_controls.dart';
 
 /// Compact frosted bottom sheet showing the live chapter download queue
 /// without adding another top-level tab.
@@ -77,9 +78,7 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
             decoration: BoxDecoration(
               color: colors.background.withValues(alpha: 0.94),
               borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: colors.tertiary.withValues(alpha: 0.28),
-              ),
+              border: Border.all(color: colors.borderSubtle),
             ),
             child: ListenableBuilder(
               listenable: downloads,
@@ -101,39 +100,22 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: colors.tertiary.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
+                    const MangrinSheetHandle(),
                     const SizedBox(height: 14),
                     Row(
                       children: [
-                        Text(
-                          'Downloads',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: colors.onBackground,
+                        Expanded(
+                          child: Text(
+                            'Downloads',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: colors.onBackground,
+                            ),
                           ),
                         ),
-                        const Spacer(),
-                        if (hasFailed)
-                          TextButton(
-                            onPressed: () => downloads.retryFailed(
-                              library: widget.library,
-                              prefs: widget.prefs,
-                            ),
-                            child: const Text('Retry failed'),
-                          ),
-                        if (hasCompleted)
-                          TextButton(
-                            onPressed: downloads.clearCompleted,
-                            child: const Text('Clear done'),
-                          ),
                         IconButton(
                           tooltip: showResume ? 'Resume' : 'Pause',
                           icon: Icon(
@@ -168,6 +150,46 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                           ),
                       ],
                     ),
+                    if (hasFailed || hasCompleted)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              if (hasFailed)
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                  ),
+                                  onPressed: () => downloads.retryFailed(
+                                    library: widget.library,
+                                    prefs: widget.prefs,
+                                  ),
+                                  child: const Text('Retry failed'),
+                                ),
+                              if (hasCompleted)
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                  ),
+                                  onPressed: downloads.clearCompleted,
+                                  child: const Text('Clear done'),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
                     if (items.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 28),
@@ -272,7 +294,7 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                                       color: task.status ==
                                               DownloadTaskStatus.failed
                                           ? colors.primary
-                                          : colors.secondary,
+                                          : colors.secondaryInk,
                                       backgroundColor: colors.surfaceControl,
                                     ),
                                   ),

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/chapter_utils.dart';
+import '../../shell/widgets/mangrin_controls.dart';
 
 /// Frosted curved chapter jump sheet launched from the outside dropdown button
 /// on the reader top bar, with quick search and auto-scroll to current chapter.
@@ -95,7 +96,13 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final mq = MediaQuery.of(context);
+    final bottomInset = mq.viewInsets.bottom;
+    final maxHeight =
+        (mq.size.height - mq.padding.top - bottomInset - 48).clamp(
+          200.0,
+          mq.size.height * 0.78,
+        );
     final q = _query.trim().toLowerCase();
     final entries = <({int index, DEpisode ep})>[
       for (var i = 0; i < widget.chapters.length; i++)
@@ -112,28 +119,17 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.72,
-            ),
+            constraints: BoxConstraints(maxHeight: maxHeight),
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
             decoration: BoxDecoration(
               color: colors.background.withValues(alpha: 0.94),
               borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: colors.tertiary.withValues(alpha: 0.28),
-              ),
+              border: Border.all(color: colors.borderSubtle),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: colors.tertiary.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+                const MangrinSheetHandle(),
                 const SizedBox(height: 12),
                 Text(
                   'Jump to Chapter (${widget.chapters.length})',
@@ -147,25 +143,31 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
                   const SizedBox(height: 10),
                   TextField(
                     controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _query = v),
+                    onChanged: (v) {
+                      setState(() => _query = v);
+                      if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+                    },
                     decoration: InputDecoration(
                       hintText: 'Find chapter number or title',
                       isDense: true,
                       prefixIcon: Icon(
                         Icons.search_rounded,
                         size: 18,
-                        color: colors.tertiary,
+                        color: colors.mutedInk,
                       ),
                       suffixIcon: _query.isNotEmpty
                           ? IconButton(
                               onPressed: () {
                                 _searchCtrl.clear();
                                 setState(() => _query = '');
+                                if (_scrollCtrl.hasClients) {
+                                  _scrollCtrl.jumpTo(0);
+                                }
                               },
                               icon: Icon(
                                 Icons.close_rounded,
                                 size: 18,
-                                color: colors.tertiary,
+                                color: colors.mutedInk,
                               ),
                             )
                           : null,
@@ -179,7 +181,7 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
                     child: Text(
                       'No matching chapters',
                       style: TextStyle(
-                        color: colors.tertiary,
+                        color: colors.mutedInk,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -216,6 +218,7 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
                               ? colors.primary.withValues(alpha: 0.16)
                               : colors.surfaceElevated,
                           borderRadius: BorderRadius.circular(16),
+                          clipBehavior: Clip.antiAlias,
                           child: ListTile(
                             dense: true,
                             onTap: () {
@@ -232,7 +235,7 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
                                     ? Icon(
                                         Icons.play_arrow_rounded,
                                         size: 20,
-                                        color: colors.primary,
+                                        color: colors.primaryInk,
                                       )
                                     : null,
                             title: Text(
@@ -242,9 +245,9 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
                               style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 color: isCurrent
-                                    ? colors.primary
+                                    ? colors.primaryInk
                                     : (isRead
-                                        ? colors.tertiary
+                                        ? colors.mutedInk
                                         : colors.onBackground),
                               ),
                             ),

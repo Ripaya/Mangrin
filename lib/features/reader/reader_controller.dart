@@ -367,6 +367,7 @@ class ReaderController extends ChangeNotifier {
       if (_disposed || token != _loadToken) return;
       final fetched = rawPages.where((p) => p.url.trim().isNotEmpty).toList();
       if (fetched.isEmpty) {
+        _pendingInitialPageIndex = null;
         if (_pages.isEmpty) {
           _currentChapterIndex = index;
           _localPages = null;
@@ -393,6 +394,7 @@ class ReaderController extends ChangeNotifier {
       }
     } on MahomiChallengeException catch (e) {
       if (_disposed || token != _loadToken) return;
+      _pendingInitialPageIndex = null;
       if (_pages.isEmpty) {
         _currentChapterIndex = index;
         _localPages = null;
@@ -404,6 +406,7 @@ class ReaderController extends ChangeNotifier {
       _error = e.message;
     } catch (e) {
       if (_disposed || token != _loadToken) return;
+      _pendingInitialPageIndex = null;
       if (_pages.isEmpty) {
         _currentChapterIndex = index;
         _localPages = null;
@@ -563,6 +566,9 @@ class ReaderController extends ChangeNotifier {
 
   void setUseSeriesOverride(bool enabled) {
     hasSeriesOverride = enabled;
+    if (!enabled && prefs != null) {
+      _settings = prefs!.readerSettings;
+    }
     if (mediaId != null && library != null) {
       final entry = library!.stateFor(mediaId!);
       if (entry != null) {

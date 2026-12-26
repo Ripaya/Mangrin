@@ -3,148 +3,139 @@ part of '../chapters_screen.dart';
 /// Floating filter/sort pills and multi-select capsule toolbar for
 /// [_ChaptersScreenState].
 extension _ChaptersScreenBarsX on _ChaptersScreenState {
+  Widget _buildFilterSortRow({
+    required MangrinColors colors,
+    required AppPreferencesRepository? prefs,
+    required ChapterDisplayMode displayMode,
+    double elevation = 0,
+  }) {
+    final activeFilter = _filter != 'All';
+    return Row(
+      children: [
+        Expanded(
+          child: Material(
+            color: activeFilter ? colors.primary : colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(999),
+            elevation: elevation,
+            shadowColor: Colors.black.withValues(alpha: 0.22),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: () => _openFilterSheet(prefs, displayMode),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.filter_list_rounded,
+                      size: 18,
+                      color: activeFilter
+                          ? colors.onPrimary
+                          : colors.onBackground,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        activeFilter ? 'Filter · $_filter' : 'Filter',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: activeFilter
+                              ? colors.onPrimary
+                              : colors.onBackground,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Material(
+            color: colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(999),
+            elevation: elevation,
+            shadowColor: Colors.black.withValues(alpha: 0.22),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: _openSortSheet,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      _newestFirst
+                          ? Icons.arrow_downward_rounded
+                          : Icons.arrow_upward_rounded,
+                      size: 18,
+                      color: colors.onBackground,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Sort · $_sortBy',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: colors.onBackground,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildFloatingFilterSortPills({
     required BuildContext context,
     required MangrinColors colors,
     required AppPreferencesRepository? prefs,
     required ChapterDisplayMode displayMode,
-    required List<DEpisode> visible,
-    double topOffset = 8.0,
+    required bool shown,
+    double topOffset = 70.0,
   }) {
     return Positioned(
-                          top: topOffset,
-                          left: 20,
-                          right: 20,
-                          child: IgnorePointer(
-                            ignoring: !_filterSortVisible,
-                            child: AnimatedSlide(
-                              offset: _filterSortVisible
-                                  ? Offset.zero
-                                  : const Offset(0, -1.5),
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOutCubic,
-                              child: AnimatedOpacity(
-                                opacity: _filterSortVisible ? 1.0 : 0.0,
-                                duration: const Duration(milliseconds: 180),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Material(
-                                        color: _filter != 'All'
-                                            ? colors.primary
-                                            : colors.surfaceElevated,
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        elevation: 4,
-                                        shadowColor: Colors.black
-                                            .withValues(alpha: 0.22),
-                                        child: InkWell(
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                          onTap: () => _openFilterSheet(
-                                            prefs,
-                                            displayMode,
-                                          ),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 10,
-                                            ),
-                                            child: Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                Icon(
-                                                  Icons.filter_list_rounded,
-                                                  size: 18,
-                                                  color: _filter != 'All'
-                                                      ? Colors.white
-                                                      : colors.onBackground,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Flexible(
-                                                  child: Text(
-                                                    _filter == 'All'
-                                                        ? 'Filter'
-                                                        : 'Filter · $_filter',
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      fontSize: 13.5,
-                                                      color: _filter != 'All'
-                                                          ? Colors.white
-                                                          : colors.onBackground,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Material(
-                                        color: colors.surfaceElevated,
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        elevation: 4,
-                                        shadowColor: Colors.black
-                                            .withValues(alpha: 0.22),
-                                        child: InkWell(
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                          onTap: _openSortSheet,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 10,
-                                            ),
-                                            child: Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                Icon(
-                                                  _newestFirst
-                                                      ? Icons
-                                                          .arrow_downward_rounded
-                                                      : Icons
-                                                          .arrow_upward_rounded,
-                                                  size: 18,
-                                                  color: colors.onBackground,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Flexible(
-                                                  child: Text(
-                                                    'Sort · $_sortBy',
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      fontSize: 13.5,
-                                                      color:
-                                                          colors.onBackground,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
+      top: topOffset,
+      left: 20,
+      right: 20,
+      child: IgnorePointer(
+        ignoring: !shown,
+        child: AnimatedSlide(
+          offset: shown ? Offset.zero : const Offset(0, -1.5),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: AnimatedOpacity(
+            opacity: shown ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 180),
+            child: _buildFilterSortRow(
+              colors: colors,
+              prefs: prefs,
+              displayMode: displayMode,
+              elevation: 4,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildSelectionToolbar({
@@ -226,6 +217,13 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
 
                         final barBg = colors.onBackground;
                         final fg = colors.background;
+                        final deleteColor = barBg.computeLuminance() > 0.5
+                            ? const Color(0xFFB00001)
+                            : const Color(0xFFFF6B6B);
+                        const compactIconConstraints = BoxConstraints.tightFor(
+                          width: 38,
+                          height: 38,
+                        );
 
                         return Container(
                           padding: const EdgeInsets.symmetric(
@@ -268,11 +266,14 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
                                 tooltip: showDelete
                                     ? 'Delete downloads'
                                     : 'Download selected',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: compactIconConstraints,
                                 icon: Icon(
                                   showDelete
                                       ? Icons.delete_outline_rounded
                                       : Icons.download_rounded,
-                                  color: showDelete ? colors.primary : fg,
+                                  color: showDelete ? deleteColor : fg,
                                 ),
                                 onPressed: showDelete
                                     ? _deleteSelectedDownloads
@@ -282,6 +283,9 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
                                 tooltip: showRemoveBookmark
                                     ? 'Remove bookmark'
                                     : 'Bookmark selected',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: compactIconConstraints,
                                 icon: Icon(
                                   showRemoveBookmark
                                       ? Icons.bookmark_remove_rounded
@@ -314,6 +318,9 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
                               ),
                               IconButton(
                                 tooltip: 'Read till here',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: compactIconConstraints,
                                 icon: Icon(
                                   Icons.check_circle_outline_rounded,
                                   color: fg,
@@ -324,6 +331,9 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
                                 tooltip: showMarkUnread
                                     ? 'Mark unread'
                                     : 'Mark read',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: compactIconConstraints,
                                 icon: Icon(
                                   showMarkUnread
                                       ? Icons.remove_done_rounded
@@ -347,6 +357,9 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
                                 tooltip: allVisibleSelected
                                     ? 'Deselect all'
                                     : 'Select all',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: compactIconConstraints,
                                 icon: Icon(
                                   allVisibleSelected
                                       ? Icons.deselect_rounded
@@ -370,6 +383,9 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
                               ),
                               IconButton(
                                 tooltip: 'Clear selection',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: compactIconConstraints,
                                 icon: Icon(Icons.close_rounded, color: fg),
                                 onPressed: () => _rebuild(() {
                                   _selectedIds.clear();

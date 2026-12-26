@@ -258,17 +258,27 @@ extension _ReaderScreenOverlaysX on _ReaderScreenState {
                                                 ? TextDirection.rtl
                                                 : TextDirection.ltr,
                                             child: Slider(
-                                              value: ctrl.currentPageIndex
+                                              value: (_scrubPageValue ??
+                                                      ctrl.currentPageIndex
+                                                          .toDouble())
                                                   .clamp(
-                                                    0,
-                                                    ctrl.pages.length - 1,
-                                                  )
-                                                  .toDouble(),
+                                                    0.0,
+                                                    (ctrl.pages.length - 1)
+                                                        .toDouble(),
+                                                  ),
                                               min: 0,
                                               max: (ctrl.pages.length - 1)
                                                   .toDouble(),
-                                              onChanged: (v) =>
-                                                  _jumpToPage(v.round()),
+                                              onChanged: (v) => _rebuild(
+                                                () => _scrubPageValue = v,
+                                              ),
+                                              onChangeEnd: (v) {
+                                                final target = v.round();
+                                                _rebuild(
+                                                  () => _scrubPageValue = null,
+                                                );
+                                                _jumpToPage(target);
+                                              },
                                             ),
                                           ),
                                         )
@@ -300,12 +310,12 @@ extension _ReaderScreenOverlaysX on _ReaderScreenState {
                                       child: Text(
                                         ctrl.pages.isEmpty
                                             ? '0/0'
-                                            : '${ctrl.currentPageIndex + 1}/${ctrl.pages.length}',
+                                            : '${((_scrubPageValue?.round() ?? ctrl.currentPageIndex).clamp(0, ctrl.pages.length - 1)) + 1}/${ctrl.pages.length}',
                                         key: ValueKey(
-                                          '${ctrl.currentChapterIndex}:${ctrl.currentPageIndex}/${ctrl.pages.length}',
+                                          '${ctrl.currentChapterIndex}:${_scrubPageValue?.round() ?? ctrl.currentPageIndex}/${ctrl.pages.length}',
                                         ),
-                                        style: const TextStyle(
-                                          color: Colors.white,
+                                        style: TextStyle(
+                                          color: colors.onPrimary,
                                           fontSize: 12,
                                           fontWeight: FontWeight.w800,
                                         ),

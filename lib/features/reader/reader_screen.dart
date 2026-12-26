@@ -70,9 +70,31 @@ class _ReaderScreenState extends State<ReaderScreen>
       TransformationController();
   final Map<int, TransformationController> _pageTransforms = {};
   final ValueNotifier<bool> _isZoomed = ValueNotifier<bool>(false);
+  TransformationController? _attachedPageTx;
+  double? _scrubPageValue;
 
   TransformationController _transformForPage(int index) {
     return _pageTransforms.putIfAbsent(index, TransformationController.new);
+  }
+
+  void _syncActivePageTransformListener(ReaderController ctrl) {
+    if (ctrl.readerMode.isContinuous) {
+      _attachedPageTx?.removeListener(_handlePageTransformChanged);
+      _attachedPageTx = null;
+      return;
+    }
+    final next = _transformForPage(ctrl.currentPageIndex);
+    if (_attachedPageTx == next) return;
+    _attachedPageTx?.removeListener(_handlePageTransformChanged);
+    _attachedPageTx = next;
+    next.addListener(_handlePageTransformChanged);
+  }
+
+  void _handlePageTransformChanged() {
+    final tx = _attachedPageTx;
+    if (tx == null) return;
+    final zoomed = tx.value.getMaxScaleOnAxis() > 1.03;
+    if (_isZoomed.value != zoomed) _isZoomed.value = zoomed;
   }
 
   void _resetAllPageTransforms() {
@@ -81,6 +103,24 @@ class _ReaderScreenState extends State<ReaderScreen>
       c.value = Matrix4.identity();
     }
     _isZoomed.value = false;
+  }
+
+  void _disposePageTransformsLater() {
+    _attachedPageTx?.removeListener(_handlePageTransformChanged);
+    _attachedPageTx = null;
+    if (_pageTransforms.isEmpty) return;
+    final stale = _pageTransforms.values.toList();
+    _pageTransforms.clear();
+    if (_zoomTargetController != null &&
+        stale.contains(_zoomTargetController)) {
+      _zoomAnimController.stop();
+      _zoomTargetController = null;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final c in stale) {
+        c.dispose();
+      }
+    });
   }
 
   late final AnimationController _zoomAnimController = AnimationController(
@@ -101,8 +141,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   Timer? _autoScrollTimer;
   Timer? _tapGuideTimer;
   Timer? _scrollPageDebounce;
+  Timer? _flashTimer;
   bool _showTapGuide = false;
   bool _flashing = false;
+  Color _flashColor = Colors.white;
   bool _userTouching = false;
   int _lastTurnCount = 0;
 
@@ -141,7 +183,9 @@ class _ReaderScreenState extends State<ReaderScreen>
     _applySystemSettings(ctrl.settings);
     _setupVolumeKeys(ctrl.settings.volumeKeysEnabled);
     _setupAutoScroll(ctrl.settings.autoScrollSpeed);
-    if (ctrl.settings.showTapZoneOverlay) {
+    _syncActivePageTransformListener(ctrl);
+    if (ctrl.settings.showTapZoneOverlay &&
+        ctrl.settings.tapZonePreset != ReaderTapZonePreset.off) {
       _showTapGuide = true;
       _tapGuideTimer = Timer(const Duration(seconds: 2), () {
         if (mounted) setState(() => _showTapGuide = false);
@@ -156,11 +200,14 @@ class _ReaderScreenState extends State<ReaderScreen>
     _tapGuideTimer?.cancel();
     _autoScrollTimer?.cancel();
     _scrollPageDebounce?.cancel();
+    _flashTimer?.cancel();
     _volumeSub?.cancel();
     _zoomAnimController.dispose();
     widget.controller.removeListener(_handleControllerChanged);
     _scrollController.removeListener(_handleContinuousScroll);
     _transformController.removeListener(_handleTransformChanged);
+    _attachedPageTx?.removeListener(_handlePageTransformChanged);
+    _attachedPageTx = null;
     _isZoomed.dispose();
     _pageController.dispose();
     _scrollController.dispose();
@@ -232,7 +279,12 @@ class _ReaderScreenState extends State<ReaderScreen>
     const tick = Duration(milliseconds: 32);
     final step = speedPxPerSec * (tick.inMilliseconds / 1000.0);
     _autoScrollTimer = Timer.periodic(tick, (_) {
-      if (!mounted || _userTouching || widget.controller.loading) return;
+      if (!mounted ||
+          _userTouching ||
+          widget.controller.loading ||
+          widget.controller.overlayVisible) {
+        return;
+      }
       if (widget.controller.readerMode.isContinuous &&
           _scrollController.hasClients) {
         final max = _scrollController.position.maxScrollExtent;
@@ -248,10 +300,33 @@ class _ReaderScreenState extends State<ReaderScreen>
       return;
     }
     if (_lastTurnCounterDiff(s.einkFlashInterval)) {
-      setState(() => _flashing = true);
-      Timer(Duration(milliseconds: s.einkFlashDurationMs), () {
-        if (mounted) setState(() => _flashing = false);
-      });
+      _flashTimer?.cancel();
+      final totalMs = s.einkFlashDurationMs.clamp(40, 400);
+      if (s.einkFlashColor == ReaderFlashColor.whiteAndBlack) {
+        final halfMs = (totalMs / 2).round().clamp(20, 200);
+        setState(() {
+          _flashColor = Colors.white;
+          _flashing = true;
+        });
+        _flashTimer = Timer(Duration(milliseconds: halfMs), () {
+          if (!mounted) return;
+          setState(() => _flashColor = Colors.black);
+          _flashTimer = Timer(
+            Duration(milliseconds: (totalMs - halfMs).clamp(20, 200)),
+            () {
+              if (mounted) setState(() => _flashing = false);
+            },
+          );
+        });
+      } else {
+        setState(() {
+          _flashColor = s.einkFlashColor.color;
+          _flashing = true;
+        });
+        _flashTimer = Timer(Duration(milliseconds: totalMs), () {
+          if (mounted) setState(() => _flashing = false);
+        });
+      }
     }
   }
 
@@ -288,15 +363,18 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (ctrl.readerMode != _lastMode) {
       _scrollPageDebounce?.cancel();
       _lastMode = ctrl.readerMode;
+      _scrubPageValue = null;
       _pullTopProgress = 0.0;
       _pullBottomProgress = 0.0;
       _armedOverscroll = 0;
       _switchingByOverscroll = false;
+      _syncActivePageTransformListener(ctrl);
       _scheduleViewSync();
       return;
     }
     if (!_syncedInitialPage && !ctrl.loading && ctrl.pages.isNotEmpty) {
       _syncedInitialPage = true;
+      _syncActivePageTransformListener(ctrl);
       if (ctrl.currentPageIndex > 0) {
         _scheduleViewSync();
       }
@@ -305,12 +383,15 @@ class _ReaderScreenState extends State<ReaderScreen>
       _scrollPageDebounce?.cancel();
       _lastChapterIndex = ctrl.currentChapterIndex;
       _syncedInitialPage = true;
+      _scrubPageValue = null;
       _chapterSwitchCooldownUntil =
           DateTime.now().add(const Duration(milliseconds: 550));
       _pullTopProgress = 0.0;
       _pullBottomProgress = 0.0;
       _armedOverscroll = 0;
       _switchingByOverscroll = false;
+      _disposePageTransformsLater();
+      _syncActivePageTransformListener(ctrl);
       _scheduleViewSync();
     }
   }
@@ -322,7 +403,9 @@ class _ReaderScreenState extends State<ReaderScreen>
   void _syncViewToState() {
     if (!mounted) return;
     final ctrl = widget.controller;
+    _zoomAnimController.stop();
     _resetAllPageTransforms();
+    _syncActivePageTransformListener(ctrl);
     if (ctrl.readerMode.isContinuous) {
       if (!_scrollController.hasClients) return;
       if (ctrl.pages.length <= 1) {
@@ -362,11 +445,16 @@ class _ReaderScreenState extends State<ReaderScreen>
         final ctrl = widget.controller;
         final s = ctrl.settings;
         final bg = s.background.resolve(brightness);
+        final isLightBg = bg.computeLuminance() > 0.5;
+        final canvasMutedFg = isLightBg ? Colors.black87 : Colors.white70;
         final colorFilter = _buildColorFilter(s);
         final tracked = (ctrl.mediaId != null && ctrl.library != null)
             ? ctrl.library!.stateFor(ctrl.mediaId!)
             : null;
         final isRtl = ctrl.readerMode.isRtl;
+        final isHorizontalMode =
+            ctrl.readerMode.isHorizontal ||
+            ctrl.readerMode == ReaderMode.continuousHorizontal;
 
         Widget buildCanvas() {
           if (ctrl.loading && ctrl.pages.isEmpty) {
@@ -392,7 +480,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                     Text(
                       ctrl.error!,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70),
+                      style: TextStyle(color: canvasMutedFg),
                     ),
                     const SizedBox(height: 12),
                     Wrap(
@@ -418,6 +506,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                           onPressed: ctrl.retryLastLoad,
                           style: FilledButton.styleFrom(
                             backgroundColor: colors.primary,
+                            foregroundColor: colors.onPrimary,
                           ),
                           child: const Text('Retry'),
                         ),
@@ -429,10 +518,10 @@ class _ReaderScreenState extends State<ReaderScreen>
             );
           }
           if (ctrl.pages.isEmpty) {
-            return const Center(
+            return Center(
               child: Text(
                 'No pages available',
-                style: TextStyle(color: Colors.white70),
+                style: TextStyle(color: canvasMutedFg),
               ),
             );
           }
@@ -449,35 +538,37 @@ class _ReaderScreenState extends State<ReaderScreen>
                 : 0.0;
             content = ValueListenableBuilder<bool>(
               valueListenable: _isZoomed,
-              builder: (context, zoomed, child) => InteractiveViewer(
+              builder: (context, zoomed, _) => InteractiveViewer(
                 transformationController: _transformController,
                 panEnabled: zoomed,
                 scaleEnabled: true,
                 minScale: s.disableWebtoonZoomOut ? 1.0 : 0.65,
                 maxScale: 3.5,
-                child: child!,
-              ),
-              child: ListView.separated(
-                key: ValueKey('webtoon_${ctrl.currentChapterIndex}'),
-                controller: _scrollController,
-                scrollCacheExtent: const ScrollCacheExtent.pixels(2600.0),
-                addAutomaticKeepAlives: true,
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                padding: EdgeInsets.symmetric(horizontal: horizontalPad),
-                itemCount: ctrl.pages.length,
-                separatorBuilder: (_, _) => SizedBox(height: gap),
-                itemBuilder: (_, i) => GestureDetector(
-                  onLongPress: () => _showPageLongPressMenu(i, ctrl),
-                  child: _CachedReaderPageView(
-                    key: ValueKey(
-                      '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                child: ListView.separated(
+                  key: ValueKey('webtoon_${ctrl.currentChapterIndex}'),
+                  controller: _scrollController,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(2600.0),
+                  addAutomaticKeepAlives: true,
+                  physics: zoomed
+                      ? const NeverScrollableScrollPhysics()
+                      : const BouncingScrollPhysics(
+                          parent: AlwaysScrollableScrollPhysics(),
+                        ),
+                  padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                  itemCount: ctrl.pages.length,
+                  separatorBuilder: (_, _) => SizedBox(height: gap),
+                  itemBuilder: (_, i) => GestureDetector(
+                    onLongPress: () => _showPageLongPressMenu(i, ctrl),
+                    child: _CachedReaderPageView(
+                      key: ValueKey(
+                        '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                      ),
+                      controller: ctrl,
+                      pageIndex: i,
+                      fit: s.fitMode.boxFit,
+                      estimatedWidth: screenW - (horizontalPad * 2),
+                      isLightBackground: isLightBg,
                     ),
-                    controller: ctrl,
-                    pageIndex: i,
-                    fit: s.fitMode.boxFit,
-                    estimatedWidth: screenW - (horizontalPad * 2),
                   ),
                 ),
               ),
@@ -485,34 +576,36 @@ class _ReaderScreenState extends State<ReaderScreen>
           } else if (s.mode == ReaderMode.continuousHorizontal) {
             content = ValueListenableBuilder<bool>(
               valueListenable: _isZoomed,
-              builder: (context, zoomed, child) => InteractiveViewer(
+              builder: (context, zoomed, _) => InteractiveViewer(
                 transformationController: _transformController,
                 panEnabled: zoomed,
                 scaleEnabled: true,
                 minScale: s.disableWebtoonZoomOut ? 1.0 : 0.65,
                 maxScale: 3.5,
-                child: child!,
-              ),
-              child: ListView.builder(
-                key: ValueKey('ch_${ctrl.currentChapterIndex}'),
-                controller: _scrollController,
-                scrollDirection: Axis.horizontal,
-                scrollCacheExtent: const ScrollCacheExtent.pixels(2200.0),
-                addAutomaticKeepAlives: true,
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                itemCount: ctrl.pages.length,
-                itemBuilder: (_, i) => GestureDetector(
-                  onLongPress: () => _showPageLongPressMenu(i, ctrl),
-                  child: _CachedReaderPageView(
-                    key: ValueKey(
-                      '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                child: ListView.builder(
+                  key: ValueKey('ch_${ctrl.currentChapterIndex}'),
+                  controller: _scrollController,
+                  scrollDirection: Axis.horizontal,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(2200.0),
+                  addAutomaticKeepAlives: true,
+                  physics: zoomed
+                      ? const NeverScrollableScrollPhysics()
+                      : const BouncingScrollPhysics(
+                          parent: AlwaysScrollableScrollPhysics(),
+                        ),
+                  itemCount: ctrl.pages.length,
+                  itemBuilder: (_, i) => GestureDetector(
+                    onLongPress: () => _showPageLongPressMenu(i, ctrl),
+                    child: _CachedReaderPageView(
+                      key: ValueKey(
+                        '${ctrl.currentChapterIndex}-${ctrl.pages[i].url}-$i',
+                      ),
+                      controller: ctrl,
+                      pageIndex: i,
+                      fit: s.fitMode.boxFit,
+                      isHorizontal: true,
+                      isLightBackground: isLightBg,
                     ),
-                    controller: ctrl,
-                    pageIndex: i,
-                    fit: s.fitMode.boxFit,
-                    isHorizontal: true,
                   ),
                 ),
               ),
@@ -542,6 +635,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                   _zoomAnimController.stop();
                   _resetAllPageTransforms();
                   ctrl.setPage(page);
+                  _syncActivePageTransformListener(ctrl);
                 },
                 itemBuilder: (_, i) {
                   final pageTx = _transformForPage(i);
@@ -565,6 +659,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                           controller: ctrl,
                           pageIndex: i,
                           fit: s.fitMode.boxFit,
+                          isLightBackground: isLightBg,
                         ),
                       ),
                     ),
@@ -687,37 +782,69 @@ class _ReaderScreenState extends State<ReaderScreen>
                   ),
                 ),
 
-              // Overscroll pull indicators (Previous at top / Next at bottom)
+              // Overscroll pull indicators (Previous / Next along active drag edge)
               if (_pullTopProgress > 0.05)
-                Positioned(
-                  top: topPad + 24,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: _OverscrollPill(
-                      label: _pullTopProgress >= 0.95
-                          ? 'Release for Previous'
-                          : 'Pull for Previous',
-                      progress: _pullTopProgress,
-                      colors: colors,
-                    ),
-                  ),
-                ),
+                isHorizontalMode
+                    ? Positioned(
+                        top: 0,
+                        bottom: 0,
+                        left: isRtl ? null : 16,
+                        right: isRtl ? 16 : null,
+                        child: Center(
+                          child: _OverscrollPill(
+                            label: _armedOverscroll == -1
+                                ? 'Release for Previous'
+                                : 'Pull for Previous',
+                            progress: _pullTopProgress,
+                            colors: colors,
+                          ),
+                        ),
+                      )
+                    : Positioned(
+                        top: topPad + (ctrl.overlayVisible ? 88 : 24),
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: _OverscrollPill(
+                            label: _armedOverscroll == -1
+                                ? 'Release for Previous'
+                                : 'Pull for Previous',
+                            progress: _pullTopProgress,
+                            colors: colors,
+                          ),
+                        ),
+                      ),
               if (_pullBottomProgress > 0.05)
-                Positioned(
-                  bottom: bottomPad + 28,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: _OverscrollPill(
-                      label: _pullBottomProgress >= 0.95
-                          ? 'Release for Next'
-                          : 'Pull for Next',
-                      progress: _pullBottomProgress,
-                      colors: colors,
-                    ),
-                  ),
-                ),
+                isHorizontalMode
+                    ? Positioned(
+                        top: 0,
+                        bottom: 0,
+                        left: isRtl ? 16 : null,
+                        right: isRtl ? null : 16,
+                        child: Center(
+                          child: _OverscrollPill(
+                            label: _armedOverscroll == 1
+                                ? 'Release for Next'
+                                : 'Pull for Next',
+                            progress: _pullBottomProgress,
+                            colors: colors,
+                          ),
+                        ),
+                      )
+                    : Positioned(
+                        bottom: bottomPad + (ctrl.overlayVisible ? 96 : 28),
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: _OverscrollPill(
+                            label: _armedOverscroll == 1
+                                ? 'Release for Next'
+                                : 'Pull for Next',
+                            progress: _pullBottomProgress,
+                            colors: colors,
+                          ),
+                        ),
+                      ),
 
               // Custom dimming / brightness overlay
               if (s.customBrightness < 0)
@@ -735,57 +862,15 @@ class _ReaderScreenState extends State<ReaderScreen>
               if (_flashing)
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: Container(color: s.einkFlashColor.color),
+                    child: Container(color: _flashColor),
                   ),
                 ),
 
-              // Brief optional Tap-Zone visual guide
-              if (_showTapGuide)
+              // Brief optional Tap-Zone visual guide matching active preset
+              if (_showTapGuide && s.tapZonePreset != ReaderTapZonePreset.off)
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            color: colors.primary.withValues(alpha: 0.14),
-                            alignment: Alignment.center,
-                            child: Text(
-                              isRtl ? 'Next' : 'Prev',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Container(
-                            color: colors.secondary.withValues(alpha: 0.12),
-                            alignment: Alignment.center,
-                            child: const Text(
-                              'Menu',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Container(
-                            color: colors.primary.withValues(alpha: 0.14),
-                            alignment: Alignment.center,
-                            child: Text(
-                              isRtl ? 'Prev' : 'Next',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: _buildTapZoneGuide(s, colors, isRtl, isLightBg),
                   ),
                 ),
 
@@ -809,7 +894,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                     minHeight: 3,
                     value: (ctrl.currentPageIndex + 1) / ctrl.pages.length,
                     color: colors.primary,
-                    backgroundColor: Colors.white.withValues(alpha: 0.12),
+                    backgroundColor: isLightBg
+                        ? Colors.black.withValues(alpha: 0.12)
+                        : Colors.white.withValues(alpha: 0.12),
                   ),
                 ),
 

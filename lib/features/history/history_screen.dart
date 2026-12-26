@@ -127,7 +127,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: colors.background,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
         ),
@@ -144,10 +143,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('Cancel', style: TextStyle(color: colors.tertiary)),
+            child: Text('Cancel', style: TextStyle(color: colors.mutedInk)),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: colors.primary),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.primary,
+              foregroundColor: colors.onPrimary,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Clear'),
           ),
@@ -193,12 +195,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  Future<void> _removeSelected() async {
-    final count = _selectedIds.length;
-    await _history.removeIds(Set<String>.from(_selectedIds));
+  Future<void> _removeSelected(List<HistoryEntry> visible) async {
+    final ids = visible
+        .where((e) => _selectedIds.contains(e.id))
+        .map((e) => e.id)
+        .toSet();
+    if (ids.isEmpty) {
+      setState(() => _selectedIds.clear());
+      return;
+    }
+    await _history.removeIds(ids);
     if (!mounted) return;
     setState(() => _selectedIds.clear());
-    showMangrinSnackBar(context, 'Removed $count item(s) from history');
+    showMangrinSnackBar(context, 'Removed ${ids.length} item(s) from history');
   }
 
   Future<void> _openFirstForDownload(List<HistoryEntry> visible) async {
@@ -222,8 +231,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final barBg = colors.onBackground;
+    final isLightBar = barBg.computeLuminance() > 0.5;
+    final stackActionColor =
+        isLightBar ? const Color(0xFF3F4904) : colors.secondary;
+    final removeActionColor =
+        isLightBar ? const Color(0xFFB00001) : const Color(0xFFFF6B6B);
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selecting) {
+          setState(() => _selectedIds.clear());
+        }
+      },
+      child: Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
         listenable: Listenable.merge([_history, _searchController]),
@@ -273,7 +296,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               Icon(
                                 Icons.history_rounded,
                                 size: 48,
-                                color: colors.tertiary.withValues(alpha: 0.6),
+                                color: colors.mutedInk,
                               ),
                               const SizedBox(height: 12),
                               Text(
@@ -293,7 +316,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w600,
-                                  color: colors.tertiary,
+                                  color: colors.mutedInk,
                                 ),
                               ),
                             ],
@@ -307,7 +330,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         16,
                         14,
                         16,
-                        _selecting ? 110 : 32,
+                        (_selecting ? 110 : 32) + bottomPad,
                       ),
                       sliver: SliverList.separated(
                         itemCount: visible.length,
@@ -315,10 +338,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         itemBuilder: (context, index) {
                           final entry = visible[index];
                           final selected = _selectedIds.contains(entry.id);
-                          final badgeColor = switch (entry.type) {
-                            HistoryEventType.read => colors.primary,
-                            HistoryEventType.tracked => colors.secondary,
-                            HistoryEventType.visited => colors.tertiary,
+                          final badgeBg = switch (entry.type) {
+                            HistoryEventType.read => colors.primaryTint,
+                            HistoryEventType.tracked => colors.secondaryTint,
+                            HistoryEventType.visited => colors.surfaceControl,
+                          };
+                          final badgeFg = switch (entry.type) {
+                            HistoryEventType.read => colors.primaryInk,
+                            HistoryEventType.tracked => colors.secondaryInk,
+                            HistoryEventType.visited => colors.mutedInk,
                           };
 
                           return AnimatedScale(
@@ -383,9 +411,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                   vertical: 3,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color: badgeColor.withValues(
-                                                    alpha: 0.18,
-                                                  ),
+                                                  color: badgeBg,
                                                   borderRadius:
                                                       BorderRadius.circular(999),
                                                 ),
@@ -394,11 +420,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w800,
-                                                    color: entry.type ==
-                                                            HistoryEventType
-                                                                .tracked
-                                                        ? colors.secondaryInk
-                                                        : badgeColor,
+                                                    color: badgeFg,
                                                   ),
                                                 ),
                                               ),
@@ -412,7 +434,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                   style: TextStyle(
                                                     fontSize: 12.5,
                                                     fontWeight: FontWeight.w600,
-                                                    color: colors.tertiary,
+                                                    color: colors.mutedInk,
                                                   ),
                                                 ),
                                               ),
@@ -429,7 +451,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                             : Icons.circle_outlined,
                                         color: selected
                                             ? colors.primary
-                                            : colors.tertiary,
+                                            : colors.mutedInk,
                                       )
                                     else
                                       Text(
@@ -437,7 +459,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
-                                          color: colors.tertiary,
+                                          color: colors.mutedInk,
                                         ),
                                       ),
                                   ],
@@ -451,68 +473,82 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                 ],
               ),
-              if (_selecting)
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 20,
-                  child: SafeArea(
-                    top: false,
-                    child: Material(
-                      color: colors.onBackground,
-                      elevation: 10,
-                      borderRadius: BorderRadius.circular(24),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            _ToolAction(
-                              icon: Icons.close_rounded,
-                              label: '${_selectedIds.length}',
-                              color: colors.background,
-                              onTap: () => setState(() => _selectedIds.clear()),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 20,
+                child: IgnorePointer(
+                  ignoring: !_selecting,
+                  child: AnimatedSlide(
+                    offset: _selecting ? Offset.zero : const Offset(0, 1.5),
+                    duration: MangrinSpecs.fastAnim,
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: _selecting ? 1.0 : 0.0,
+                      duration: MangrinSpecs.fastAnim,
+                      child: SafeArea(
+                        top: false,
+                        child: Material(
+                          color: barBg,
+                          elevation: 10,
+                          borderRadius: BorderRadius.circular(24),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
                             ),
-                            _ToolAction(
-                              icon: Icons.select_all_rounded,
-                              label: 'All',
-                              color: colors.background,
-                              onTap: () => setState(() {
-                                _selectedIds
-                                  ..clear()
-                                  ..addAll(visible.map((e) => e.id));
-                              }),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceAround,
+                              children: [
+                                _ToolAction(
+                                  icon: Icons.close_rounded,
+                                  label: '${_selectedIds.length}',
+                                  color: colors.background,
+                                  onTap: () =>
+                                      setState(() => _selectedIds.clear()),
+                                ),
+                                _ToolAction(
+                                  icon: Icons.select_all_rounded,
+                                  label: 'All',
+                                  color: colors.background,
+                                  onTap: () => setState(() {
+                                    _selectedIds
+                                      ..clear()
+                                      ..addAll(visible.map((e) => e.id));
+                                  }),
+                                ),
+                                _ToolAction(
+                                  icon: Icons.library_add_rounded,
+                                  label: 'Stack',
+                                  color: stackActionColor,
+                                  onTap: () => _addSelectedToStack(visible),
+                                ),
+                                if (_selectedIds.length == 1)
+                                  _ToolAction(
+                                    icon: Icons.menu_book_rounded,
+                                    label: 'Open',
+                                    color: colors.background,
+                                    onTap: () => _openFirstForDownload(visible),
+                                  ),
+                                _ToolAction(
+                                  icon: Icons.delete_outline_rounded,
+                                  label: 'Remove',
+                                  color: removeActionColor,
+                                  onTap: () => _removeSelected(visible),
+                                ),
+                              ],
                             ),
-                            _ToolAction(
-                              icon: Icons.library_add_rounded,
-                              label: 'Stack',
-                              color: colors.secondaryInk,
-                              onTap: () => _addSelectedToStack(visible),
-                            ),
-                            _ToolAction(
-                              icon: Icons.menu_book_rounded,
-                              label: 'Open',
-                              color: colors.background,
-                              onTap: () => _openFirstForDownload(visible),
-                            ),
-                            _ToolAction(
-                              icon: Icons.delete_outline_rounded,
-                              label: 'Remove',
-                              color: colors.primary,
-                              onTap: _removeSelected,
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
+              ),
             ],
           );
         },
+      ),
       ),
     );
   }
