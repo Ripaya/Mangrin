@@ -741,5 +741,65 @@ void main() {
       expect(repos.library.entries, isEmpty);
       expect(server.savePayloads, isEmpty);
     });
+
+    test('auto-sets startDate when reading begins with no prior startDate',
+        () async {
+      final server = MockAniListServer();
+      final auth = await server.createLoggedInService();
+      final repos = await createRepositories();
+      final media = testMedia(totalChapters: 20);
+      final initial = testEntry(
+        media: media,
+        status: ReadingStatus.planToRead,
+        chaptersRead: 0,
+      );
+      await repos.library.upsertEntry(initial);
+
+      final result = await TrackingSyncService.syncReadingProgress(
+        mediaId: media.id,
+        chaptersRead: 1,
+        chapterKey: 'ch:1',
+        library: repos.library,
+        prefs: repos.prefs,
+        anilistAuth: auth,
+      );
+
+      expect(result.hasError, isFalse);
+      final saved = repos.library.entryFor(media.id)!;
+      expect(saved.status, ReadingStatus.reading);
+      expect(saved.startDate, isNotNull);
+      final variables =
+          server.savePayloads.single['variables'] as Map<String, dynamic>;
+      expect(variables['startedAt'], isNotNull);
+    });
+
+    test('Specific mode auto-completes finished titles and sets endDate',
+        () async {
+      final repos = await createRepositories();
+      await repos.prefs.setTrackingMode(TrackingMode.specific);
+      final media = testMedia(
+        totalChapters: 12,
+        publishingStatus: PublishingStatus.finished,
+      );
+      final initial = testEntry(
+        media: media,
+        status: ReadingStatus.reading,
+        chaptersRead: 12,
+      );
+      await repos.library.upsertEntry(initial);
+
+      final result = await TrackingSyncService.saveAndSyncEntry(
+        entry: initial,
+        library: repos.library,
+        prefs: repos.prefs,
+        anilistAuth: null,
+        targetService: 'Local',
+      );
+
+      expect(result.hasError, isFalse);
+      final saved = repos.library.entryFor(media.id)!;
+      expect(saved.status, ReadingStatus.completed);
+      expect(saved.endDate, isNotNull);
+    });
   });
 }

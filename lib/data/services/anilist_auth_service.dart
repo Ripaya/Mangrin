@@ -492,9 +492,20 @@ class AniListAuthService extends ChangeNotifier {
         );
         final existing = library.stateFor(media.id);
         if (existing != null && existing.inStack) {
-          // Importing AniList state must never clobber local progress/fields.
+          // Importing AniList state must never clobber local progress/fields,
+          // while backfilling missing reading dates (or replacing a later
+          // auto-generated start date with AniList's real earlier start date).
+          final mergedStart =
+              (startDate != null &&
+                  (existing.startDate == null ||
+                      startDate.isBefore(existing.startDate!)))
+              ? startDate
+              : existing.startDate;
+          final mergedEnd = existing.endDate ?? endDate;
           batch.add(
             existing.copyWith(
+              startDate: mergedStart,
+              endDate: mergedEnd,
               trackerStates: {...existing.trackerStates, 'AniList': aniState},
             ),
           );
@@ -550,7 +561,13 @@ class AniListAuthService extends ChangeNotifier {
 
   /// Fetches a single tracked entry's state from AniList.
   Future<TrackerServiceState?> fetchMediaListEntry(int anilistMediaId) async {
-    if (!isLoggedIn || _viewerId == null) return null;
+    if (!isLoggedIn) return null;
+    if (_viewerId == null) {
+      try {
+        await fetchViewer();
+      } catch (_) {}
+      if (_viewerId == null) return null;
+    }
     const query = '''
       query(\$userId: Int, \$mediaId: Int) {
         MediaList(userId: \$userId, mediaId: \$mediaId) {

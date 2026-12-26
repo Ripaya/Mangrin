@@ -320,4 +320,52 @@ void main() {
     await repo.bulkRemove({m2.id, m3.id});
     expect(deletedIds, containsAll([m1.id, m2.id, m3.id]));
   });
+
+  test('trackMedia and incrementChapter auto-set startDate and endDate',
+      () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    const media = MediaItem(
+      id: 'anilist:303',
+      source: 'anilist',
+      title: 'Date Story',
+      format: MediaFormat.manga,
+      publishingStatus: PublishingStatus.finished,
+      totalChapters: 2,
+    );
+
+    final added = await repo.trackMedia(
+      media,
+      status: ReadingStatus.planToRead,
+    );
+    expect(added.startDate, isNull);
+    expect(added.endDate, isNull);
+
+    final ch1 = await repo.incrementChapter(media.id);
+    expect(ch1?.status, ReadingStatus.reading);
+    expect(ch1?.startDate, isNotNull);
+    expect(ch1?.endDate, isNull);
+
+    final ch2 = await repo.incrementChapter(media.id);
+    expect(ch2?.status, ReadingStatus.completed);
+    expect(ch2?.startDate, isNotNull);
+    expect(ch2?.endDate, isNotNull);
+  });
+
+  test('saveChapterBinding persists sourcePinned across reloads', () async {
+    final repo = LibraryRepository();
+    await repo.load();
+    final media = testMedia(id: 'anilist:304');
+    await repo.saveChapterBinding(
+      media: media,
+      sourceExtensionId: 'mahomi:fanfox',
+      sourcePinned: true,
+      matchedSourceId: 'ff-1',
+    );
+    final reloaded = LibraryRepository();
+    await reloaded.load();
+    final saved = reloaded.stateFor(media.id)!;
+    expect(saved.sourceExtensionId, 'mahomi:fanfox');
+    expect(saved.sourcePinned, isTrue);
+  });
 }

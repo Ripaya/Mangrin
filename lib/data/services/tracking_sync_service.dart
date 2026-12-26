@@ -145,6 +145,11 @@ class TrackingSyncService {
     );
   }
 
+  static DateTime _todayDate() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
   static TrackedEntry _applyAutoComplete(
     TrackedEntry entry,
     AppPreferencesRepository? prefs,
@@ -159,7 +164,7 @@ class TrackingSyncService {
     if (entry.status == ReadingStatus.completed) return entry;
     return entry.copyWith(
       status: ReadingStatus.completed,
-      endDate: entry.endDate ?? DateTime.now(),
+      endDate: entry.endDate ?? _todayDate(),
     );
   }
 
@@ -399,20 +404,21 @@ class TrackingSyncService {
 
       // Local (or any non-AniList target): persist local fields only, keeping
       // trackerStates (including isolated AniList state) intact.
-      await library.upsertEntry(entry);
+      final localResolved = _applyAutoComplete(entry, prefs);
+      await library.upsertEntry(localResolved);
 
       if (aniConnected && anilistId != null && exceptions.contains('AniList')) {
         final result = await _pushToAniList(
           anilistMediaId: anilistId,
           auth: anilistAuth,
-          status: entry.status,
-          chaptersRead: entry.chaptersRead,
-          rating: entry.rating,
-          rereads: entry.rereads,
-          startDate: entry.startDate,
-          endDate: entry.endDate,
-          notes: entry.notes,
-          isHidden: entry.isHidden,
+          status: localResolved.status,
+          chaptersRead: localResolved.chaptersRead,
+          rating: localResolved.rating,
+          rereads: localResolved.rereads,
+          startDate: localResolved.startDate,
+          endDate: localResolved.endDate,
+          notes: localResolved.notes,
+          isHidden: localResolved.isHidden,
         );
         if (result.synced) {
           final latest = library.stateFor(entry.id) ?? entry;
@@ -639,11 +645,18 @@ class TrackingSyncService {
       final watermarkChanged =
           nextWatermark > (existing.chapterReadWatermark ?? 0) + 1e-9 ||
           (existing.chapterReadWatermark == null && nextWatermark > 0);
+      final setsStartDate =
+          existing.startDate == null &&
+          chaptersRead > 0 &&
+          (progressed ||
+              promotesStatus ||
+              existing.status == ReadingStatus.reading);
 
       if (!progressed &&
           !marksNewReadKey &&
           !promotesStatus &&
-          !watermarkChanged) {
+          !watermarkChanged &&
+          !setsStartDate) {
         return const TrackingSyncResult();
       }
 
@@ -651,6 +664,7 @@ class TrackingSyncService {
         chaptersRead: effectiveProgress,
         chapterReadWatermark: nextWatermark,
         status: promotesStatus ? ReadingStatus.reading : existing.status,
+        startDate: setsStartDate ? _todayDate() : existing.startDate,
         readChapterKeys: readKeys,
         unreadChapterKeys: unreadKeys,
         lastReadAt: DateTime.now(),

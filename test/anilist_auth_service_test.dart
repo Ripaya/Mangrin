@@ -265,6 +265,8 @@ void main() {
     expect(existingAfter.trackerStates['AniList']?.chaptersRead, 8);
     expect(existingAfter.trackerStates['AniList']?.rating, 9.2);
     expect(existingAfter.trackerStates['AniList']?.status, ReadingStatus.reading);
+    // Missing local reading dates are backfilled from AniList without clobbering progress.
+    expect(existingAfter.startDate, DateTime(2024, 1, 2));
 
     final importedEntry = library.entryFor('anilist:501')!;
     expect(importedEntry.status, ReadingStatus.completed);

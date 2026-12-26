@@ -266,6 +266,17 @@ int computeUnreadCount({
   return 0;
 }
 
+/// Formats a calendar reading date (e.g. `Jan 2, 2024`) consistently across
+/// Content View, Tracking sheets, and Stack editors.
+String formatReadingDate(DateTime date) {
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final m = months[(date.month - 1).clamp(0, 11)];
+  return '$m ${date.day}, ${date.year}';
+}
+
 /// Returns a human-readable upload/added date label for [rawDate], supporting
 /// ISO-8601 strings, epoch seconds, and epoch milliseconds.
 String? formatChapterUploadDate(String? rawDate, {DateTime? now}) {

@@ -97,6 +97,7 @@ class TrackedEntry {
     this.endDate,
     this.isHidden = false,
     this.sourceExtensionId,
+    this.sourcePinned = false,
     this.trackerStates = const {},
     this.readChapterKeys = const {},
     this.unreadChapterKeys = const {},
@@ -134,6 +135,10 @@ class TrackedEntry {
   final DateTime? endDate;
   final bool isHidden;
   final String? sourceExtensionId;
+  /// True when the user explicitly selected [sourceExtensionId] (or picked a
+  /// manual search match from it), so Auto mode must never override or fail
+  /// over to another source.
+  final bool sourcePinned;
   final Map<String, TrackerServiceState> trackerStates;
   final Set<String> readChapterKeys;
   final Set<String> unreadChapterKeys;
@@ -204,6 +209,7 @@ class TrackedEntry {
       endDate: DateTime.tryParse(json['endDate'] as String? ?? ''),
       isHidden: json['isHidden'] as bool? ?? false,
       sourceExtensionId: json['sourceExtensionId'] as String?,
+      sourcePinned: json['sourcePinned'] as bool? ?? false,
       trackerStates: trackers,
       readChapterKeys: stringSet(json['readChapterKeys']),
       unreadChapterKeys: stringSet(json['unreadChapterKeys']),
@@ -244,6 +250,7 @@ class TrackedEntry {
       'endDate': endDate?.toIso8601String(),
       'isHidden': isHidden,
       'sourceExtensionId': sourceExtensionId,
+      if (sourcePinned) 'sourcePinned': true,
       'trackerStates': {
         for (final entry in trackerStates.entries)
           entry.key: entry.value.toJson(),
@@ -290,6 +297,7 @@ class TrackedEntry {
     bool? isHidden,
     String? sourceExtensionId,
     bool clearSourceExtensionId = false,
+    bool? sourcePinned,
     Map<String, TrackerServiceState>? trackerStates,
     Set<String>? readChapterKeys,
     Set<String>? unreadChapterKeys,
@@ -336,6 +344,7 @@ class TrackedEntry {
       sourceExtensionId: clearSourceExtensionId
           ? null
           : (sourceExtensionId ?? this.sourceExtensionId),
+      sourcePinned: sourcePinned ?? this.sourcePinned,
       trackerStates: trackerStates ?? this.trackerStates,
       readChapterKeys: readChapterKeys ?? this.readChapterKeys,
       unreadChapterKeys: unreadChapterKeys ?? this.unreadChapterKeys,

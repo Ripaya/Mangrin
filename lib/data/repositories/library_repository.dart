@@ -203,22 +203,36 @@ class LibraryRepository extends ChangeNotifier {
     return record;
   }
 
+  static DateTime _todayDate() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
   Future<TrackedEntry> trackMedia(
     MediaItem media, {
     ReadingStatus status = ReadingStatus.reading,
     num chaptersRead = 0,
     List<String> customTags = const [],
   }) async {
+    final today = _todayDate();
     final existing = stateFor(media.id);
     if (existing != null) {
       if (existing.inStack) return existing;
+      final nextChapters = chaptersRead > existing.chaptersRead
+          ? chaptersRead.toDouble()
+          : existing.chaptersRead;
+      final autoStart =
+          existing.startDate ??
+          ((status == ReadingStatus.reading || nextChapters > 0) ? today : null);
+      final autoEnd =
+          existing.endDate ?? (status == ReadingStatus.completed ? today : null);
       final promoted = existing.copyWith(
         media: media,
         inStack: true,
         status: status,
-        chaptersRead: chaptersRead > existing.chaptersRead
-            ? chaptersRead.toDouble()
-            : existing.chaptersRead,
+        chaptersRead: nextChapters,
+        startDate: autoStart,
+        endDate: autoEnd,
         customTags: customTags.isNotEmpty ? customTags : existing.customTags,
         addedAt: existing.addedAt ?? DateTime.now(),
         updatedAt: DateTime.now(),
@@ -232,6 +246,9 @@ class LibraryRepository extends ChangeNotifier {
       status: status,
       chaptersRead: chaptersRead.toDouble(),
       chapterReadWatermark: chaptersRead.toDouble(),
+      startDate:
+          (status == ReadingStatus.reading || chaptersRead > 0) ? today : null,
+      endDate: status == ReadingStatus.completed ? today : null,
       updatedAt: DateTime.now(),
       addedAt: DateTime.now(),
       inStack: true,
@@ -249,6 +266,7 @@ class LibraryRepository extends ChangeNotifier {
   Future<void> saveChapterBinding({
     required MediaItem media,
     required String sourceExtensionId,
+    bool? sourcePinned,
     String? preferredLanguage,
     String? preferredScanlator,
     bool stickToScanlator = false,
@@ -273,9 +291,11 @@ class LibraryRepository extends ChangeNotifier {
     final hasTitle = matchedTitle != null && matchedTitle.trim().isNotEmpty;
     final hasUrl = matchedUrl != null && matchedUrl.trim().isNotEmpty;
     final hasSlug = matchedSlug != null && matchedSlug.trim().isNotEmpty;
+    final nextPinned = sourcePinned ?? existing.sourcePinned;
     final updated = existing.copyWith(
       media: nextMedia,
       sourceExtensionId: sourceExtensionId,
+      sourcePinned: nextPinned,
       preferredLanguage: preferredLanguage,
       clearPreferredLanguage: preferredLanguage == null,
       preferredScanlator: preferredScanlator,
@@ -357,10 +377,28 @@ class LibraryRepository extends ChangeNotifier {
       nextStatus = ReadingStatus.completed;
     }
 
+    final today = _todayDate();
+    final autoStart =
+        existing.startDate ??
+        (nextChapter > 0 &&
+                (existing.chaptersRead <= 0 ||
+                    existing.status == ReadingStatus.planToRead ||
+                    nextStatus == ReadingStatus.reading)
+            ? today
+            : null);
+    final autoEnd =
+        existing.endDate ??
+        (nextStatus == ReadingStatus.completed &&
+                existing.status != ReadingStatus.completed
+            ? today
+            : null);
+
     final updated = existing.copyWith(
       chaptersRead: nextChapter,
       chapterReadWatermark: nextChapter,
       status: nextStatus,
+      startDate: autoStart,
+      endDate: autoEnd,
       updatedAt: DateTime.now(),
     );
     await upsertEntry(updated);
@@ -415,6 +453,7 @@ class LibraryRepository extends ChangeNotifier {
         existing.preferredLanguage != null ||
         existing.preferredScanlator != null ||
         existing.stickToScanlator ||
+        existing.sourcePinned ||
         existing.matchedSourceId != null ||
         existing.perSeriesReaderSettings != null ||
         existing.trackerStates.isNotEmpty ||
