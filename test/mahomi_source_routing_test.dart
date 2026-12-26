@@ -269,31 +269,37 @@ void main() {
     expect(readTaps, 1);
   });
 
-  testWidgets('pill menu opens dedicated Source popup on tap', (tester) async {
+  testWidgets('ContentActionPill expands capsule buttons and opens Source popup',
+      (tester) async {
     final library = LibraryRepository();
     await library.load();
     final media = testMedia(id: 'anilist:88', title: 'Menu Test');
-    await library.trackMedia(media, status: ReadingStatus.reading);
+    final entry = await library.trackMedia(media, status: ReadingStatus.reading);
     final menuCtx = ContentMenuContext(media: media, library: library);
 
     await tester.pumpWidget(
       MaterialApp(
-        theme: MangrinTheme.light(),
+        theme: MangrinTheme.dark(),
         home: Scaffold(
-          body: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () =>
-                  ContentMenuLauncher.showMenu(context, menu: menuCtx),
-              child: const Text('Open Menu'),
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: ContentActionPill(
+                tracked: entry,
+                menu: menuCtx,
+                onReadTap: () {},
+              ),
             ),
           ),
         ),
       ),
     );
 
-    await tester.tap(find.text('Open Menu'));
+    await tester.tap(find.byTooltip('Menu'));
     await tester.pumpAndSettle();
 
+    expect(find.byTooltip('Close menu'), findsOneWidget);
     expect(find.text('Source'), findsOneWidget);
     expect(find.text('Tracking'), findsOneWidget);
     expect(find.text('Downloads'), findsOneWidget);

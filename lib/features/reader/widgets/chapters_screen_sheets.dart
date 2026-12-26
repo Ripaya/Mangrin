@@ -3,14 +3,12 @@ part of '../chapters_screen.dart';
 /// Manage/filter/sort modal sheets and reader launch wiring for
 /// [_ChaptersScreenState].
 extension _ChaptersScreenSheetsX on _ChaptersScreenState {
-  void _openManageSheet(
+  ContentMenuContext _buildMenuContext(
     TrackedEntry? tracked,
     AppPreferencesRepository? prefs,
     AniListAuthService? anilistAuth,
   ) {
-    ContentMenuLauncher.showMenu(
-      context,
-      menu: ContentMenuContext(
+    return ContentMenuContext(
         media: tracked?.media ?? widget.media,
         library: widget.library,
         prefs: prefs,
@@ -60,7 +58,6 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
           );
         },
         ensureChaptersLoaded: () async => _chapters,
-      ),
     );
   }
 
@@ -83,16 +80,7 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colors.tertiary.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
+                const MangrinSheetHandle(),
                 const SizedBox(height: 14),
                 Text(
                   'Filter',
@@ -114,11 +102,10 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
                       'Bookmarked',
                       'Downloaded',
                     ])
-                      ChoiceChip(
-                        label: Text(f),
+                      MangrinSelectChip(
+                        label: f,
                         selected: _filter == f,
-                        selectedColor: colors.primary.withValues(alpha: 0.18),
-                        onSelected: (_) {
+                        onTap: () {
                           _rebuild(() => _filter = f);
                           setModalState(() {});
                         },
@@ -132,19 +119,20 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
-                      color: colors.tertiary,
+                      color: colors.mutedInk,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 8,
                     children: ChapterDisplayMode.values.map((m) {
                       final active = prefs.chapterDisplayMode == m;
-                      return ChoiceChip(
-                        label: Text(m.label),
+                      return MangrinSelectChip(
+                        label: m.label,
                         selected: active,
-                        selectedColor: colors.secondary.withValues(alpha: 0.35),
-                        onSelected: (_) {
+                        tone: MangrinTone.secondary,
+                        onTap: () {
                           prefs.setChapterDisplayMode(m);
                           setModalState(() {});
                         },

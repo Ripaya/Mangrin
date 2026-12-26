@@ -22,6 +22,7 @@ import '../content/widgets/content_menu_launcher.dart';
 import '../content/widgets/sheets/content_source_dialogs.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../stack/widgets/downloads_queue_sheet.dart';
 import 'models/reader_settings.dart';
 import 'reader_screen.dart';
@@ -393,7 +394,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                           tracked: tracked,
                           loading: _refreshing,
                           activeDownloadCount: activeTitleDownloads,
-                          onMenuTap: () => _openManageSheet(
+                          menu: _buildMenuContext(
                             tracked,
                             prefs,
                             anilistAuth,
@@ -852,14 +853,15 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               alignment: Alignment.centerLeft,
                               padding: const EdgeInsets.only(left: 18),
                               decoration: BoxDecoration(
-                                color: colors.secondary.withValues(alpha: 0.35),
+                                color: colors.secondaryTint,
                                 borderRadius: BorderRadius.circular(18),
                               ),
                               child: Text(
                                 swipeRight.label,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 12,
+                                  color: colors.secondaryInk,
                                 ),
                               ),
                             ),
@@ -867,7 +869,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                               alignment: Alignment.centerRight,
                               padding: const EdgeInsets.only(right: 18),
                               decoration: BoxDecoration(
-                                color: colors.primary.withValues(alpha: 0.25),
+                                color: colors.primaryTint,
                                 borderRadius: BorderRadius.circular(18),
                               ),
                               child: Text(
@@ -875,7 +877,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 12,
-                                  color: colors.primary,
+                                  color: colors.primaryInk,
                                 ),
                               ),
                             ),

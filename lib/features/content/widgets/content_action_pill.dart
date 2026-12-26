@@ -3,38 +3,84 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/chapter_utils.dart';
 import '../../../data/models/tracked_entry.dart';
+import 'content_menu_launcher.dart';
 
 /// Shared snapped-in-two `[ Menu | Read / Continue ]` pill used identically on
 /// both `ContentDetailScreen` and `ChaptersScreen` so styling, ripples,
-/// labels, and active-download feedback stay strictly in sync.
-class ContentActionPill extends StatelessWidget {
+/// labels, expanding capsule menu, and active-download feedback stay in sync.
+class ContentActionPill extends StatefulWidget {
   const ContentActionPill({
     super.key,
     required this.tracked,
-    required this.onMenuTap,
     required this.onReadTap,
+    this.menu,
+    this.onMenuTap,
     this.loading = false,
     this.activeDownloadCount = 0,
     this.readLabelOverride,
-  });
+  }) : assert(
+         menu != null || onMenuTap != null,
+         'Provide either menu or onMenuTap.',
+       );
 
   final TrackedEntry? tracked;
-  final VoidCallback onMenuTap;
+  final ContentMenuContext? menu;
+  final VoidCallback? onMenuTap;
   final VoidCallback? onReadTap;
   final bool loading;
   final int activeDownloadCount;
   final String? readLabelOverride;
 
+  @override
+  State<ContentActionPill> createState() => _ContentActionPillState();
+}
+
+class _ContentActionPillState extends State<ContentActionPill> {
+  final GlobalKey _menuButtonKey = GlobalKey();
+  bool _menuOpen = false;
+
   String _resolvedReadLabel() {
-    if (loading) return 'Loading...';
-    if (readLabelOverride != null && readLabelOverride!.isNotEmpty) {
-      return readLabelOverride!;
+    if (widget.loading) return 'Loading...';
+    if (widget.readLabelOverride != null &&
+        widget.readLabelOverride!.isNotEmpty) {
+      return widget.readLabelOverride!;
     }
-    final chaptersRead = tracked?.chaptersRead ?? 0;
+    final chaptersRead = widget.tracked?.chaptersRead ?? 0;
     if (chaptersRead > 0) {
       return 'Continue · Ch ${formatChapterNumber(chaptersRead)}';
     }
     return 'Read';
+  }
+
+  void _handleMenuTap() {
+    final menu = widget.menu;
+    if (menu == null) {
+      widget.onMenuTap?.call();
+      return;
+    }
+    if (_menuOpen) {
+      ContentMenuLauncher.dismissActive();
+      return;
+    }
+    setState(() => _menuOpen = true);
+    ContentMenuLauncher.showExpandingCapsules(
+      context,
+      menu: menu,
+      anchorKey: _menuButtonKey,
+      onDismissed: () {
+        if (mounted && _menuOpen) {
+          setState(() => _menuOpen = false);
+        }
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    if (_menuOpen) {
+      ContentMenuLauncher.dismissActive();
+    }
+    super.dispose();
   }
 
   @override
@@ -58,28 +104,34 @@ class ContentActionPill extends StatelessWidget {
       height: MangrinSpecs.actionPillHeight,
       child: Row(
         children: [
-          // Left 1 part: Menu button in secondary color
+          // Left 1 part: Menu toggle in secondary color (expands section capsules)
           Expanded(
             flex: 1,
             child: Material(
+              key: _menuButtonKey,
               color: colors.secondary,
               borderRadius: leftRadius,
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: onMenuTap,
+                onTap: _handleMenuTap,
                 borderRadius: leftRadius,
                 child: Tooltip(
-                  message: 'Menu',
+                  message: _menuOpen ? 'Close menu' : 'Menu',
                   child: Center(
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        Icon(
-                          Icons.menu_rounded,
-                          color: colors.onSecondary,
-                          size: 24,
+                        AnimatedRotation(
+                          turns: _menuOpen ? 0.25 : 0.0,
+                          duration: MangrinSpecs.fastAnim,
+                          curve: Curves.easeOutCubic,
+                          child: Icon(
+                            _menuOpen ? Icons.close_rounded : Icons.menu_rounded,
+                            color: colors.onSecondary,
+                            size: 24,
+                          ),
                         ),
-                        if (activeDownloadCount > 0)
+                        if (widget.activeDownloadCount > 0 && !_menuOpen)
                           Positioned(
                             top: -2,
                             right: -4,
@@ -112,13 +164,13 @@ class ContentActionPill extends StatelessWidget {
               borderRadius: rightRadius,
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: loading ? null : onReadTap,
+                onTap: widget.loading ? null : widget.onReadTap,
                 borderRadius: rightRadius,
                 child: Center(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (loading)
+                      if (widget.loading)
                         const SizedBox(
                           width: 17,
                           height: 17,

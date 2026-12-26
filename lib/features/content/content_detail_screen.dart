@@ -23,6 +23,7 @@ import '../reader/chapters_screen.dart';
 import '../reader/reader_screen.dart';
 import '../reader/services/reading_session_launcher.dart';
 import '../shell/mangrin_shell_scope.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import 'widgets/content_action_pill.dart';
 import 'widgets/content_detail_components.dart';
 import 'widgets/content_menu_launcher.dart';
@@ -219,10 +220,6 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     final uri = Uri.tryParse(rawUrl);
     if (uri == null) return;
     await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  void _openContentMenu() {
-    ContentMenuLauncher.showMenu(context, menu: _buildMenuContext());
   }
 
   @override
@@ -481,8 +478,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                               if (tracked != null)
                                 BadgeChip(
                                   label: tracked.status.label,
-                                  bg: colors.secondary.withValues(alpha: 0.25),
-                                  fg: colors.onBackground,
+                                  bg: colors.secondaryTint,
+                                  fg: colors.secondaryInk,
                                   icon: Icons.layers_rounded,
                                 ),
                             ],
@@ -730,7 +727,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             tracked: state,
                             loading: _fetchingChapters,
                             activeDownloadCount: activeTitleDownloads,
-                            onMenuTap: _openContentMenu,
+                            menu: _buildMenuContext(),
                             onReadTap: () =>
                                 _triggerLoadChapters(openReaderDirectly: true),
                           ),
@@ -871,7 +868,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           tracked: state,
                           loading: _fetchingChapters,
                           activeDownloadCount: activeTitleDownloads,
-                          onMenuTap: _openContentMenu,
+                          menu: _buildMenuContext(),
                           onReadTap: () =>
                               _triggerLoadChapters(openReaderDirectly: true),
                         ),
