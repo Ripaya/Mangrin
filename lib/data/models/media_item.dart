@@ -59,6 +59,7 @@ class MediaItem {
     this.idMal,
     this.synonyms = const [],
     this.totalChapters,
+    this.totalChaptersFromSource = false,
     this.coverUrl,
     this.bannerUrl,
     this.coverColorHex,
@@ -80,6 +81,10 @@ class MediaItem {
   final MediaFormat format;
   final PublishingStatus publishingStatus;
   final int? totalChapters;
+
+  /// True when [totalChapters] was extracted from a reading source because
+  /// AniList/metadata had not published an authoritative total yet.
+  final bool totalChaptersFromSource;
   final String? coverUrl;
   final String? bannerUrl;
   final String? coverColorHex;
@@ -194,6 +199,7 @@ class MediaItem {
       publishingStatus:
           PublishingStatus.fromKey(json['publishingStatus']?.toString()),
       totalChapters: (json['totalChapters'] as num?)?.toInt(),
+      totalChaptersFromSource: json['totalChaptersFromSource'] == true,
       coverUrl: json['coverUrl']?.toString(),
       bannerUrl: json['bannerUrl']?.toString(),
       coverColorHex: json['coverColorHex']?.toString(),
@@ -230,6 +236,7 @@ class MediaItem {
       'format': format.name,
       'publishingStatus': publishingStatus.name,
       'totalChapters': totalChapters,
+      if (totalChaptersFromSource) 'totalChaptersFromSource': true,
       'coverUrl': coverUrl,
       'bannerUrl': bannerUrl,
       'coverColorHex': coverColorHex,
@@ -252,6 +259,7 @@ class MediaItem {
     PublishingStatus? publishingStatus,
     int? totalChapters,
     bool clearTotalChapters = false,
+    bool? totalChaptersFromSource,
     String? coverUrl,
     String? bannerUrl,
     String? coverColorHex,
@@ -274,6 +282,9 @@ class MediaItem {
       publishingStatus: publishingStatus ?? this.publishingStatus,
       totalChapters:
           clearTotalChapters ? null : (totalChapters ?? this.totalChapters),
+      totalChaptersFromSource: clearTotalChapters
+          ? false
+          : (totalChaptersFromSource ?? this.totalChaptersFromSource),
       coverUrl: coverUrl ?? this.coverUrl,
       bannerUrl: bannerUrl ?? this.bannerUrl,
       coverColorHex: coverColorHex ?? this.coverColorHex,

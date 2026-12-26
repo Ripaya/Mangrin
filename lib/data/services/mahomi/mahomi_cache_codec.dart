@@ -25,6 +25,8 @@ Map<String, dynamic> encodeMahomiLoadResult(MahomiLoadResult r) => {
   'confirmedChapterCount': r.confirmedChapterCount,
   'sourceChapterCount': r.sourceChapterCount,
   'chapterCountFromSource': r.chapterCountFromSource,
+  'confirmedByAniList': r.confirmedByAniList,
+  'anilistConfirmedNoCount': r.anilistConfirmedNoCount,
   'chapters': r.chapters
       .map(
         (c) => {
@@ -105,6 +107,8 @@ MahomiLoadResult? decodeMahomiLoadResult(Object? raw) {
     confirmedChapterCount: (raw['confirmedChapterCount'] as num?)?.toInt(),
     sourceChapterCount: (raw['sourceChapterCount'] as num?)?.toInt(),
     chapterCountFromSource: raw['chapterCountFromSource'] == true,
+    confirmedByAniList: raw['confirmedByAniList'] == true,
+    anilistConfirmedNoCount: raw['anilistConfirmedNoCount'] == true,
   );
 }
 

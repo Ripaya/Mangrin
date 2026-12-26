@@ -68,8 +68,9 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
         : (forcedMatchedTitle ?? _matchedTitle ?? state?.matchedTitle);
     if (mounted) _rebuild(() => _refreshing = true);
     try {
+      final baseMedia = state?.media ?? widget.media;
       final result = await MahomiService.shared.loadChaptersForMedia(
-        widget.media,
+        baseMedia,
         forcedSourceId: rawSourceId,
         strictSource: strictSource,
         overrideLanguage: requestLanguage,
@@ -99,7 +100,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
         _chapterCountFromSource = result.chapterCountFromSource;
       });
       await persistMahomiLoadResult(
-        media: widget.media,
+        media: baseMedia,
         result: result,
         library: widget.library,
         sourcePinned: strictSource,

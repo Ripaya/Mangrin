@@ -226,8 +226,15 @@ class LibraryRepository extends ChangeNotifier {
           ((status == ReadingStatus.reading || nextChapters > 0) ? today : null);
       final autoEnd =
           existing.endDate ?? (status == ReadingStatus.completed ? today : null);
+      final mergedMedia =
+          (media.totalChapters == null && existing.media.totalChapters != null)
+          ? media.copyWith(
+              totalChapters: existing.media.totalChapters,
+              totalChaptersFromSource: existing.media.totalChaptersFromSource,
+            )
+          : media;
       final promoted = existing.copyWith(
-        media: media,
+        media: mergedMedia,
         inStack: true,
         status: status,
         chaptersRead: nextChapters,
@@ -275,17 +282,36 @@ class LibraryRepository extends ChangeNotifier {
     String? matchedUrl,
     String? matchedSlug,
     int? confirmedChapterCount,
+    bool chapterCountFromSource = false,
+    bool confirmedByAniList = false,
+    bool anilistConfirmedNoCount = false,
     double? latestChapterNumber,
   }) async {
     final existing = stateFor(media.id) ?? await ensureState(media);
     final hasAuthoritativeTotal =
         existing.media.totalChapters != null &&
-        existing.media.totalChapters! > 0;
-    final nextMedia = !hasAuthoritativeTotal &&
-            confirmedChapterCount != null &&
-            confirmedChapterCount > 0
-        ? existing.media.copyWith(totalChapters: confirmedChapterCount)
-        : existing.media;
+        existing.media.totalChapters! > 0 &&
+        !existing.media.totalChaptersFromSource;
+    MediaItem nextMedia = existing.media;
+    if (confirmedChapterCount != null && confirmedChapterCount > 0) {
+      if (confirmedByAniList) {
+        nextMedia = existing.media.copyWith(
+          totalChapters: confirmedChapterCount,
+          totalChaptersFromSource: false,
+        );
+      } else if (!chapterCountFromSource && !hasAuthoritativeTotal) {
+        nextMedia = existing.media.copyWith(
+          totalChapters: confirmedChapterCount,
+          totalChaptersFromSource: false,
+        );
+      } else if (chapterCountFromSource &&
+          (!hasAuthoritativeTotal || anilistConfirmedNoCount)) {
+        nextMedia = existing.media.copyWith(
+          totalChapters: confirmedChapterCount,
+          totalChaptersFromSource: true,
+        );
+      }
+    }
     final hasMatchId =
         matchedSourceId != null && matchedSourceId.trim().isNotEmpty;
     final hasTitle = matchedTitle != null && matchedTitle.trim().isNotEmpty;
@@ -530,7 +556,13 @@ class LibraryRepository extends ChangeNotifier {
       synonyms: latest.synonyms.isNotEmpty ? latest.synonyms : prev.synonyms,
       format: latest.format,
       publishingStatus: latest.publishingStatus,
-      totalChapters: latest.totalChapters ?? prev.totalChapters,
+      totalChapters: (latest.totalChapters != null && latest.totalChapters! > 0)
+          ? latest.totalChapters
+          : prev.totalChapters,
+      totalChaptersFromSource:
+          (latest.totalChapters != null && latest.totalChapters! > 0)
+          ? latest.totalChaptersFromSource
+          : prev.totalChaptersFromSource,
       coverUrl: latest.coverUrl ?? prev.coverUrl,
       bannerUrl: latest.bannerUrl ?? prev.bannerUrl,
       coverColorHex: latest.coverColorHex ?? prev.coverColorHex,
@@ -548,6 +580,7 @@ class LibraryRepository extends ChangeNotifier {
         prev.title != merged.title ||
         prev.publishingStatus != merged.publishingStatus ||
         prev.totalChapters != merged.totalChapters ||
+        prev.totalChaptersFromSource != merged.totalChaptersFromSource ||
         prev.format != merged.format ||
         prev.averageScore != merged.averageScore ||
         prev.coverUrl != merged.coverUrl ||

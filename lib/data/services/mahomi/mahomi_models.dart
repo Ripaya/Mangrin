@@ -129,6 +129,8 @@ class MahomiLoadResult {
     this.confirmedChapterCount,
     this.sourceChapterCount,
     this.chapterCountFromSource = false,
+    this.confirmedByAniList = false,
+    this.anilistConfirmedNoCount = false,
   });
 
   final Source source;
@@ -156,6 +158,14 @@ class MahomiLoadResult {
   /// True when AniList had no chapter count and [confirmedChapterCount] came
   /// from the scraped source.
   final bool chapterCountFromSource;
+
+  /// True when [confirmedChapterCount] was explicitly returned by AniList
+  /// during this load (so it can supersede stale totals).
+  final bool confirmedByAniList;
+
+  /// True when AniList was reached and explicitly returned `chapters: null`,
+  /// confirming any previously stored legacy total was not from AniList.
+  final bool anilistConfirmedNoCount;
 
   bool get hasScanlatorContinuation =>
       primaryScanlator != null &&

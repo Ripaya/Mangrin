@@ -243,6 +243,17 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           final media = state?.media ?? widget.media;
           final tracked = state?.inStack == true ? state : null;
           final matchingCached = _matchingCached(state);
+          final authoritativeAniListTotal =
+              !media.totalChaptersFromSource &&
+                  media.totalChapters != null &&
+                  media.totalChapters! > 0
+              ? media.totalChapters
+              : null;
+          final effectiveTotalChapters =
+              (matchingCached?.chapterCountFromSource == true &&
+                  authoritativeAniListTotal != null)
+              ? authoritativeAniListTotal
+              : (matchingCached?.confirmedChapterCount ?? media.totalChapters);
           final activeTitleDownloads = ChapterDownloadService.shared.queue
               .where(
                 (t) =>
@@ -479,13 +490,17 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                         ),
                         const SizedBox(height: 16),
                         if (tracked != null &&
-                            tracked.progressFraction != null) ...[
+                            effectiveTotalChapters != null &&
+                            effectiveTotalChapters > 0) ...[
                           const SizedBox(height: 12),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(999),
                             child: TweenAnimationBuilder<double>(
                               tween: Tween<double>(
-                                end: tracked.progressFraction!,
+                                end:
+                                    (tracked.chaptersRead /
+                                            effectiveTotalChapters)
+                                        .clamp(0.0, 1.0),
                               ),
                               duration: MangrinSpecs.normalAnim,
                               curve: Curves.easeOutCubic,
@@ -502,7 +517,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           Align(
                             alignment: Alignment.centerRight,
                             child: Text(
-                              '${formatChapterNumber(tracked.chaptersRead)} / ${media.totalChapters} read',
+                              '${formatChapterNumber(tracked.chaptersRead)} / $effectiveTotalChapters read',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -535,10 +550,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             Expanded(
                               child: StatBox(
                                 label: 'Chapters',
-                                value: (matchingCached?.confirmedChapterCount ??
-                                            media.totalChapters) !=
-                                        null
-                                    ? '${matchingCached?.confirmedChapterCount ?? media.totalChapters}'
+                                value: effectiveTotalChapters != null
+                                    ? '$effectiveTotalChapters'
                                     : 'Ongoing',
                               ),
                             ),

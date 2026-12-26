@@ -13,6 +13,7 @@ import '../../core/services/native_webview_service.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../../core/utils/media_match_utils.dart';
 import '../models/media_item.dart';
+import '../models/publishing_status.dart';
 import '../repositories/app_preferences_repository.dart';
 import '../sources/anilist_source.dart';
 import 'cookie_store.dart';

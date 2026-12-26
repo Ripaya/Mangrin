@@ -117,6 +117,9 @@ Future<CachedStackChapters> persistMahomiLoadResult({
     matchedUrl: result.matchedUrl,
     matchedSlug: result.matchedSlug,
     confirmedChapterCount: result.confirmedChapterCount,
+    chapterCountFromSource: result.chapterCountFromSource,
+    confirmedByAniList: result.confirmedByAniList,
+    anilistConfirmedNoCount: result.anilistConfirmedNoCount,
     latestChapterNumber: result.sourceChapterCount?.toDouble(),
   );
   return cached;

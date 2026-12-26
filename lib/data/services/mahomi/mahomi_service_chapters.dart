@@ -208,12 +208,16 @@ extension MahomiServiceChaptersX on MahomiService {
       );
     }).toList();
 
+    final effectiveSourceCount =
+        (sourceMaxChapter != null && sourceMaxChapter! > 0)
+        ? sourceMaxChapter
+        : (chapters.isNotEmpty ? chapters.length : null);
     final fromSource =
         confirmedAniListCount == null &&
-        sourceMaxChapter != null &&
-        sourceMaxChapter! > 0;
+        effectiveSourceCount != null &&
+        effectiveSourceCount > 0;
     final finalChapterCount = fromSource
-        ? sourceMaxChapter
+        ? effectiveSourceCount
         : confirmedAniListCount;
 
     return MahomiLoadResult(
@@ -231,7 +235,7 @@ extension MahomiServiceChaptersX on MahomiService {
       continuationScanlators: continuity.continuationScanlators,
       scanlatorChapterCounts: continuity.chapterCounts,
       confirmedChapterCount: finalChapterCount,
-      sourceChapterCount: sourceMaxChapter,
+      sourceChapterCount: effectiveSourceCount,
       chapterCountFromSource: fromSource,
     );
   }

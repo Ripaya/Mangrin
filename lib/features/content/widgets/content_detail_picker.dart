@@ -247,8 +247,9 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
             ? null
             : (manualMatch?.title ??
                   (keepExistingMatch ? current?.matchedTitle : null));
+        final baseMedia = current?.media ?? widget.media;
         final result = await MahomiService.shared.loadChaptersForMedia(
-          widget.media,
+          baseMedia,
           forcedSourceId: effSourceId,
           strictSource: effSourceId != null,
           overrideLanguage: effLanguage,
@@ -262,7 +263,7 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
           forceRefresh: true,
         );
         final cached = await persistMahomiLoadResult(
-          media: widget.media,
+          media: baseMedia,
           result: result,
           library: widget.library,
           sourcePinned:
@@ -283,8 +284,9 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
         final rawSourceId = MahomiService.sourceIdFromExtension(
           current?.sourceExtensionId,
         );
+        final baseMedia = current?.media ?? widget.media;
         final res = await MahomiService.shared.loadChaptersForMedia(
-          widget.media,
+          baseMedia,
           forcedSourceId: rawSourceId,
           strictSource: current?.sourcePinned == true && rawSourceId != null,
           overrideLanguage: current?.preferredLanguage,
@@ -298,7 +300,7 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
           forceRefresh: true,
         );
         final cached = await persistMahomiLoadResult(
-          media: widget.media,
+          media: baseMedia,
           result: res,
           library: widget.library,
           sourcePinned: current?.sourcePinned,

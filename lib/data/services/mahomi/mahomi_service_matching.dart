@@ -449,7 +449,9 @@ extension MahomiServiceMatchingX on MahomiService {
       media.title,
       media.subtitle ?? '',
       media.synonyms.join('|'),
-      media.totalChapters?.toString() ?? '',
+      media.totalChaptersFromSource
+          ? 'src'
+          : (media.totalChapters?.toString() ?? ''),
       language,
       preferredScanlator ?? '',
       stickToScanlator ? '1' : '0',
@@ -536,20 +538,32 @@ extension MahomiServiceMatchingX on MahomiService {
       prefs: prefs,
     );
 
-    // Avoid blocking the scrape on an extra AniList round-trip when the media
-    // already carries a chapter count.
-    int? confirmedAniListCount =
-        (media.totalChapters != null && media.totalChapters! > 0)
+    // Only treat media.totalChapters as AniList-authoritative when it was not
+    // previously populated from a scraped reading source.
+    final int? confirmedAniListCount =
+        (!media.totalChaptersFromSource &&
+            media.totalChapters != null &&
+            media.totalChapters! > 0)
         ? media.totalChapters
         : null;
-    Future<int?>? remoteCountFuture;
-    if (confirmedAniListCount == null && media.id.startsWith('anilist:')) {
+    // Check AniList in parallel when no authoritative count is stored OR when
+    // the title is still ongoing/hiatus/unknown (also heals legacy entries
+    // whose totalChapters was previously frozen from a source fetch).
+    final shouldVerifyAniListCount =
+        media.id.startsWith('anilist:') &&
+        (confirmedAniListCount == null ||
+            media.publishingStatus != PublishingStatus.finished);
+    Future<({bool reachable, int? count})>? remoteCountFuture;
+    if (shouldVerifyAniListCount) {
       final anilistId = int.tryParse(media.id.substring('anilist:'.length));
       if (anilistId != null) {
         remoteCountFuture = _anilistSource
-            .fetchChapterCount(anilistId)
-            .timeout(const Duration(seconds: 4), onTimeout: () => null)
-            .catchError((_) => null);
+            .fetchChapterCountStatus(anilistId)
+            .timeout(
+              const Duration(seconds: 4),
+              onTimeout: () => (reachable: false, count: null),
+            )
+            .catchError((_) => (reachable: false, count: null));
       }
     }
 
@@ -657,28 +671,56 @@ extension MahomiServiceMatchingX on MahomiService {
     }
 
     if (winningResult != null) {
-      if (remoteCountFuture != null && winningResult.chapterCountFromSource) {
-        final remoteCount = await remoteCountFuture;
-        if (remoteCount != null && remoteCount > 0) {
-          return MahomiLoadResult(
-            source: winningResult.source,
-            chapters: winningResult.chapters,
-            language: winningResult.language,
-            availableLanguages: winningResult.availableLanguages,
-            scanlators: winningResult.scanlators,
-            matchedId: winningResult.matchedId,
-            matchedTitle: winningResult.matchedTitle,
-            matchedUrl: winningResult.matchedUrl,
-            matchedSlug: winningResult.matchedSlug,
-            primaryScanlator: winningResult.primaryScanlator,
-            primaryScanlatorMaxChapter:
-                winningResult.primaryScanlatorMaxChapter,
-            continuationScanlators: winningResult.continuationScanlators,
-            scanlatorChapterCounts: winningResult.scanlatorChapterCounts,
-            confirmedChapterCount: remoteCount,
-            sourceChapterCount: winningResult.sourceChapterCount,
-            chapterCountFromSource: false,
-          );
+      if (remoteCountFuture != null) {
+        final remote = await remoteCountFuture;
+        if (remote.reachable) {
+          if (remote.count != null && remote.count! > 0) {
+            return MahomiLoadResult(
+              source: winningResult.source,
+              chapters: winningResult.chapters,
+              language: winningResult.language,
+              availableLanguages: winningResult.availableLanguages,
+              scanlators: winningResult.scanlators,
+              matchedId: winningResult.matchedId,
+              matchedTitle: winningResult.matchedTitle,
+              matchedUrl: winningResult.matchedUrl,
+              matchedSlug: winningResult.matchedSlug,
+              primaryScanlator: winningResult.primaryScanlator,
+              primaryScanlatorMaxChapter:
+                  winningResult.primaryScanlatorMaxChapter,
+              continuationScanlators: winningResult.continuationScanlators,
+              scanlatorChapterCounts: winningResult.scanlatorChapterCounts,
+              confirmedChapterCount: remote.count,
+              sourceChapterCount: winningResult.sourceChapterCount,
+              chapterCountFromSource: false,
+              confirmedByAniList: true,
+              anilistConfirmedNoCount: false,
+            );
+          }
+          if (winningResult.sourceChapterCount != null &&
+              winningResult.sourceChapterCount! > 0) {
+            return MahomiLoadResult(
+              source: winningResult.source,
+              chapters: winningResult.chapters,
+              language: winningResult.language,
+              availableLanguages: winningResult.availableLanguages,
+              scanlators: winningResult.scanlators,
+              matchedId: winningResult.matchedId,
+              matchedTitle: winningResult.matchedTitle,
+              matchedUrl: winningResult.matchedUrl,
+              matchedSlug: winningResult.matchedSlug,
+              primaryScanlator: winningResult.primaryScanlator,
+              primaryScanlatorMaxChapter:
+                  winningResult.primaryScanlatorMaxChapter,
+              continuationScanlators: winningResult.continuationScanlators,
+              scanlatorChapterCounts: winningResult.scanlatorChapterCounts,
+              confirmedChapterCount: winningResult.sourceChapterCount,
+              sourceChapterCount: winningResult.sourceChapterCount,
+              chapterCountFromSource: true,
+              confirmedByAniList: false,
+              anilistConfirmedNoCount: true,
+            );
+          }
         }
       }
       return winningResult;

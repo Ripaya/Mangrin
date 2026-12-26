@@ -264,7 +264,12 @@ class AniListSource implements MetadataSource {
 
   /// Confirms the latest known chapter count for a single AniList manga ID.
   /// Returns `null` when AniList has no chapter count or the lookup fails.
-  Future<int?> fetchChapterCount(int anilistId) async {
+  /// Fetches `Media.chapters` for [anilistId] and reports whether AniList was
+  /// reachable so callers can distinguish an authoritative `null` (ongoing /
+  /// unknown chapter total) from a transient network or rate-limit error.
+  Future<({bool reachable, int? count})> fetchChapterCountStatus(
+    int anilistId,
+  ) async {
     const q = '''
       query ConfirmChapterCount(\$id: Int) {
         Media(id: \$id, type: MANGA) {
@@ -295,21 +300,30 @@ class AniListSource implements MetadataSource {
       );
       if (response.statusCode == 429) {
         _recordRateLimit(response);
-        return null;
+        return (reachable: false, count: null);
       }
-      if (response.statusCode < 200 || response.statusCode >= 300) return null;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return (reachable: false, count: null);
+      }
       final decoded = jsonDecode(
         utf8.decode(response.bodyBytes, allowMalformed: true),
       );
-      if (decoded is! Map) return null;
+      if (decoded is! Map) return (reachable: false, count: null);
+      final errors = decoded['errors'];
+      if (errors is List && errors.isNotEmpty) {
+        return (reachable: false, count: null);
+      }
       final raw = decoded['data']?['Media']?['chapters'];
-      if (raw is int && raw > 0) return raw;
-      if (raw is num && raw > 0) return raw.toInt();
-      return null;
+      if (raw is int && raw > 0) return (reachable: true, count: raw);
+      if (raw is num && raw > 0) return (reachable: true, count: raw.toInt());
+      return (reachable: true, count: null);
     } catch (_) {
-      return null;
+      return (reachable: false, count: null);
     }
   }
+
+  Future<int?> fetchChapterCount(int anilistId) async =>
+      (await fetchChapterCountStatus(anilistId)).count;
 
   @override
   Future<List<MediaItem>> fetchTrending({

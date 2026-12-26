@@ -367,8 +367,9 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
           ? null
           : (forcedMatchedTitle ?? state?.matchedTitle);
 
+      final baseMedia = state?.media ?? widget.media;
       final result = await MahomiService.shared.loadChaptersForMedia(
-        widget.media,
+        baseMedia,
         forcedSourceId: rawSourceId,
         strictSource: strictSource,
         overrideLanguage: requestPreferenceLanguage,
@@ -388,14 +389,22 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
 
       // Persist confirmed chapter count (from AniList, or from source when
       // AniList had none), source binding, match info, and cached chapters.
-      final confirmedMedia = (result.confirmedChapterCount != null &&
-              result.confirmedChapterCount! > 0 &&
-              result.confirmedChapterCount != widget.media.totalChapters)
-          ? widget.media.copyWith(totalChapters: result.confirmedChapterCount)
-          : widget.media;
+      final shouldApplyResultCount =
+          result.confirmedChapterCount != null &&
+          result.confirmedChapterCount! > 0 &&
+          (result.confirmedByAniList ||
+              result.anilistConfirmedNoCount ||
+              baseMedia.totalChapters == null ||
+              baseMedia.totalChaptersFromSource);
+      final confirmedMedia = shouldApplyResultCount
+          ? baseMedia.copyWith(
+              totalChapters: result.confirmedChapterCount,
+              totalChaptersFromSource: result.chapterCountFromSource,
+            )
+          : baseMedia;
 
       final cached = await persistMahomiLoadResult(
-        media: widget.media,
+        media: baseMedia,
         result: result,
         library: widget.library,
         sourcePinned: strictSource,

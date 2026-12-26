@@ -368,4 +368,89 @@ void main() {
     expect(saved.sourceExtensionId, 'mahomi:fanfox');
     expect(saved.sourcePinned, isTrue);
   });
+
+  test(
+    'source-derived totalChapters updates on newer fetches and yields to AniList',
+    () async {
+      final repo = LibraryRepository();
+      await repo.load();
+      final media = testMedia(id: 'anilist:405', totalChapters: null);
+
+      // 1. Source populates initial total when AniList has none.
+      await repo.saveChapterBinding(
+        media: media,
+        sourceExtensionId: 'mahomi:mangadex',
+        matchedSourceId: 'md-1',
+        confirmedChapterCount: 100,
+        chapterCountFromSource: true,
+        anilistConfirmedNoCount: true,
+      );
+      expect(repo.stateFor(media.id)?.media.totalChapters, 100);
+      expect(repo.stateFor(media.id)?.media.totalChaptersFromSource, isTrue);
+
+      // 2. Newer fetch from source grows the count from 100 -> 105.
+      await repo.saveChapterBinding(
+        media: media,
+        sourceExtensionId: 'mahomi:mangadex',
+        matchedSourceId: 'md-1',
+        confirmedChapterCount: 105,
+        chapterCountFromSource: true,
+      );
+      expect(repo.stateFor(media.id)?.media.totalChapters, 105);
+      expect(repo.stateFor(media.id)?.media.totalChaptersFromSource, isTrue);
+
+      // 3. Adding to Stack from a Home/Search MediaItem with null chapters keeps 105.
+      await repo.trackMedia(media, status: ReadingStatus.reading);
+      expect(repo.entryFor(media.id)?.media.totalChapters, 105);
+      expect(repo.entryFor(media.id)?.media.totalChaptersFromSource, isTrue);
+
+      // 4. Reload persists totalChaptersFromSource flag accurately.
+      final reloaded = LibraryRepository();
+      await reloaded.load();
+      expect(reloaded.entryFor(media.id)?.media.totalChapters, 105);
+      expect(reloaded.entryFor(media.id)?.media.totalChaptersFromSource, isTrue);
+
+      // 5. AniList official count always overrides source-derived total and clears flag.
+      await reloaded.saveChapterBinding(
+        media: media,
+        sourceExtensionId: 'mahomi:mangadex',
+        matchedSourceId: 'md-1',
+        confirmedChapterCount: 112,
+        confirmedByAniList: true,
+      );
+      expect(reloaded.entryFor(media.id)?.media.totalChapters, 112);
+      expect(reloaded.entryFor(media.id)?.media.totalChaptersFromSource, isFalse);
+
+      // 6. Switching to a source with fewer chapters cannot overwrite AniList count
+      // unless AniList explicitly confirms it has no count.
+      await reloaded.saveChapterBinding(
+        media: media,
+        sourceExtensionId: 'mahomi:fanfox',
+        matchedSourceId: 'ff-1',
+        confirmedChapterCount: 98,
+        chapterCountFromSource: true,
+      );
+      expect(reloaded.entryFor(media.id)?.media.totalChapters, 112);
+      expect(reloaded.entryFor(media.id)?.media.totalChaptersFromSource, isFalse);
+
+      // 7. Legacy entry with stale source-written total updates once AniList confirms null.
+      await reloaded.saveChapterBinding(
+        media: media,
+        sourceExtensionId: 'mahomi:fanfox',
+        matchedSourceId: 'ff-1',
+        confirmedChapterCount: 115,
+        chapterCountFromSource: true,
+        anilistConfirmedNoCount: true,
+      );
+      expect(reloaded.entryFor(media.id)?.media.totalChapters, 115);
+      expect(reloaded.entryFor(media.id)?.media.totalChaptersFromSource, isTrue);
+
+      // 8. AniList metadata refresh supersedes source-derived count.
+      await reloaded.updateMediaMetadata(
+        media.copyWith(totalChapters: 120, totalChaptersFromSource: false),
+      );
+      expect(reloaded.entryFor(media.id)?.media.totalChapters, 120);
+      expect(reloaded.entryFor(media.id)?.media.totalChaptersFromSource, isFalse);
+    },
+  );
 }
