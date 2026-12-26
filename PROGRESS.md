@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.6-alpha+20` • App ID: `manga.grin`
+## Current Version: `0.3.7-alpha+21` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -74,6 +74,12 @@
   - Added page-level reading tracker (`lastPage*` fields on `TrackedEntry`, `savedPageForChapter`, `saveReadingPageProgress`, debounced saves, exact page resume across local/remote and continuous/paged modes, and automatic reset when source/language/scanlator/match changes)
   - Enforced explicit user consent with stated reasons before auto-switching bound sources (`showSourceSwitchConsentDialog`), languages (`showMahomiLanguagePickerSheet`), or scanlators (`showScanlatorLimitDialog`), including cached direct-Read launch
   - Removed `"App background"` and `"Default format"` settings (plus unused `_BackgroundSwatchButton` and deep-search entry) and upgraded remaining muted labels/icons to `colors.mutedInk` / `colors.primaryInk`
+
+- [x] Manga Panels icon, full UI glitch/anomaly pass & reconstructed Reader Settings (`0.3.7-alpha+21`):
+  - Shipped minimal **Manga Panels** app icon (3 rounded panels with slanted gutter) across adaptive XMLs, `24dp` notification icon, mipmaps, SVG/PNG brand assets, banners, and `BRANDING.md`
+  - Reconstructed `ReaderSettingsSheet` using shared `MangrinSegmentGroup`, `MangrinSectionCard`, `MangrinSelectChip`, and `MangrinSheetHandle`; removed 9 unimplemented no-op toggles while preserving model fields for backwards-compatible JSON deserialization
+  - Added live `Reset`, `Series`/`Global` badge, `Custom` tint swatch picker, `Overscroll Pull Distance` (`56–160 px`) and `E-Ink Flash Duration` (`40–400 ms`) sliders, contextual visibility for mode/feature-gated controls, immediate revert when turning off per-series override, and true alternating White & Black E-Ink flash
+  - Fixed app-wide UI glitches across theme, controls, shell, You, Home, Content, Reader, Chapters, Stack, History, and `TrailerWebViewFactory.kt`: invisible `activeThumbColor` switches, transparent modal sheets, dark-mode contrast tokens, occluded `InkWell` ripples, `ImageStream`/controller/timer leaks, `Visibility(maintainState: true)` behind `AppLockScreen`, inline/floating Chapters Filter/Sort layout, light-mode reader canvas contrast, accurate tap-zone guide, narrow-screen toolbar/queue overflows, and `PopScope` selection dismissal
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

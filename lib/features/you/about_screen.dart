@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 
@@ -29,11 +30,11 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String _description =
       'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery, MyAnimeList RSS news, Mahomi chapter sources, and a gesture-driven reader.';
   static const List<String> _changelogItems = [
-    'Focal double-tap zoom across all reader modes with pan-safe paging',
-    'Release-signed builds, stricter cookie expiry/domain handling & sync fixes',
-    'Chapter jump search, live progress summary, and Reading stats on You tab',
-    'Improved dark-mode contrast, custom covers across Stack, and smooth motion',
-    'Chapter-release notifications via Mahomi with Settings controls',
+    'Redesigned minimal Manga Panels app icon, monochrome icon, notification icon, and banners',
+    'Reconstructed Reader Settings sheet with only live controls, custom tint swatches, flash duration, overscroll tuning, and instant Reset',
+    'Fixed invisible switches, transparent bottom sheets, dark-mode contrast, ripples, and layout glitches across Home, Stack, Content, Reader, Chapters, History, and You',
+    'Fixed per-series reader override revert, alternating White & Black E-Ink flash, and App Lock preserving navigation state privately',
+    'Accurate tap-zone overlay guide, light-background reader states, and smoother chapter/trailer playback handling',
   ];
   static const String _mahomiModuleTitle = 'Mahomi Module';
   static const String _mahomiModuleDescription =
@@ -58,11 +59,10 @@ class _AboutScreenState extends State<AboutScreen> {
     await HapticFeedback.selectionClick();
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Copied "$value"'),
-        duration: const Duration(milliseconds: 1400),
-      ),
+    showMangrinSnackBar(
+      context,
+      'Copied "$value"',
+      duration: const Duration(milliseconds: 1400),
     );
   }
 
@@ -149,50 +149,74 @@ class _AboutScreenState extends State<AboutScreen> {
                 wordmarkKey: const ValueKey('about_wordmark'),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 44),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  18,
+                  20,
+                  44 + MediaQuery.paddingOf(context).bottom,
+                ),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     if (searchMode)
-                      ...searchableItems.map(
-                        (item) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: GestureDetector(
-                            onLongPress: item.copyable
-                                ? () => _copyText(item.value)
-                                : null,
-                            child: Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: colors.surfaceElevated,
-                                borderRadius: BorderRadius.circular(22),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.title,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: colors.primary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    item.value,
+                      ...(searchableItems.isEmpty
+                          ? [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 48,
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'No matching items',
                                     style: TextStyle(
                                       fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      height: 1.45,
-                                      color: colors.onBackground,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.mutedInk,
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
-                      )
+                            ]
+                          : searchableItems.map(
+                              (item) => Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: GestureDetector(
+                                  onLongPress: item.copyable
+                                      ? () => _copyText(item.value)
+                                      : null,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: colors.surfaceElevated,
+                                      borderRadius: BorderRadius.circular(22),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.title,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: colors.primaryInk,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          item.value,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                            height: 1.45,
+                                            color: colors.onBackground,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ))
                     else ...[
                       // Editorial Hero Identity Card
                       Container(
@@ -252,8 +276,8 @@ class _AboutScreenState extends State<AboutScreen> {
                                       _copyText(AppConstants.appVersion),
                                   child: _InfoPill(
                                     label: AppConstants.appVersion,
-                                    bg: colors.primary.withValues(alpha: 0.14),
-                                    fg: colors.primary,
+                                    bg: colors.primaryTint,
+                                    fg: colors.primaryInk,
                                   ),
                                 ),
                                 GestureDetector(
@@ -340,7 +364,7 @@ class _AboutScreenState extends State<AboutScreen> {
                                       width: 6,
                                       height: 6,
                                       decoration: BoxDecoration(
-                                        color: colors.secondary,
+                                        color: colors.secondaryInk,
                                         shape: BoxShape.circle,
                                       ),
                                     ),
@@ -406,7 +430,7 @@ class _AboutScreenState extends State<AboutScreen> {
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                                 height: 1.45,
-                                color: colors.tertiary,
+                                color: colors.mutedInk,
                               ),
                             ),
                           ],
