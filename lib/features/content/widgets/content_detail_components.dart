@@ -231,12 +231,14 @@ class ContentMorphHeader extends StatelessWidget {
     required this.topPad,
     required this.onBack,
     this.active = true,
+    this.rightInset = 20,
   });
 
   final String title;
   final double topPad;
   final VoidCallback onBack;
   final bool active;
+  final double rightInset;
 
   @override
   Widget build(BuildContext context) {
@@ -258,7 +260,7 @@ class ContentMorphHeader extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(
           16 + MangrinSpecs.circleButtonSize + 12,
           topPad + 10,
-          20,
+          rightInset,
           curveRadius + 10,
         ),
         child: SizedBox(

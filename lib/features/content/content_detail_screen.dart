@@ -20,6 +20,8 @@ import '../../data/services/mahomi_service.dart';
 import '../../data/services/personalization_service.dart';
 import '../../data/services/stack_content_cache.dart';
 import '../../data/services/tracking_sync_service.dart';
+import '../../data/services/voting/nostr_vote_service.dart';
+import '../../data/services/voting/vote_models.dart';
 import '../reader/chapters_screen.dart';
 import '../reader/reader_screen.dart';
 import '../reader/services/reading_session_launcher.dart';
@@ -29,6 +31,7 @@ import '../shell/widgets/mangrin_controls.dart';
 import 'widgets/content_action_pill.dart';
 import 'widgets/content_detail_components.dart';
 import 'widgets/content_menu_launcher.dart';
+import 'widgets/content_vote_pill.dart';
 import 'widgets/sheets/content_source_dialogs.dart';
 
 part 'widgets/content_detail_actions.dart';
@@ -44,11 +47,15 @@ class ContentDetailScreen extends StatefulWidget {
     required this.media,
     required this.library,
     this.openChaptersOnStart = false,
+    this.voteService,
+    this.personalization,
   });
 
   final MediaItem media;
   final LibraryRepository library;
   final bool openChaptersOnStart;
+  final NostrVoteService? voteService;
+  final PersonalizationService? personalization;
 
   static Future<void> open(
     BuildContext context, {
@@ -117,6 +124,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
 
+  NostrVoteService get _voteService =>
+      widget.voteService ?? NostrVoteService.shared;
+  PersonalizationService get _personalization =>
+      widget.personalization ?? PersonalizationService.shared;
+
   @override
   void initState() {
     super.initState();
@@ -132,12 +144,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         HistoryService.shared.recordVisited(widget.media, incognito: incognito),
       );
       unawaited(
-        PersonalizationService.shared.recordView(
+        _personalization.recordView(
           widget.media,
           enabled: personalize,
           incognito: incognito,
         ),
       );
+      unawaited(_voteService.fetchVotes(widget.media));
       unawaited(_hydrateReadingDatesFromAniList());
       if (widget.openChaptersOnStart) {
         unawaited(_triggerLoadChapters());
@@ -224,6 +237,33 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       if (parsed != null) return Color(parsed);
     }
     return Color.lerp(colors.primary, colors.tertiary, 0.55) ?? colors.tertiary;
+  }
+
+  Future<void> _handleVoteChanged(MediaItem media, TitleVote nextVote) async {
+    final prefs = MangrinShellScope.maybeOf(context)?.prefs;
+    final personalize = prefs?.personalizationEnabled ?? true;
+    final incognito = prefs?.incognitoMode ?? false;
+    try {
+      await _voteService.setVote(media, nextVote);
+      await _personalization.recordVote(
+        media,
+        nextVote,
+        enabled: personalize,
+        incognito: incognito,
+      );
+    } on VotePublishException catch (e) {
+      if (mounted) {
+        showMangrinSnackBar(context, e.message, isError: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        showMangrinSnackBar(
+          context,
+          'Could not update vote',
+          isError: true,
+        );
+      }
+    }
   }
 
   Future<void> _launchUrl(String rawUrl) async {
@@ -854,6 +894,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                       title: media.title,
                       topPad: topPad,
                       active: _headerProgress >= 0.45,
+                      rightInset: 144,
                       onBack: () => Navigator.of(context).pop(),
                     ),
                   ),
@@ -866,6 +907,27 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                 left: 16,
                 child: OpaqueBackButton(
                   onTap: () => Navigator.of(context).pop(),
+                ),
+              ),
+
+              // Top-right broken-pill voting control
+              Positioned(
+                top: topPad + 10,
+                right: 16,
+                child: ListenableBuilder(
+                  listenable: _voteService,
+                  builder: (context, _) {
+                    final tally = _voteService.peekTally(media.id);
+                    final activeVote =
+                        tally?.myVote ?? _voteService.localVoteFor(media.id);
+                    return ContentVotePill(
+                      netScore: tally?.net ?? 0,
+                      vote: activeVote,
+                      busy: _voteService.isPublishing(media.id),
+                      onVoteChanged: (next) =>
+                          unawaited(_handleVoteChanged(media, next)),
+                    );
+                  },
                 ),
               ),
 
