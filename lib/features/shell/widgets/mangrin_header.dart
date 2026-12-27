@@ -291,6 +291,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final topInset = media.padding.top;
+    final screenHeight = media.size.height;
     final screenWidth = media.size.width;
     final textScaler = media.textScaler;
     const curveRadius = 28.0;
@@ -300,12 +301,18 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
       builder: (context, _) {
         final expanded = widget.searchController.shouldShowExpanded;
         final fontSize = (screenWidth * 0.098).clamp(34.0, 44.0);
-        final wordmarkHeight =
-            (textScaler.scale(fontSize) * 1.05 + 12).clamp(48.0, 96.0);
+        final minWordmarkBody =
+            (textScaler.scale(fontSize) * 1.05 + 42.0).clamp(78.0, 166.0);
+        final baseBody = (screenHeight * 0.165).clamp(118.0, 166.0);
+        final effectiveBaseBody =
+            baseBody > minWordmarkBody ? baseBody : minWordmarkBody;
         final chipHeight = (textScaler.scale(12.0) * 1.35 + 14).clamp(30.0, 52.0);
-        final searchExtra = expanded ? (14.0 + 46.0 + 8.0 + chipHeight) : 0.0;
+        final scaledSearchExtra = 14.0 + 46.0 + 8.0 + chipHeight;
+        final searchExtra = expanded
+            ? (scaledSearchExtra > 104.0 ? scaledSearchExtra : 104.0)
+            : 0.0;
         final totalMaxExtent =
-            topInset + 14.0 + wordmarkHeight + searchExtra + curveRadius + 16.0;
+            topInset + effectiveBaseBody + searchExtra + curveRadius;
 
         final ctrl = widget.searchController;
         final filterLabel = ctrl.activeFilterCount > 1
@@ -711,8 +718,8 @@ class _OpaqueSearchButton extends StatelessWidget {
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: SizedBox(
-            width: MangrinSpecs.circleButtonSize,
-            height: MangrinSpecs.circleButtonSize,
+            width: 48,
+            height: 48,
             child: AnimatedSwitcher(
               duration: MangrinSpecs.fastAnim,
               switchInCurve: const Cubic(0.22, 1.14, 0.36, 1.0),
@@ -729,7 +736,7 @@ class _OpaqueSearchButton extends StatelessWidget {
               child: Icon(
                 isOpen ? Icons.close_rounded : Icons.search_rounded,
                 key: ValueKey(isOpen),
-                size: 22,
+                size: 24,
                 color: colors.onBackground,
               ),
             ),
