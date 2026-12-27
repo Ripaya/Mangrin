@@ -108,15 +108,12 @@ class ReaderController extends ChangeNotifier {
   int _loadToken = 0;
   int _pageTurnCounter = 0;
 
-  void _maybeReportChapterRead() {
+  /// Marks [currentChapter] finished only when the user finishes reading it
+  /// (reaching the final page or advancing past a single-page/final page).
+  void _reportChapterFinished() {
     final chapter = currentChapter;
-    if (chapter == null || _pages.isEmpty) return;
+    if (chapter == null || _pages.isEmpty || _error != null) return;
     final key = chapterKey(chapter);
-    final reachedThreshold =
-        _pages.length <= 1 ||
-        (_currentPageIndex > 0 &&
-            (_currentPageIndex + 1) / _pages.length >= 0.5);
-    if (!reachedThreshold) return;
     if (_reportedReadKeys.contains(key)) {
       if (mediaId != null && library != null) {
         final entry = library!.stateFor(mediaId!);
@@ -353,7 +350,6 @@ class ReaderController extends ChangeNotifier {
           _cache.putBytes(_pages[i].url, local[i]);
         }
         _loading = false;
-        _maybeReportChapterRead();
         _scheduleSavePageProgress(immediate: true);
         _notify();
         _prefetchNextChapter();
@@ -387,7 +383,6 @@ class ReaderController extends ChangeNotifier {
         _cache.activateChapter(key);
         _cache.preloadAhead(_pages, resumePage, count: _settings.preloadPages);
         _loading = false;
-        _maybeReportChapterRead();
         _scheduleSavePageProgress(immediate: true);
         _notify();
         _prefetchNextChapter();
@@ -444,6 +439,11 @@ class ReaderController extends ChangeNotifier {
           limitChapter: limit,
         );
         if (cont) {
+          if (_pages.isNotEmpty &&
+              _error == null &&
+              _currentPageIndex >= _pages.length - 1) {
+            _reportChapterFinished();
+          }
           _allowScanlatorSwitch = true;
           await onContinueWithScanlator?.call(continuationScanlators.first);
         } else if (mediaId != null && library != null) {
@@ -454,6 +454,10 @@ class ReaderController extends ChangeNotifier {
             );
           }
         }
+      } else if (_pages.isNotEmpty &&
+          _error == null &&
+          _pages.length == 1) {
+        _reportChapterFinished();
       }
       return;
     }
@@ -495,6 +499,11 @@ class ReaderController extends ChangeNotifier {
       }
     }
 
+    if (_pages.isNotEmpty &&
+        _error == null &&
+        _currentPageIndex >= _pages.length - 1) {
+      _reportChapterFinished();
+    }
     await loadChapter(target);
   }
 
@@ -502,16 +511,26 @@ class ReaderController extends ChangeNotifier {
     if (_loading) return;
     final target = _findPreviousChapterIndex();
     if (target == null) return;
+    if (_pages.isNotEmpty &&
+        _error == null &&
+        _currentPageIndex >= _pages.length - 1) {
+      _reportChapterFinished();
+    }
     await loadChapter(target);
   }
 
-  void setPage(int index) {
+  void setPage(int index, {bool allowComplete = true}) {
     if (_loading || _pages.isEmpty) return;
     final clamped = index.clamp(0, _pages.length - 1);
-    if (clamped == _currentPageIndex) return;
-    _currentPageIndex = clamped;
-    _pageTurnCounter++;
-    _maybeReportChapterRead();
+    final changed = clamped != _currentPageIndex;
+    if (changed) {
+      _currentPageIndex = clamped;
+      _pageTurnCounter++;
+    }
+    if (allowComplete && clamped >= _pages.length - 1) {
+      _reportChapterFinished();
+    }
+    if (!changed) return;
     _scheduleSavePageProgress();
     if (!isUsingLocalPages && _settings.preloadPages > 0) {
       _cache.preloadAhead(_pages, clamped + 1, count: _settings.preloadPages);

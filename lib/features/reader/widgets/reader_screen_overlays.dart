@@ -44,11 +44,6 @@ extension _ReaderScreenOverlaysX on _ReaderScreenState {
                               borderRadius: const BorderRadius.vertical(
                                 bottom: Radius.circular(26),
                               ),
-                              border: Border(
-                                bottom: BorderSide(
-                                  color: Colors.white.withValues(alpha: 0.14),
-                                ),
-                              ),
                             ),
                             child: Row(
                               children: [
@@ -216,9 +211,6 @@ extension _ReaderScreenOverlaysX on _ReaderScreenState {
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.78),
                               borderRadius: BorderRadius.circular(32),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.16),
-                              ),
                             ),
                             child: Row(
                               children: [
@@ -277,7 +269,10 @@ extension _ReaderScreenOverlaysX on _ReaderScreenState {
                                                 _rebuild(
                                                   () => _scrubPageValue = null,
                                                 );
-                                                _jumpToPage(target);
+                                                _jumpToPage(
+                                                  target,
+                                                  allowComplete: false,
+                                                );
                                               },
                                             ),
                                           ),

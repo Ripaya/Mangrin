@@ -24,13 +24,15 @@ extension _ReaderScreenGesturesX on _ReaderScreenState {
       }
       final maxExtent = _scrollController.position.maxScrollExtent;
       if (maxExtent <= 0) return;
-      final fraction = (_scrollController.offset / maxExtent).clamp(0.0, 1.0);
+      final offset = _scrollController.offset;
+      final fraction = (offset / maxExtent).clamp(0.0, 1.0);
       final page = (fraction * (ctrl.pages.length - 1)).round();
-      ctrl.setPage(page);
+      final atEnd = offset >= maxExtent - 32 || fraction >= 0.985;
+      ctrl.setPage(page, allowComplete: atEnd);
     });
   }
 
-  void _jumpToPage(int target, {bool animate = false}) {
+  void _jumpToPage(int target, {bool animate = false, bool allowComplete = true}) {
     final ctrl = widget.controller;
     if (target < 0 || target >= ctrl.pages.length) return;
     _zoomAnimController.stop();
@@ -60,7 +62,7 @@ extension _ReaderScreenGesturesX on _ReaderScreenState {
         _pageController.jumpToPage(target);
       }
     }
-    ctrl.setPage(target);
+    ctrl.setPage(target, allowComplete: allowComplete);
   }
 
   void _stepForward() {
@@ -201,29 +203,68 @@ extension _ReaderScreenGesturesX on _ReaderScreenState {
     final colors = MangrinColors.of(context);
     await HapticFeedback.selectionClick();
     if (!mounted) return;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final action = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.save_alt_rounded, color: colors.primary),
-              title: const Text('Save page to gallery'),
-              onTap: () => Navigator.of(ctx).pop('save'),
+      backgroundColor: Colors.transparent,
+      useSafeArea: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        child: MangrinGlassSurface(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+          blurSigma: 12,
+          tintColor: isDark ? colors.surfaceElevated : colors.background,
+          tintOpacity: isDark ? 0.88 : 0.92,
+          rimWidth: 0.0,
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+          shadows: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
             ),
-            ListTile(
-              leading: Icon(Icons.share_rounded, color: colors.primary),
-              title: const Text('Share page'),
-              onTap: () => Navigator.of(ctx).pop('share'),
-            ),
-            if (ctrl.mediaId != null && ctrl.library != null)
-              ListTile(
-                leading: Icon(Icons.image_rounded, color: colors.primary),
-                title: const Text('Set as custom cover'),
-                onTap: () => Navigator.of(ctx).pop('cover'),
-              ),
           ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const MangrinSheetHandle(),
+              const SizedBox(height: 8),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                leading: Icon(Icons.save_alt_rounded, color: colors.primary),
+                title: const Text(
+                  'Save page to gallery',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                onTap: () => Navigator.of(ctx).pop('save'),
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                leading: Icon(Icons.share_rounded, color: colors.primary),
+                title: const Text(
+                  'Share page',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                onTap: () => Navigator.of(ctx).pop('share'),
+              ),
+              if (ctrl.mediaId != null && ctrl.library != null)
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  leading: Icon(Icons.image_rounded, color: colors.primary),
+                  title: const Text(
+                    'Set as custom cover',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onTap: () => Navigator.of(ctx).pop('cover'),
+                ),
+            ],
+          ),
         ),
       ),
     );

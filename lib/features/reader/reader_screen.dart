@@ -13,6 +13,8 @@ import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/network_error_utils.dart';
 import '../../data/services/mahomi_service.dart';
+import '../shell/widgets/mangrin_controls.dart';
+import '../shell/widgets/mangrin_glass.dart';
 import 'models/reader_settings.dart';
 import 'reader_controller.dart';
 import 'widgets/reader_chapter_jump_sheet.dart';

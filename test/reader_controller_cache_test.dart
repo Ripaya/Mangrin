@@ -195,4 +195,87 @@ void main() {
     expect(ctrl.currentChapterIndex, 1);
     expect(ctrl.pages.single.url, 'https://cdn.example.com/2/1.jpg');
   });
+
+  test('marks chapter finished only on last page or advancing past single-page chapter',
+      () async {
+    final finished = <String>[];
+    final ch1 = DEpisode(
+      episodeNumber: '1',
+      name: 'Chapter 1',
+      url: 'https://example.com/fin/1',
+    );
+    final ch2 = DEpisode(
+      episodeNumber: '2',
+      name: 'Chapter 2',
+      url: 'https://example.com/fin/2',
+    );
+    final ctrl = ReaderController(
+      source: const Source(id: 'test', name: 'Test', baseUrl: 'https://example.com'),
+      chapters: [ch1, ch2],
+      initialChapterIndex: 0,
+      onChapterChanged: (ep) => finished.add(ep.episodeNumber),
+      pageLoader: (ep) async {
+        if (ep.episodeNumber == '1') {
+          return const [
+            PageUrl('https://cdn.example.com/f/1/1.jpg'),
+            PageUrl('https://cdn.example.com/f/1/2.jpg'),
+            PageUrl('https://cdn.example.com/f/1/3.jpg'),
+            PageUrl('https://cdn.example.com/f/1/4.jpg'),
+          ];
+        }
+        return const [PageUrl('https://cdn.example.com/f/2/1.jpg')];
+      },
+    );
+
+    await ctrl.loadCurrentChapter();
+    expect(finished, isEmpty);
+
+    // Reaching 50% (page 2/4) and 75% (page 3/4) must NOT mark finished.
+    ctrl.setPage(1);
+    ctrl.setPage(2);
+    expect(finished, isEmpty);
+
+    // Scrubbing preview to last page with allowComplete: false must NOT mark finished.
+    ctrl.setPage(3, allowComplete: false);
+    expect(finished, isEmpty);
+
+    // Actively reaching bottom at the already-displayed final page DOES mark finished.
+    ctrl.setPage(3, allowComplete: true);
+    expect(finished, ['1']);
+
+    // Loading a 1-page chapter must NOT mark finished on open.
+    await ctrl.nextChapter();
+    expect(ctrl.currentChapterIndex, 1);
+    expect(finished, ['1']);
+
+    // Explicitly invoking nextChapter at the end of a 1-page chapter marks it finished.
+    await ctrl.nextChapter();
+    expect(finished, ['1', '2']);
+  });
+
+  test('resuming directly on the last page does not immediately mark chapter finished',
+      () async {
+    final finished = <String>[];
+    final ch1 = DEpisode(
+      episodeNumber: '1',
+      name: 'Chapter 1',
+      url: 'https://example.com/resume/1',
+    );
+    final ctrl = ReaderController(
+      source: const Source(id: 'test', name: 'Test', baseUrl: 'https://example.com'),
+      chapters: [ch1],
+      initialChapterIndex: 0,
+      initialPageIndex: 2,
+      onChapterChanged: (ep) => finished.add(ep.episodeNumber),
+      pageLoader: (_) async => const [
+        PageUrl('https://cdn.example.com/r/1.jpg'),
+        PageUrl('https://cdn.example.com/r/2.jpg'),
+        PageUrl('https://cdn.example.com/r/3.jpg'),
+      ],
+    );
+
+    await ctrl.loadCurrentChapter();
+    expect(ctrl.currentPageIndex, 2);
+    expect(finished, isEmpty);
+  });
 }

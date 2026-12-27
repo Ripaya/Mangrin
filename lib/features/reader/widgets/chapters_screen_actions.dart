@@ -312,7 +312,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
         ),
       );
     }
-    if (existing.inStack &&
+    if (existing.anilistTrackingEnabled &&
         progressChanged &&
         prefs?.incognitoMode != true &&
         prefs?.syncOnManualMarkRead != false) {
@@ -321,7 +321,6 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
         library: widget.library,
         prefs: prefs,
         anilistAuth: auth,
-        targetService: 'Local',
       );
       if (result.hasError && result.error != null) {
         _showMessage(result.error!);
@@ -347,6 +346,9 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       if (nk != null) effectiveKeys.add(nk);
     }
     var nextWatermark = entry.chapterReadWatermark;
+    var nextChaptersRead = entry.chaptersRead;
+    final nextReadKeys = {...entry.readChapterKeys}..removeAll(effectiveKeys);
+    final nextUnreadKeys = {...entry.unreadChapterKeys, ...effectiveKeys};
     if (lowestUnreadNum != null &&
         nextWatermark != null &&
         lowestUnreadNum <= nextWatermark + 1e-9) {
@@ -361,11 +363,35 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       }
       nextWatermark = lowered;
     }
+    if (lowestUnreadNum != null &&
+        lowestUnreadNum <= nextChaptersRead + 1e-9) {
+      // Lower highest numeric progress when no chapter above the unread one
+      // remains explicitly marked read.
+      var highestReadAbove = -1.0;
+      for (final ep in _chapters) {
+        final n = parseEpisodeNumber(ep, title: widget.media.title);
+        if (n == null || n <= lowestUnreadNum + 1e-9) continue;
+        if (isChapterMarkedRead(
+          ep,
+          chaptersRead: 0,
+          chapterReadWatermark: 0,
+          readKeys: nextReadKeys,
+          unreadKeys: nextUnreadKeys,
+          title: widget.media.title,
+        )) {
+          if (n > highestReadAbove) highestReadAbove = n;
+        }
+      }
+      if (highestReadAbove < 0) {
+        nextChaptersRead = nextWatermark ?? 0.0;
+      }
+    }
     await widget.library.upsertControlState(
       entry.copyWith(
+        chaptersRead: nextChaptersRead,
         chapterReadWatermark: nextWatermark,
-        readChapterKeys: {...entry.readChapterKeys}..removeAll(effectiveKeys),
-        unreadChapterKeys: {...entry.unreadChapterKeys, ...effectiveKeys},
+        readChapterKeys: nextReadKeys,
+        unreadChapterKeys: nextUnreadKeys,
       ),
     );
   }
