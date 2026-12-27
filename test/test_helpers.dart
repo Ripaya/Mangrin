@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dart_nostr/dart_nostr.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mangrin/data/models/media_format.dart';
@@ -9,6 +10,8 @@ import 'package:mangrin/data/models/reading_status.dart';
 import 'package:mangrin/data/models/tracked_entry.dart';
 import 'package:mangrin/data/services/anilist_auth_service.dart';
 import 'package:mangrin/data/services/request_engine.dart';
+import 'package:mangrin/data/services/voting/nostr_relay_client.dart';
+import 'package:mangrin/data/services/voting/vote_models.dart';
 
 MediaItem testMedia({
   String id = 'anilist:123',
@@ -185,4 +188,36 @@ class MockAniListServer {
     }
     return service;
   }
+}
+
+/// Inert Nostr relay transport so widget tests that open `ContentDetailScreen`
+/// never open real WebSockets or leave pending connection-timeout timers.
+class InertVoteRelayTransport implements VoteRelayTransport {
+  const InertVoteRelayTransport();
+
+  @override
+  Future<void> disconnect() async {}
+
+  @override
+  Future<Map<String, RelayAck>> publishEvent({
+    required List<String> relays,
+    required NostrEvent event,
+    NostrEventSigner? signer,
+    Duration connectTimeout = const Duration(seconds: 5),
+    Duration publishTimeout = const Duration(seconds: 6),
+  }) async =>
+      {
+        for (final url in relays)
+          url: RelayAck(relayUrl: url, accepted: true, message: ''),
+      };
+
+  @override
+  Future<List<NostrEvent>> queryEvents({
+    required List<String> relays,
+    required List<NostrFilter> filters,
+    NostrEventSigner? signer,
+    Duration connectTimeout = const Duration(seconds: 5),
+    Duration queryTimeout = const Duration(seconds: 6),
+  }) async =>
+      const [];
 }

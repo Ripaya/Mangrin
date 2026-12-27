@@ -9,6 +9,7 @@ import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/repositories/metadata_repository.dart';
 import 'package:mangrin/data/repositories/news_repository.dart';
 import 'package:mangrin/data/services/app_lock_service.dart';
+import 'package:mangrin/data/services/voting/nostr_vote_service.dart';
 import 'package:mangrin/data/sources/mal_rss_source.dart';
 import 'package:mangrin/data/sources/metadata_source.dart';
 import 'package:mangrin/features/content/content_detail_screen.dart';
@@ -20,6 +21,8 @@ import 'package:mangrin/features/shell/widgets/mangrin_motion.dart';
 import 'package:mangrin/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'test_helpers.dart';
 
 class _FakeMetadataSource implements MetadataSource {
   static final items = List.generate(8, (i) {
@@ -92,6 +95,16 @@ class _FakeAuth implements LockAuthenticator {
 }
 
 void main() {
+  setUp(() {
+    NostrVoteService.setSharedForTesting(
+      NostrVoteService(transport: const InertVoteRelayTransport()),
+    );
+  });
+
+  tearDown(() {
+    NostrVoteService.setSharedForTesting(null);
+  });
+
   testWidgets(
       'HomeBannerCarousel keeps card state alive during drag and interactions',
       (tester) async {
