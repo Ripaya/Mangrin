@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/chapter_utils.dart';
 import '../../../data/models/tracked_entry.dart';
+import '../../shell/widgets/mangrin_glass.dart';
 import 'content_menu_launcher.dart';
 
 /// Shared snapped-in-two `[ Menu | Read / Continue ]` pill used identically on
@@ -109,100 +110,144 @@ class _ContentActionPillState extends State<ContentActionPill> {
       height: MangrinSpecs.actionPillHeight,
       child: Row(
         children: [
-          // Left 1 part: Menu toggle in secondary color (expands section capsules)
+          // Left 1 part: Menu toggle in glossy secondary color (expands section capsules)
           Expanded(
             flex: 1,
-            child: Material(
-              key: _menuButtonKey,
-              color: colors.secondary,
-              borderRadius: leftRadius,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: _handleMenuTap,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
                 borderRadius: leftRadius,
-                child: Tooltip(
-                  message: _menuOpen ? 'Close menu' : 'Menu',
-                  child: Center(
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        AnimatedRotation(
-                          turns: _menuOpen ? 0.25 : 0.0,
-                          duration: MangrinSpecs.fastAnim,
-                          curve: Curves.easeOutCubic,
-                          child: Icon(
-                            _menuOpen ? Icons.close_rounded : Icons.menu_rounded,
-                            color: colors.onSecondary,
-                            size: 24,
-                          ),
-                        ),
-                        if (widget.activeDownloadCount > 0 && !_menuOpen)
-                          Positioned(
-                            top: -2,
-                            right: -4,
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: colors.secondary,
-                                  width: 1.4,
+                boxShadow: [
+                  BoxShadow(
+                    color: colors.secondary.withValues(alpha: 0.28),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: Material(
+                key: _menuButtonKey,
+                color: colors.secondary,
+                borderRadius: leftRadius,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: _handleMenuTap,
+                  borderRadius: leftRadius,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      const MangrinCapsuleGloss(
+                        borderRadius: leftRadius,
+                        strength: 0.9,
+                      ),
+                      Tooltip(
+                        message: _menuOpen ? 'Close menu' : 'Menu',
+                        child: Center(
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              AnimatedRotation(
+                                turns: _menuOpen ? 0.25 : 0.0,
+                                duration: MangrinSpecs.fastAnim,
+                                curve: Curves.easeOutCubic,
+                                child: Icon(
+                                  _menuOpen
+                                      ? Icons.close_rounded
+                                      : Icons.menu_rounded,
+                                  color: colors.onSecondary,
+                                  size: 24,
                                 ),
                               ),
-                            ),
+                              if (widget.activeDownloadCount > 0 && !_menuOpen)
+                                Positioned(
+                                  top: -2,
+                                  right: -4,
+                                  child: Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: colors.primary,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: colors.secondary,
+                                        width: 1.4,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                      ],
-                    ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
           const SizedBox(width: 5),
-          // Right 3 parts: solid opaque "Read" / "Continue" button in primary color
+          // Right 3 parts: glossy "Read" / "Continue" button in primary color
           Expanded(
             flex: 3,
             child: Opacity(
               opacity: widget.onReadTap == null && !widget.loading ? 0.52 : 1.0,
-              child: Material(
-                color: colors.primary,
-                borderRadius: rightRadius,
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: widget.loading ? null : widget.onReadTap,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
                   borderRadius: rightRadius,
-                  child: Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                  boxShadow: [
+                    BoxShadow(
+                      color: colors.primary.withValues(alpha: 0.34),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: colors.primary,
+                  borderRadius: rightRadius,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: widget.loading ? null : widget.onReadTap,
+                    borderRadius: rightRadius,
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        if (widget.loading)
-                          SizedBox(
-                            width: 17,
-                            height: 17,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.2,
-                              color: colors.onPrimary,
-                            ),
-                          )
-                        else
-                          Icon(
-                            Icons.menu_book_rounded,
-                            color: colors.onPrimary,
-                            size: 19,
-                          ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: colors.onPrimary,
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
-                            ),
+                        const MangrinCapsuleGloss(
+                          borderRadius: rightRadius,
+                          strength: 1.0,
+                        ),
+                        Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.loading)
+                                SizedBox(
+                                  width: 17,
+                                  height: 17,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: colors.onPrimary,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  Icons.menu_book_rounded,
+                                  color: colors.onPrimary,
+                                  size: 19,
+                                ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.onPrimary,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],

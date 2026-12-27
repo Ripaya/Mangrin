@@ -1,10 +1,9 @@
-import 'dart:ui';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import 'brand_primitives.dart';
 import 'header_search_controller.dart';
+import 'mangrin_glass.dart';
 
 /// Sliver header with inverted capsule curves, animated morphed wordmark,
 /// opaque background-colored search button, and expandable search/filter/sort panel.
@@ -83,21 +82,19 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
           groupId: ctrl,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 48, 16, 20),
-            child: ClipRRect(
+            child: MangrinGlassSurface(
               borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.68,
-                  ),
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                  decoration: BoxDecoration(
-                    color: colors.background.withValues(alpha: 0.94),
-                    borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-                    border: Border.all(color: colors.borderSubtle),
-                  ),
-                  child: SingleChildScrollView(
+              blurSigma: 14,
+              tintColor: colors.background,
+              tintOpacity: 0.86,
+              glossIntensity: 0.95,
+              rimWidth: 1.05,
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.68,
+                ),
+                child: SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,8 +196,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 
   void _openOptionPicker({
@@ -218,20 +214,15 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
         groupId: widget.searchController,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-          child: ClipRRect(
+          child: MangrinGlassSurface(
             borderRadius: BorderRadius.circular(28),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                decoration: BoxDecoration(
-                  color: colors.background.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(
-                    color: colors.tertiary.withValues(alpha: 0.28),
-                  ),
-                ),
-                child: Column(
+            blurSigma: 14,
+            tintColor: colors.background,
+            tintOpacity: 0.86,
+            glossIntensity: 0.95,
+            rimWidth: 1.05,
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -288,9 +279,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
               ),
             ),
           ),
-        ),
-      ),
-    );
+        );
   }
 
   @override
@@ -692,33 +681,58 @@ class _OpaqueSearchButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
 
-    return Material(
-      color: colors.background,
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: SizedBox(
-          width: MangrinSpecs.circleButtonSize,
-          height: MangrinSpecs.circleButtonSize,
-          child: AnimatedSwitcher(
-            duration: MangrinSpecs.fastAnim,
-            switchInCurve: const Cubic(0.22, 1.14, 0.36, 1.0),
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, animation) => RotationTransition(
-              turns: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
-                child: FadeTransition(opacity: animation, child: child),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.14),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: colors.background.withValues(alpha: 0.94),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              const Positioned.fill(
+                child: MangrinGlassRim(
+                  borderRadius: BorderRadius.all(Radius.circular(999)),
+                  strokeWidth: 1.0,
+                ),
               ),
-            ),
-            child: Icon(
-              isOpen ? Icons.close_rounded : Icons.search_rounded,
-              key: ValueKey(isOpen),
-              size: 22,
-              color: colors.onBackground,
-            ),
+              SizedBox(
+                width: MangrinSpecs.circleButtonSize,
+                height: MangrinSpecs.circleButtonSize,
+                child: AnimatedSwitcher(
+                  duration: MangrinSpecs.fastAnim,
+                  switchInCurve: const Cubic(0.22, 1.14, 0.36, 1.0),
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => RotationTransition(
+                    turns:
+                        Tween<double>(begin: 0.85, end: 1.0).animate(animation),
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.72, end: 1.0)
+                          .animate(animation),
+                      child: FadeTransition(opacity: animation, child: child),
+                    ),
+                  ),
+                  child: Icon(
+                    isOpen ? Icons.close_rounded : Icons.search_rounded,
+                    key: ValueKey(isOpen),
+                    size: 22,
+                    color: colors.onBackground,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -746,29 +760,51 @@ class _FilterPill extends StatelessWidget {
         color: selected ? colors.primary : colors.surfaceControl,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: selected ? colors.primary : colors.borderSubtle,
+          color: selected ? Colors.transparent : colors.borderSubtle,
           width: 0.9,
         ),
+        boxShadow: selected
+            ? [
+                BoxShadow(
+                  color: colors.primary.withValues(alpha: 0.28),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ]
+            : null,
       ),
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(999),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(999),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-                color: selected ? colors.onPrimary : colors.onBackground,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (selected)
+            const Positioned.fill(
+              child: MangrinCapsuleGloss(
+                borderRadius: BorderRadius.all(Radius.circular(999)),
+                strength: 0.85,
+              ),
+            ),
+          Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(999),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? colors.onPrimary : colors.onBackground,
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

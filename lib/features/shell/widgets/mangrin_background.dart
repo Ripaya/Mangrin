@@ -44,7 +44,14 @@ class MangrinBackground extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: colors.background),
-                if (mode == AppBackgroundMode.vibrantGlow)
+                if (mode == AppBackgroundMode.staticColor)
+                  _AmbientGlassLightLayer(
+                    primary: colors.primary,
+                    secondary: colors.secondary,
+                    tertiary: accent,
+                    isDark: isDark,
+                  )
+                else if (mode == AppBackgroundMode.vibrantGlow)
                   _VibrantGlowLayer(
                     color: accent,
                     isDark: isDark,
@@ -65,6 +72,86 @@ class MangrinBackground extends StatelessWidget {
         ),
         child,
       ],
+    );
+  }
+}
+
+class _AmbientGlassLightLayer extends StatelessWidget {
+  const _AmbientGlassLightLayer({
+    required this.primary,
+    required this.secondary,
+    required this.tertiary,
+    required this.isDark,
+  });
+
+  final Color primary;
+  final Color secondary;
+  final Color tertiary;
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final pAlpha = isDark ? 0.08 : 0.045;
+    final sAlpha = isDark ? 0.065 : 0.055;
+    final tAlpha = isDark ? 0.08 : 0.055;
+
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            top: -120,
+            right: -90,
+            width: 340,
+            height: 340,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    primary.withValues(alpha: pAlpha),
+                    primary.withValues(alpha: 0.0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 260,
+            left: -130,
+            width: 360,
+            height: 360,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    secondary.withValues(alpha: sAlpha),
+                    secondary.withValues(alpha: 0.0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -110,
+            right: -40,
+            width: 380,
+            height: 320,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    tertiary.withValues(alpha: tAlpha),
+                    tertiary.withValues(alpha: 0.0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

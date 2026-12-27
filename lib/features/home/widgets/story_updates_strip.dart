@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
+import '../../shell/widgets/mangrin_glass.dart';
 import '../../shell/widgets/mangrin_image.dart';
 import '../../shell/widgets/mangrin_motion.dart';
 import 'story_viewer_screen.dart';
@@ -119,42 +120,54 @@ class StoryUpdatesStrip extends StatelessWidget {
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(17),
-                                    child: ColorFiltered(
-                                      colorFilter: allSeen
-                                          ? const ColorFilter.matrix(<double>[
-                                              0.2126, 0.7152, 0.0722, 0, 0,
-                                              0.2126, 0.7152, 0.0722, 0, 0,
-                                              0.2126, 0.7152, 0.0722, 0, 0,
-                                              0, 0, 0, 0.72, 0,
-                                            ])
-                                          : const ColorFilter.mode(
-                                              Colors.transparent,
-                                              BlendMode.dst,
-                                            ),
-                                      child: media.coverUrl != null &&
-                                              media.coverUrl!.isNotEmpty
-                                          ? MangrinNetworkImage(
-                                              url: media.coverUrl,
-                                              fit: BoxFit.cover,
-                                              cacheWidth: 210,
-                                              fallbackColor:
-                                                  colors.surfaceElevated,
-                                            )
-                                          : Container(
-                                              color: colors.surfaceElevated,
-                                              alignment: Alignment.center,
-                                              child: Text(
-                                                media.title.isNotEmpty
-                                                    ? media
-                                                        .title.characters.first
-                                                        .toUpperCase()
-                                                    : 'M',
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.w800,
-                                                  color: colors.onBackground,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        ColorFiltered(
+                                          colorFilter: allSeen
+                                              ? const ColorFilter.matrix(<double>[
+                                                  0.2126, 0.7152, 0.0722, 0, 0,
+                                                  0.2126, 0.7152, 0.0722, 0, 0,
+                                                  0.2126, 0.7152, 0.0722, 0, 0,
+                                                  0, 0, 0, 0.72, 0,
+                                                ])
+                                              : const ColorFilter.mode(
+                                                  Colors.transparent,
+                                                  BlendMode.dst,
                                                 ),
-                                              ),
+                                          child: media.coverUrl != null &&
+                                                  media.coverUrl!.isNotEmpty
+                                              ? MangrinNetworkImage(
+                                                  url: media.coverUrl,
+                                                  fit: BoxFit.cover,
+                                                  cacheWidth: 210,
+                                                  fallbackColor:
+                                                      colors.surfaceElevated,
+                                                )
+                                              : Container(
+                                                  color: colors.surfaceElevated,
+                                                  alignment: Alignment.center,
+                                                  child: Text(
+                                                    media.title.isNotEmpty
+                                                        ? media
+                                                            .title.characters.first
+                                                            .toUpperCase()
+                                                        : 'M',
+                                                    style: TextStyle(
+                                                      fontWeight: FontWeight.w800,
+                                                      color: colors.onBackground,
+                                                    ),
+                                                  ),
+                                                ),
+                                        ),
+                                        if (!allSeen)
+                                          const MangrinGlossOverlay(
+                                            borderRadius: BorderRadius.all(
+                                              Radius.circular(17),
                                             ),
+                                            intensity: 0.7,
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -222,20 +235,23 @@ class _StoryEmptyPrompt extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Container(
-        width: double.infinity,
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(22),
+        blurSigma: 0,
+        tintColor: colors.surfaceElevated,
+        tintOpacity: 0.85,
+        glossIntensity: 0.75,
+        rimWidth: 0.9,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-        decoration: BoxDecoration(
-          color: colors.surfaceElevated,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: colors.borderSubtle),
-        ),
-        child: Text(
-          message,
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w700,
-            color: colors.mutedInk,
+        child: SizedBox(
+          width: double.infinity,
+          child: Text(
+            message,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: colors.mutedInk,
+            ),
           ),
         ),
       ),

@@ -52,3 +52,6 @@ All UI components consume semantic tokens via `MangrinColors.of(context)` so fut
    - Both `ContentDetailScreen` (bottom) and `ChaptersScreen` (top) use the same hybrid inline + floating behavior.
 5. **Squiggle Progress Bar (`MangrinSquiggleProgressBar`):**
    - Animated dual-layer sinusoidal active track inspired by the header wordmark wave, ending in a crisp progress head dot, pausing automatically at `0%`/`100%` or under reduced motion.
+6. **Liquid Glass & Gloss Primitives (`lib/features/shell/widgets/mangrin_glass.dart`):**
+   - `MangrinGlassSurface` (`BackdropFilter` blur on floating chrome, sheets, dialogs, and orbs; `blurSigma: 0` bevel/gloss on dense scrolling cards for locked FPS), `MangrinGlassRimPainter` (directional 1px specular bevel rim), `MangrinGlossOverlay` (top crescent + diagonal sheen), `MangrinGlossSheen` (scroll-reactive specular sweep on hero banners), and `MangrinCapsuleGloss` (lacquered highlights on primary/secondary CTAs).
+   - `MangrinBackground` adds a whisper-subtle ambient light bloom in `staticColor` mode so frosted glass surfaces catch delicate color depth.

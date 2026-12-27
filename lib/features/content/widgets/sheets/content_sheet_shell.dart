@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/mangrin_theme.dart';
@@ -12,6 +10,7 @@ import '../../../../data/services/anilist_auth_service.dart';
 import '../../../../data/services/mahomi_service.dart';
 import '../../../../data/services/stack_content_cache.dart';
 import '../../../shell/widgets/mangrin_controls.dart';
+import '../../../shell/widgets/mangrin_glass.dart';
 
 /// Callback invoked when the user changes source/language/scanlator/match so
 /// the hosting screen (`ContentDetailScreen` or `ChaptersScreen`) reloads.
@@ -134,27 +133,31 @@ class ContentSheetShell extends StatelessWidget {
           mq.size.height * maxHeightFactor,
         );
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceBg = (isDark ? const Color(0xFF121210) : Colors.white)
-        .withValues(alpha: 0.96);
+    final surfaceBg = isDark ? colors.surfaceElevated : colors.background;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(12, 16, 12, 12 + bottomInset),
-      child: ClipRRect(
+      child: MangrinGlassSurface(
         borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Material(
-            color: surfaceBg,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-              side: BorderSide(color: colors.borderSubtle),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: available),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-                child: Column(
+        blurSigma: 16,
+        tintColor: surfaceBg,
+        tintOpacity: isDark ? 0.80 : 0.88,
+        glossIntensity: 0.9,
+        rimWidth: 1.05,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.48 : 0.16),
+            blurRadius: 30,
+            offset: const Offset(0, 12),
+          ),
+        ],
+        child: Material(
+          type: MaterialType.transparency,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: available),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+              child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const MangrinSheetHandle(),
@@ -244,8 +247,7 @@ class ContentSheetShell extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 }
 

@@ -5,6 +5,7 @@ import '../../../data/models/media_item.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../content/content_detail_screen.dart';
+import '../../shell/widgets/mangrin_glass.dart';
 import '../../shell/widgets/mangrin_image.dart';
 import '../../shell/widgets/mangrin_motion.dart';
 import 'rankings_screen.dart';
@@ -58,27 +59,40 @@ class RankingsStrip extends StatelessWidget {
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Material(
-                      color: colors.surfaceElevated,
-                      clipBehavior: Clip.antiAlias,
-                      shape: CircleBorder(
-                        side: BorderSide(color: colors.borderSubtle),
-                      ),
-                      child: InkWell(
-                        onTap: () => RankingsScreen.open(
-                          context,
-                          top50: top50,
-                          library: library,
-                          prefs: prefs,
+                    child: MangrinGlassSurface(
+                      borderRadius: BorderRadius.circular(999),
+                      blurSigma: 10,
+                      tintColor: colors.surfaceElevated,
+                      tintOpacity: 0.72,
+                      glossIntensity: 1.0,
+                      rimWidth: 1.0,
+                      shadows: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.14),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
                         ),
-                        customBorder: const CircleBorder(),
-                        child: SizedBox(
-                          width: 54,
-                          height: 54,
-                          child: Icon(
-                            Icons.arrow_forward_rounded,
-                            color: colors.primaryInk,
-                            size: 26,
+                      ],
+                      child: Material(
+                        type: MaterialType.transparency,
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => RankingsScreen.open(
+                            context,
+                            top50: top50,
+                            library: library,
+                            prefs: prefs,
+                          ),
+                          customBorder: const CircleBorder(),
+                          child: SizedBox(
+                            width: 54,
+                            height: 54,
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              color: colors.primaryInk,
+                              size: 26,
+                            ),
                           ),
                         ),
                       ),
@@ -153,11 +167,26 @@ class RankingsStrip extends StatelessWidget {
                               ),
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(20),
-                                child: MangrinNetworkImage(
-                                  url: item.coverUrl,
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 384,
-                                  fallbackColor: colors.surfaceElevated,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    MangrinNetworkImage(
+                                      url: item.coverUrl,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 384,
+                                      fallbackColor: colors.surfaceElevated,
+                                    ),
+                                    const MangrinGlossOverlay(
+                                      borderRadius:
+                                          BorderRadius.all(Radius.circular(20)),
+                                      intensity: 0.65,
+                                    ),
+                                    const MangrinGlassRim(
+                                      borderRadius:
+                                          BorderRadius.all(Radius.circular(20)),
+                                      strokeWidth: 1.0,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),

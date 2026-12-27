@@ -14,65 +14,74 @@ class _MediaListRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return MangrinPressScale(
       pressedScale: 0.975,
-      child: Material(
-        color: colors.surfaceElevated,
+      child: MangrinGlassSurface(
         borderRadius: BorderRadius.circular(20),
-        child: InkWell(
-          onTap: onTap,
+        blurSigma: 0,
+        tintColor: colors.surfaceElevated,
+        tintOpacity: isDark ? 0.80 : 0.90,
+        glossIntensity: isDark ? 0.65 : 0.85,
+        rimWidth: 0.85,
+        child: Material(
+          type: MaterialType.transparency,
           borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Row(
-              children: [
-                if (rank != null) ...[
-                  SizedBox(
-                    width: 34,
-                    child: Text(
-                      '$rank',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: colors.primary,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                children: [
+                  if (rank != null) ...[
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        '$rank',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: colors.primary,
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 6),
+                  ],
+                  _CoverBox(url: item.coverUrl, width: 48, height: 68, radius: 14),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: colors.onBackground,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _metaLine(item),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: colors.mutedInk,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right_rounded, color: colors.mutedInk),
                 ],
-                _CoverBox(url: item.coverUrl, width: 48, height: 68, radius: 14),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                          color: colors.onBackground,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _metaLine(item),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: colors.mutedInk,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, color: colors.mutedInk),
-              ],
+              ),
             ),
           ),
         ),
@@ -184,6 +193,14 @@ class _MediaEditorialCard extends StatelessWidget {
                 type: MaterialType.transparency,
                 child: InkWell(onTap: onTap),
               ),
+              const MangrinGlossOverlay(
+                borderRadius: BorderRadius.all(Radius.circular(24)),
+                intensity: 0.55,
+              ),
+              const MangrinGlassRim(
+                borderRadius: BorderRadius.all(Radius.circular(24)),
+                strokeWidth: 1.0,
+              ),
             ],
           ),
         ),
@@ -236,6 +253,14 @@ class _MediaGridTile extends StatelessWidget {
                   ),
                 ),
               ),
+            MangrinGlossOverlay(
+              borderRadius: BorderRadius.circular(compact ? 14 : 20),
+              intensity: 0.45,
+            ),
+            MangrinGlassRim(
+              borderRadius: BorderRadius.circular(compact ? 14 : 20),
+              strokeWidth: 0.9,
+            ),
             if (rank != null)
               Positioned(
                 top: compact ? 6 : 8,

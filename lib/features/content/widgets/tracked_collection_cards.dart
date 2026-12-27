@@ -31,18 +31,27 @@ class _TrackedRowCard extends StatelessWidget {
       explicitUnreadCount: entry.unreadCount,
     );
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return MangrinPressScale(
       pressedScale: 0.975,
-      child: Material(
-        color: selected
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(24),
+        blurSigma: 0,
+        tintColor: selected
             ? colors.primary.withValues(alpha: 0.16)
             : colors.surfaceElevated,
-        borderRadius: BorderRadius.circular(24),
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onLongPress,
+        tintOpacity: selected ? 0.92 : (isDark ? 0.80 : 0.90),
+        glossIntensity: isDark ? 0.6 : 0.8,
+        rimWidth: 0.9,
+        rimAccent: selected ? colors.primary : null,
+        child: Material(
+          type: MaterialType.transparency,
           borderRadius: BorderRadius.circular(24),
-        child: Padding(
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            borderRadius: BorderRadius.circular(24),
+            child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
@@ -142,6 +151,7 @@ class _TrackedRowCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
       ),
     );
