@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.7-alpha+21` • App ID: `manga.grin`
+## Current Version: `0.3.8-alpha+22` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -80,6 +80,14 @@
   - Reconstructed `ReaderSettingsSheet` using shared `MangrinSegmentGroup`, `MangrinSectionCard`, `MangrinSelectChip`, and `MangrinSheetHandle`; removed 9 unimplemented no-op toggles while preserving model fields for backwards-compatible JSON deserialization
   - Added live `Reset`, `Series`/`Global` badge, `Custom` tint swatch picker, `Overscroll Pull Distance` (`56–160 px`) and `E-Ink Flash Duration` (`40–400 ms`) sliders, contextual visibility for mode/feature-gated controls, immediate revert when turning off per-series override, and true alternating White & Black E-Ink flash
   - Fixed app-wide UI glitches across theme, controls, shell, You, Home, Content, Reader, Chapters, Stack, History, and `TrailerWebViewFactory.kt`: invisible `activeThumbColor` switches, transparent modal sheets, dark-mode contrast tokens, occluded `InkWell` ripples, `ImageStream`/controller/timer leaks, `Visibility(maintainState: true)` behind `AppLockScreen`, inline/floating Chapters Filter/Sort layout, light-mode reader canvas contrast, accurate tap-zone guide, narrow-screen toolbar/queue overflows, and `PopScope` selection dismissal
+
+- [x] Carousel crash fix, full on-device personalization & liquid-glass UI (`0.3.8-alpha+22`):
+  - Fixed Home banner carousel drag crash (`_applyCarouselTransform` subtree teardown mid-gesture) and added `!mounted` guard to `MangrinPressScale._setPressed`
+  - Added smooth scroll-anchored inline expansion/collapse in `ExpandableMediaSection` (no blank void, overscroll bounce, or `Opacity` threshold flicker) and `AnimatedCrossFade` synopsis transition in `ContentDetailScreen`
+  - Built full on-device `PersonalizationService` + `UserTasteProfile` (genres, genre-pair synergy, tags, format, creators, ratings, negative `dropped`/dismissed signals, 14-day recent mood drift, corpus ubiquity lift damping, score-band calibration, carousel impression fatigue, `incognitoMode` & toggle gating, and Settings → Feed taste trait chips + reset)
+  - Replaced Home `Best` with personalized **`For You`** directly below the squircle strip, powered by real targeted AniList discovery queries, disk-cached per profile signature, and wired into the banner carousel (with long-press `More like this` / `Not interested` sheet) and Search ranking
+  - Introduced `mangrin_glass.dart` liquid-glass and gloss primitives (`MangrinGlassSurface`, `MangrinGlassRimPainter`, `MangrinGlossOverlay`, `MangrinGlossSheen`, `MangrinCapsuleGloss`) and applied them across ambient background, floating nav bar, header/sheets, controls, cards, carousel, squircle/rankings strips, `[Menu | Read]` pill, and content sheets
+  - Updated brand app, adaptive, monochrome, and notification icons; stabilized chip border widths across toggle states; verified `flutter analyze` (0 issues), XML/SVG integrity, and all 219 tests passing
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

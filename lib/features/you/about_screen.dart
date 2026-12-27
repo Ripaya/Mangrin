@@ -30,11 +30,11 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String _description =
       'Minimal tracking companion for manga, manhwa, webtoons, and comics with AniList discovery, MyAnimeList RSS news, Mahomi chapter sources, and a gesture-driven reader.';
   static const List<String> _changelogItems = [
-    'Redesigned minimal Manga Panels app icon, monochrome icon, notification icon, and banners',
-    'Reconstructed Reader Settings sheet with only live controls, custom tint swatches, flash duration, overscroll tuning, and instant Reset',
-    'Fixed invisible switches, transparent bottom sheets, dark-mode contrast, ripples, and layout glitches across Home, Stack, Content, Reader, Chapters, History, and You',
-    'Fixed per-series reader override revert, alternating White & Black E-Ink flash, and App Lock preserving navigation state privately',
-    'Accurate tap-zone overlay guide, light-background reader states, and smoother chapter/trailer playback handling',
+    'Added full on-device personalization with genre-pair synergy, 14-day mood drift, creator affinity, negative feedback, and targeted AniList discovery',
+    'Replaced Home Best with a personalized For You section directly below Updates & News, and personalized the banner carousel and Search ranking',
+    'Added liquid-glass surfaces, directional specular bevel rims, scroll-reactive hero sheen, and glossy highlights across chrome, controls, cards, and sheets',
+    'Fixed the Home banner carousel drag crash, MangrinPressScale unmount pointer crash, ExpandableMediaSection threshold flicker, and chip toggle border jumps',
+    'Updated app, adaptive, monochrome, and notification icons with smooth scroll-anchored inline expansion and synopsis cross-fade transitions',
   ];
   static const String _mahomiModuleTitle = 'Mahomi Module';
   static const String _mahomiModuleDescription =
