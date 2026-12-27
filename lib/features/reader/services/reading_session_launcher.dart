@@ -9,6 +9,7 @@ import '../../../data/services/anilist_auth_service.dart';
 import '../../../data/services/chapter_download_service.dart';
 import '../../../data/services/history_service.dart';
 import '../../../data/services/mahomi_service.dart';
+import '../../../data/services/personalization_service.dart';
 import '../../../data/services/tracking_sync_service.dart';
 import '../models/reader_settings.dart';
 import '../reader_controller.dart';
@@ -113,6 +114,13 @@ class ReadingSessionLauncher {
         media,
         chapterLabel: openedEp?.name,
         chapterNumber: openedNum,
+        incognito: prefs?.incognitoMode ?? false,
+      ),
+    );
+    unawaited(
+      PersonalizationService.shared.recordRead(
+        media,
+        enabled: prefs?.personalizationEnabled ?? true,
         incognito: prefs?.incognitoMode ?? false,
       ),
     );

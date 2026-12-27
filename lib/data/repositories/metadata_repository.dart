@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_constants.dart';
 import '../models/media_format.dart';
 import '../models/media_item.dart';
+import '../services/personalization_service.dart';
 import '../sources/anilist_source.dart';
 import '../sources/mal_metadata_source.dart';
 import '../sources/mangrin_custom_source.dart';
@@ -242,6 +243,113 @@ class MetadataRepository {
       ..sort();
     if (matches.isEmpty) return null;
     return _cache[matches.last];
+  }
+
+  /// Returns cached targeted personalized candidates for [profileSignature]
+  /// (falling back to the most recent cached personalized pool when offline).
+  List<MediaItem>? getCachedPersonalizedPool(
+    String profileSignature, {
+    DateTime? now,
+  }) {
+    final ref = now ?? DateTime.now();
+    final dayKey =
+        '${ref.year}-${ref.month.toString().padLeft(2, '0')}-${ref.day.toString().padLeft(2, '0')}';
+    final exactPrefix = 'forYou:$profileSignature:$dayKey:';
+    for (final entry in _cache.entries) {
+      if (entry.key.startsWith(exactPrefix) && entry.value.isNotEmpty) {
+        return entry.value;
+      }
+    }
+    final sigPrefix = 'forYou:$profileSignature:';
+    final sigMatches = _cache.keys.where((k) => k.startsWith(sigPrefix)).toList()
+      ..sort();
+    if (sigMatches.isNotEmpty) {
+      return _cache[sigMatches.last];
+    }
+    final anyMatches = _cache.keys.where((k) => k.startsWith('forYou:')).toList()
+      ..sort();
+    if (anyMatches.isNotEmpty) {
+      return _cache[anyMatches.last];
+    }
+    return null;
+  }
+
+  /// Fetches targeted discovery candidates tailored to [query] and caches
+  /// them locally under [profileSignature] + current day.
+  Future<List<MediaItem>> fetchPersonalizedPool({
+    required PersonalizedQuery query,
+    required String profileSignature,
+    bool forceRefresh = false,
+  }) async {
+    if (query.isEmpty) return const [];
+    await loadDiskCache();
+    final now = DateTime.now();
+    final dayKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final cacheKey = 'forYou:$profileSignature:$dayKey:${query.cacheKeyPart}';
+    if (!forceRefresh && _cache.containsKey(cacheKey)) {
+      return _cache[cacheKey]!;
+    }
+    final hasTaxonomyFilters =
+        query.genres.isNotEmpty || query.tags.isNotEmpty;
+    return _dedupe(cacheKey, () async {
+      try {
+        final items = await _fetchWithFallback(
+          canUse: hasTaxonomyFilters ? (s) => s is AniListSource : null,
+          call: (source) {
+            if (hasTaxonomyFilters && source is AniListSource) {
+              return source.searchFiltered(
+                '',
+                formatFilter: query.formatFilter,
+                genres: query.genres,
+                tags: query.tags,
+                sort: query.sort,
+                perPage: query.perPage,
+              );
+            }
+            return source.fetchSorted(
+              sort: query.sort,
+              formatFilter: query.formatFilter,
+              perPage: query.perPage,
+            );
+          },
+        );
+        if (items.isNotEmpty) {
+          _cache[cacheKey] = items;
+          _pruneOldForYouKeys(now);
+          await _saveDiskCache();
+          return items;
+        }
+      } catch (_) {
+        // Fall through to cached personalized pool when offline or rate-limited.
+      }
+      return getCachedPersonalizedPool(profileSignature, now: now) ?? const [];
+    });
+  }
+
+  void _pruneOldForYouKeys(DateTime now) {
+    final cutoff = now.subtract(const Duration(days: 5));
+    final keys = _cache.keys.where((k) => k.startsWith('forYou:')).toList();
+    for (final k in keys) {
+      final parts = k.split(':');
+      if (parts.length < 4) continue;
+      // profileSignature itself uses `::`, so find the YYYY-MM-DD segment.
+      final datePart = parts.firstWhere(
+        (p) => RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(p),
+        orElse: () => '',
+      );
+      final date = DateTime.tryParse(datePart);
+      if (date != null && date.isBefore(cutoff)) {
+        _cache.remove(k);
+      }
+    }
+    final remaining = _cache.keys.where((k) => k.startsWith('forYou:')).toList();
+    if (remaining.length > 6) {
+      remaining.sort();
+      for (final oldKey in remaining.take(remaining.length - 6)) {
+        _cache.remove(oldKey);
+      }
+    }
   }
 
   void _pruneOldDailyKeys(DateTime now) {

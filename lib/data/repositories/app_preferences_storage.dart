@@ -91,6 +91,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _defaultFormat = MediaFormat.manga;
     _autoExpireUpdates = true;
     _enableMalNews = true;
+    _personalizationEnabled = true;
     _usePasswordToUnlock = false;
     _useBiometricsToUnlock = false;
     _syncPriority = const ['Local', 'AniList'];
@@ -187,6 +188,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       'defaultFormat': _defaultFormat.name,
       'autoExpireUpdates': _autoExpireUpdates,
       'enableMalNews': _enableMalNews,
+      'personalizationEnabled': _personalizationEnabled,
       'usePasswordToUnlock': _usePasswordToUnlock,
       'useBiometricsToUnlock': _useBiometricsToUnlock,
       'syncPriority': _syncPriority,
@@ -251,6 +253,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _defaultFormat = MediaFormat.fromKey(str(json['defaultFormat']));
     _autoExpireUpdates = boolean(json['autoExpireUpdates']) ?? true;
     _enableMalNews = boolean(json['enableMalNews']) ?? true;
+    _personalizationEnabled = boolean(json['personalizationEnabled']) ?? true;
     _usePasswordToUnlock = boolean(json['usePasswordToUnlock']) ?? false;
     _useBiometricsToUnlock = _usePasswordToUnlock &&
         (boolean(json['useBiometricsToUnlock']) ?? false);

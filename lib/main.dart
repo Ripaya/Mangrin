@@ -19,6 +19,7 @@ import 'data/services/chapter_download_service.dart';
 import 'data/services/chapter_release_service.dart';
 import 'data/services/history_service.dart';
 import 'data/services/mahomi_service.dart';
+import 'data/services/personalization_service.dart';
 import 'data/services/update_events_service.dart';
 import 'features/shell/mangrin_shell.dart';
 import 'features/shell/mangrin_shell_scope.dart';
@@ -42,6 +43,7 @@ Future<void> main() async {
         prefs.load(),
         anilistAuth.load(),
         HistoryService.shared.load(),
+        PersonalizationService.shared.load(),
         UpdateEventsService.shared.load(),
         ChapterDownloadService.shared.restoreQueue(),
       ]);

@@ -48,3 +48,4 @@ class AppConstants {
   static const String chapterReleaseStateStorageKey =
       'mangrin_chapter_release_state_v1';
 }
+  static const String personalizationStorageKey = 'mangrin_personalization_v1';

@@ -17,6 +17,7 @@ import '../../data/repositories/library_repository.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
+import '../../data/services/personalization_service.dart';
 import '../../data/services/stack_content_cache.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
@@ -124,10 +125,18 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _updateScrollDerived();
-      final incognito =
-          MangrinShellScope.maybeOf(context)?.prefs?.incognitoMode ?? false;
+      final prefs = MangrinShellScope.maybeOf(context)?.prefs;
+      final incognito = prefs?.incognitoMode ?? false;
+      final personalize = prefs?.personalizationEnabled ?? true;
       unawaited(
         HistoryService.shared.recordVisited(widget.media, incognito: incognito),
+      );
+      unawaited(
+        PersonalizationService.shared.recordView(
+          widget.media,
+          enabled: personalize,
+          incognito: incognito,
+        ),
       );
       unawaited(_hydrateReadingDatesFromAniList());
       if (widget.openChaptersOnStart) {
@@ -650,16 +659,26 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                         // Description with Show more
                         if (synopsisText.isNotEmpty) ...[
                           const SizedBox(height: 20),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 260),
-                            curve: Curves.easeOutCubic,
-                            alignment: Alignment.topCenter,
-                            child: Text(
+                          AnimatedCrossFade(
+                            alignment: Alignment.topLeft,
+                            duration: const Duration(milliseconds: 240),
+                            sizeCurve: Curves.easeOutCubic,
+                            crossFadeState: _descExpanded
+                                ? CrossFadeState.showSecond
+                                : CrossFadeState.showFirst,
+                            firstChild: Text(
                               synopsisText,
-                              maxLines: _descExpanded ? null : 4,
-                              overflow: _descExpanded
-                                  ? TextOverflow.visible
-                                  : TextOverflow.ellipsis,
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 1.5,
+                                color:
+                                    colors.onBackground.withValues(alpha: 0.86),
+                              ),
+                            ),
+                            secondChild: Text(
+                              synopsisText,
                               style: TextStyle(
                                 fontSize: 14,
                                 height: 1.5,

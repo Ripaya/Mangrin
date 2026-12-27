@@ -17,7 +17,8 @@ lib/
 │   ├── models/                   # MediaItem, TrackedEntry, NewsItem, source models, enums
 │   ├── repositories/             # LibraryRepository, AppPreferencesRepository, MetadataRepository, NewsRepository
 │   ├── services/                 # BinaryBackupCodec (.mgb), AppLockService, ChapterDownloadService,
-│   │   │                         # download_models.dart, UpdateEventsService, StackContentCache, MahomiService
+│   │   │                         # download_models.dart, UpdateEventsService, StackContentCache,
+│   │   │                         # PersonalizationService, personalization_models.dart, MahomiService
 │   │   └── mahomi/               # mahomi_models, mahomi_cache_codec, mahomi_transports, mahomi_adapters, mahomi_service_{bundle,matching,chapters}
 │   │   ├── downloads/            # chapter_download_storage.dart, chapter_download_worker.dart
 │   │   └── source_keys/          # source_key_models.dart, source_key_store.dart, source_key_extractor.dart
@@ -35,12 +36,12 @@ lib/
     ├── home/
     │   ├── home_tab_view.dart                # Home tab orchestrator (synced with UpdateEventsService)
     │   └── widgets/
-    │       ├── home_banner_carousel.dart     # Shuffled recommendation carousel + opaque '+' Stack button
+    │       ├── home_banner_carousel.dart     # Personalized recommendation carousel + opaque '+' Stack button
     │       ├── story_updates_strip.dart      # Squircle Stack updates & news strip + empty/no-new prompts
     │       ├── story_viewer_screen.dart      # Full-screen story viewer (updates + MAL RSS news + standalone news)
     │       ├── rankings_strip.dart           # Netflix-style Top 10 strip
     │       ├── rankings_screen.dart          # Full Top 50 Rankings + morphed header + edge-hold slider
-    │       └── expandable_media_section.dart # Inline expandable Famous / Best / New lists
+    │       └── expandable_media_section.dart # Inline expandable For You / Famous / New lists
     ├── stack/
     │   ├── stack_tab_view.dart               # Stack tab (secondary category capsule, half-pill filter/sort, +1)
     │   └── widgets/

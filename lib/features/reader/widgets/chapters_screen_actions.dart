@@ -303,6 +303,15 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
 
     final progressChanged =
         existing.chaptersRead != progress || existing.status != nextStatus;
+    if (progressChanged) {
+      unawaited(
+        PersonalizationService.shared.recordRead(
+          widget.media,
+          enabled: prefs?.personalizationEnabled ?? true,
+          incognito: prefs?.incognitoMode ?? false,
+        ),
+      );
+    }
     if (existing.inStack &&
         progressChanged &&
         prefs?.incognitoMode != true &&

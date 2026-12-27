@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/chapter_utils.dart';
+import '../../core/utils/mangrin_snackbar.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/chapter_release_service.dart';
 import '../../data/services/permission_control_service.dart';
+import '../../data/services/personalization_service.dart';
 import '../reader/models/reader_settings.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -115,6 +117,16 @@ class _SettingsScreenState extends State<SettingsScreen>
         ),
       );
     }
+  }
+
+  Future<void> _resetPersonalization() async {
+    await PersonalizationService.shared.clearAll();
+    if (!mounted) return;
+    showMangrinSnackBar(
+      context,
+      'Personalization data reset',
+      duration: const Duration(seconds: 2),
+    );
   }
 
   Future<void> _runManualChapterCheck(LibraryRepository? library) async {

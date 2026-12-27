@@ -1,0 +1,254 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mangrin/data/models/media_format.dart';
+import 'package:mangrin/data/models/media_item.dart';
+import 'package:mangrin/data/models/news_item.dart';
+import 'package:mangrin/data/models/publishing_status.dart';
+import 'package:mangrin/data/repositories/app_preferences_repository.dart';
+import 'package:mangrin/data/repositories/library_repository.dart';
+import 'package:mangrin/data/repositories/metadata_repository.dart';
+import 'package:mangrin/data/repositories/news_repository.dart';
+import 'package:mangrin/data/services/app_lock_service.dart';
+import 'package:mangrin/data/sources/mal_rss_source.dart';
+import 'package:mangrin/data/sources/metadata_source.dart';
+import 'package:mangrin/features/content/content_detail_screen.dart';
+import 'package:mangrin/features/content/stack_category_sheet.dart';
+import 'package:mangrin/features/content/widgets/trailer_banner_player.dart';
+import 'package:mangrin/features/home/widgets/home_banner_carousel.dart';
+import 'package:mangrin/features/shell/widgets/mangrin_motion.dart';
+import 'package:mangrin/main.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeMetadataSource implements MetadataSource {
+  static final items = List.generate(8, (i) {
+    final idx = i + 1;
+    return MediaItem(
+      id: 'anilist:$idx',
+      source: 'anilist',
+      title: 'Banner Series $idx',
+      format: MediaFormat.manga,
+      publishingStatus: PublishingStatus.releasing,
+      totalChapters: 50 + idx,
+      averageScore: 8.5,
+      synopsis:
+          'A long enough synopsis for Banner Series $idx so that Show more appears on the carousel card for interaction testing.',
+    );
+  });
+
+  @override
+  String get sourceId => 'fake';
+
+  @override
+  bool get isConfigured => true;
+
+  @override
+  Future<List<MediaItem>> fetchTrending({
+    MediaFormat? formatFilter,
+    int page = 1,
+    int perPage = 24,
+  }) async =>
+      items;
+
+  @override
+  Future<List<MediaItem>> fetchSorted({
+    required List<String> sort,
+    MediaFormat? formatFilter,
+    int page = 1,
+    int perPage = 24,
+  }) async =>
+      items;
+
+  @override
+  Future<List<MediaItem>> search(
+    String query, {
+    MediaFormat? formatFilter,
+    int page = 1,
+    int perPage = 24,
+  }) async =>
+      items;
+}
+
+class _FakeNewsSource implements NewsSource {
+  @override
+  Future<List<NewsItem>> fetchFeed({bool includeFeatured = true}) async =>
+      const [];
+}
+
+class _FakeAuth implements LockAuthenticator {
+  @override
+  Future<bool> isDeviceSupported() async => false;
+
+  @override
+  Future<bool> canCheckBiometrics() async => false;
+
+  @override
+  Future<bool> authenticate({
+    required String reason,
+    required bool biometricOnly,
+  }) async =>
+      true;
+}
+
+void main() {
+  testWidgets(
+      'HomeBannerCarousel keeps card state alive during drag and interactions',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final library = LibraryRepository();
+    final prefs = AppPreferencesRepository();
+    await Future.wait([library.load(), prefs.load()]);
+
+    await tester.pumpWidget(
+      MangrinApp(
+        library: library,
+        prefs: prefs,
+        metadata: MetadataRepository(primarySource: _FakeMetadataSource()),
+        newsRepository: NewsRepository(source: _FakeNewsSource()),
+        authenticator: _FakeAuth(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final carousel = find.byType(HomeBannerCarousel);
+    expect(carousel, findsOneWidget);
+
+    final trailerBefore = tester.state(
+      find
+          .descendant(
+            of: carousel,
+            matching: find.byType(TrailerBannerOverlay),
+          )
+          .first,
+    );
+    final pressBefore = tester.state(
+      find
+          .descendant(
+            of: carousel,
+            matching: find.byType(MangrinPressScale),
+          )
+          .first,
+    );
+
+    // Drag horizontally past the resting delta threshold and release.
+    final center = tester.getCenter(carousel);
+    final gesture = await tester.startGesture(center);
+    await tester.pump();
+    await gesture.moveBy(const Offset(-24, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-60, 0));
+    await tester.pump();
+
+    final trailerMidDrag = tester.state(
+      find
+          .descendant(
+            of: carousel,
+            matching: find.byType(TrailerBannerOverlay),
+          )
+          .first,
+    );
+    final pressMidDrag = tester.state(
+      find
+          .descendant(
+            of: carousel,
+            matching: find.byType(MangrinPressScale),
+          )
+          .first,
+    );
+
+    expect(identical(trailerBefore, trailerMidDrag), isTrue);
+    expect(identical(pressBefore, pressMidDrag), isTrue);
+
+    await gesture.moveBy(const Offset(-260, 0));
+    await gesture.up();
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(tester.takeException(), isNull);
+
+    // Settle onto the active card and verify Show more dialog opens and closes.
+    final activeShowMore = find.descendant(
+      of: carousel,
+      matching: find.text('Show more'),
+    );
+    final showMoreTarget = activeShowMore.evaluate().firstWhere(
+          (element) =>
+              tester.getCenter(find.byWidget(element.widget)).dx > 0 &&
+              tester.getCenter(find.byWidget(element.widget)).dx <
+                  tester.view.physicalSize.width /
+                      tester.view.devicePixelRatio,
+        );
+    await tester.tap(find.byWidget(showMoreTarget.widget));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Close'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Verify top-right + button opens StackCategorySheet.
+    final addIcons = find.descendant(
+      of: carousel,
+      matching: find.byIcon(Icons.add_rounded),
+    );
+    final visibleAdd = addIcons.evaluate().firstWhere(
+          (element) =>
+              tester.getCenter(find.byWidget(element.widget)).dx > 0 &&
+              tester.getCenter(find.byWidget(element.widget)).dx <
+                  tester.view.physicalSize.width /
+                      tester.view.devicePixelRatio,
+        );
+    await tester.tap(find.byWidget(visibleAdd.widget));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(StackCategorySheet), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Verify long-press opens the frosted taste feedback sheet.
+    await tester.longPress(find.byType(HomeBannerCarousel));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('More like this'), findsOneWidget);
+    expect(find.text('Not interested'), findsOneWidget);
+    await tester.tap(find.text('Not interested'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Verify tapping the active card opens ContentDetailScreen.
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(ContentDetailScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MangrinPressScale ignores pointer up after unmount',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: MangrinPressScale(
+            child: SizedBox(width: 120, height: 80),
+          ),
+        ),
+      ),
+    );
+
+    final gesture = await tester.startGesture(const Offset(60, 40));
+    await tester.pump();
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: SizedBox.shrink()),
+      ),
+    );
+    await tester.pump();
+
+    await gesture.up();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+}

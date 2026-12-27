@@ -35,6 +35,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   MediaFormat _defaultFormat = MediaFormat.manga;
   bool _autoExpireUpdates = true;
   bool _enableMalNews = true;
+  bool _personalizationEnabled = true;
 
   bool _usePasswordToUnlock = false;
   bool _useBiometricsToUnlock = false;
@@ -115,6 +116,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   MediaFormat get defaultFormat => _defaultFormat;
   bool get autoExpireUpdates => _autoExpireUpdates;
   bool get enableMalNews => _enableMalNews;
+  bool get personalizationEnabled => _personalizationEnabled;
 
   bool get usePasswordToUnlock => _usePasswordToUnlock;
   bool get useBiometricsToUnlock => _useBiometricsToUnlock;
@@ -672,6 +674,13 @@ class AppPreferencesRepository extends ChangeNotifier {
 
   Future<void> setEnableMalNews(bool value) async {
     _enableMalNews = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setPersonalizationEnabled(bool value) async {
+    if (_personalizationEnabled == value) return;
+    _personalizationEnabled = value;
     notifyListeners();
     await _persistSettings();
   }
