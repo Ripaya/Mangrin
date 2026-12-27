@@ -38,8 +38,5 @@
         <path
             android:fillColor="#BED050"
             android:pathData="M67.5,39.2 Q68.4,45.0 74.2,45.9 Q68.4,46.8 67.5,52.6 Q66.6,46.8 60.8,45.9 Q66.6,45.0 67.5,39.2 Z" />
-        <path
-            android:fillColor="#BED050"
-            android:pathData="M73.8,37.7 A1.7,1.7 0 1,1 73.79,37.7 Z" />
     </group>
 </vector>
