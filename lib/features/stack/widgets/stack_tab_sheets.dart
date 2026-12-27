@@ -20,30 +20,35 @@ extension _StackTabSheetsX on _StackTabViewState {
             final currentSort = _effectiveSort();
             final currentAsc = _effectiveAscending();
             final currentLayout = _effectiveLayout();
+            final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(28),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                  child: Material(
-                    color: colors.background.withValues(alpha: 0.94),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(28),
-                      side: BorderSide(color: colors.borderSubtle),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: MediaQuery.sizeOf(context).height * 0.78,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                        child: SingleChildScrollView(
+              child: MangrinGlassSurface(
+                borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+                blurSigma: 12,
+                tintColor: isDark ? colors.surfaceElevated : colors.background,
+                tintOpacity: isDark ? 0.84 : 0.88,
+                rimWidth: 0.0,
+                shadows: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+                    blurRadius: 28,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                    child: SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          const MangrinSheetHandle(),
+                          const SizedBox(height: 10),
                           Row(
                             children: [
                               Text(
@@ -59,6 +64,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                                 onPressed: () {
                                   _rebuild(() {
                                     _halfPillFormat = null;
+                                    _statusFilters.clear();
                                     for (final k in _triFilters.keys) {
                                       _triFilters[k] = TriFilterState.off;
                                     }
@@ -112,7 +118,45 @@ extension _StackTabSheetsX on _StackTabViewState {
                           ),
                           const SizedBox(height: 14),
                           Text(
-                            'Status Filters (tap: Include / Exclude / Off)',
+                            'Reading Status',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: colors.mutedInk,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              _OptionChip(
+                                label: 'All',
+                                selected: _statusFilters.isEmpty,
+                                onTap: () {
+                                  _rebuild(_statusFilters.clear);
+                                  setModalState(() {});
+                                },
+                              ),
+                              for (final s in ReadingStatus.values)
+                                MangrinSelectChip(
+                                  label: s.label,
+                                  selected: _statusFilters.contains(s),
+                                  tone: MangrinTone.primary,
+                                  onTap: () {
+                                    _rebuild(() {
+                                      if (!_statusFilters.add(s)) {
+                                        _statusFilters.remove(s);
+                                      }
+                                    });
+                                    setModalState(() {});
+                                  },
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Filters (tap: Include / Exclude / Off)',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
@@ -338,8 +382,6 @@ extension _StackTabSheetsX on _StackTabViewState {
                         ],
                       ),
                     ),
-                      ),
-                    ),
                   ),
                 ),
               ),
@@ -353,11 +395,19 @@ extension _StackTabSheetsX on _StackTabViewState {
   Future<void> _bulkMoveCategory() async {
     final cats = widget.library.allCustomTags;
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final picked = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        child: MangrinGlassSurface(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+          blurSigma: 12,
+          tintColor: isDark ? colors.surfaceElevated : colors.background,
+          tintOpacity: isDark ? 0.84 : 0.88,
+          rimWidth: 0.0,
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -414,11 +464,19 @@ extension _StackTabSheetsX on _StackTabViewState {
 
   Future<void> _bulkSetStatus() async {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final picked = await showModalBottomSheet<ReadingStatus>(
       context: context,
       useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        child: MangrinGlassSurface(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+          blurSigma: 12,
+          tintColor: isDark ? colors.surfaceElevated : colors.background,
+          tintOpacity: isDark ? 0.84 : 0.88,
+          rimWidth: 0.0,
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,

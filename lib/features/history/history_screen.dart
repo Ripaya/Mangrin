@@ -5,6 +5,7 @@ import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/text_utils.dart';
+import '../../data/models/reading_status.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
@@ -12,8 +13,10 @@ import '../../data/services/history_service.dart';
 import '../content/content_detail_screen.dart';
 import '../content/stack_category_sheet.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
+import '../shell/widgets/mangrin_selection_toolbar.dart';
 
 /// Full History screen showing content visited, read, and tracked.
 /// Features a morphed "History" header (`His` primary + `tory` secondary curly
@@ -183,7 +186,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
     for (final entry in chosen) {
       if (!seen.add(entry.media.id)) continue;
       if (!widget.library.isTracked(entry.media.id)) {
-        await widget.library.ensureState(entry.media);
+        await widget.library.trackMedia(
+          entry.media,
+          status: ReadingStatus.planToRead,
+        );
         added++;
       }
     }
@@ -232,12 +238,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final bottomPad = MediaQuery.paddingOf(context).bottom;
-    final barBg = colors.onBackground;
-    final isLightBar = barBg.computeLuminance() > 0.5;
-    final stackActionColor =
-        isLightBar ? const Color(0xFF3F4904) : colors.secondary;
-    final removeActionColor =
-        isLightBar ? const Color(0xFFB00001) : const Color(0xFFFF6B6B);
 
     return PopScope(
       canPop: !_selecting,
@@ -330,7 +330,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         16,
                         14,
                         16,
-                        (_selecting ? 110 : 32) + bottomPad,
+                        (_selecting ? 156 : 32) + bottomPad,
                       ),
                       sliver: SliverList.separated(
                         itemCount: visible.length,
@@ -473,122 +473,53 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                 ],
               ),
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 20,
-                child: IgnorePointer(
-                  ignoring: !_selecting,
-                  child: AnimatedSlide(
-                    offset: _selecting ? Offset.zero : const Offset(0, 1.5),
-                    duration: MangrinSpecs.fastAnim,
-                    curve: Curves.easeOutCubic,
-                    child: AnimatedOpacity(
-                      opacity: _selecting ? 1.0 : 0.0,
-                      duration: MangrinSpecs.fastAnim,
-                      child: SafeArea(
-                        top: false,
-                        child: Material(
-                          color: barBg,
-                          elevation: 10,
-                          borderRadius: BorderRadius.circular(24),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceAround,
-                              children: [
-                                _ToolAction(
-                                  icon: Icons.close_rounded,
-                                  label: '${_selectedIds.length}',
-                                  color: colors.background,
-                                  onTap: () =>
-                                      setState(() => _selectedIds.clear()),
-                                ),
-                                _ToolAction(
-                                  icon: Icons.select_all_rounded,
-                                  label: 'All',
-                                  color: colors.background,
-                                  onTap: () => setState(() {
-                                    _selectedIds
-                                      ..clear()
-                                      ..addAll(visible.map((e) => e.id));
-                                  }),
-                                ),
-                                _ToolAction(
-                                  icon: Icons.library_add_rounded,
-                                  label: 'Stack',
-                                  color: stackActionColor,
-                                  onTap: () => _addSelectedToStack(visible),
-                                ),
-                                if (_selectedIds.length == 1)
-                                  _ToolAction(
-                                    icon: Icons.menu_book_rounded,
-                                    label: 'Open',
-                                    color: colors.background,
-                                    onTap: () => _openFirstForDownload(visible),
-                                  ),
-                                _ToolAction(
-                                  icon: Icons.delete_outline_rounded,
-                                  label: 'Remove',
-                                  color: removeActionColor,
-                                  onTap: () => _removeSelected(visible),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+              Builder(
+                builder: (_) {
+                  final allSelected =
+                      visible.isNotEmpty &&
+                      visible.every((e) => _selectedIds.contains(e.id));
+                  return MangrinSelectionToolbar(
+                    visible: _selecting,
+                    selectedCount: _selectedIds.length,
+                    bottomOffset: 16 + bottomPad,
+                    allSelected: allSelected,
+                    onSelectAll: () => setState(() {
+                      if (allSelected) {
+                        _selectedIds.clear();
+                      } else {
+                        _selectedIds
+                          ..clear()
+                          ..addAll(visible.map((e) => e.id));
+                      }
+                    }),
+                    onClose: () => setState(() => _selectedIds.clear()),
+                    actions: [
+                      MangrinSelectionAction(
+                        icon: Icons.layers_rounded,
+                        label: 'Stack',
+                        tone: MangrinTone.secondary,
+                        onTap: () => _addSelectedToStack(visible),
                       ),
-                    ),
-                  ),
-                ),
+                      if (_selectedIds.length == 1)
+                        MangrinSelectionAction(
+                          icon: Icons.menu_book_rounded,
+                          label: 'Open',
+                          onTap: () => _openFirstForDownload(visible),
+                        ),
+                      MangrinSelectionAction(
+                        icon: Icons.delete_outline_rounded,
+                        label: 'Remove',
+                        tone: MangrinTone.destructive,
+                        onTap: () => _removeSelected(visible),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           );
         },
       ),
-      ),
-    );
-  }
-}
-
-class _ToolAction extends StatelessWidget {
-  const _ToolAction({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: color,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

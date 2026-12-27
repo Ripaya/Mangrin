@@ -24,6 +24,8 @@ import '../content/widgets/sheets/content_source_dialogs.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_controls.dart';
+import '../shell/widgets/mangrin_glass.dart';
+import '../shell/widgets/mangrin_selection_toolbar.dart';
 import 'models/reader_settings.dart';
 import 'reader_screen.dart';
 import 'services/reading_session_launcher.dart';
@@ -581,7 +583,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                       16,
                                       4,
                                       16,
-                                      (_selectionMode ? 104 : 24) + bottomPad,
+                                      (_selectionMode ? 156 : 24) + bottomPad,
                                     ),
                                     sliver: SliverList.separated(
                                       itemCount: rows.length,

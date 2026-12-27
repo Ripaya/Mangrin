@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,13 +7,13 @@ import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/network_error_utils.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
-import '../../data/models/tracked_entry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/history_service.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../shell/widgets/mangrin_controls.dart';
+import '../shell/widgets/mangrin_glass.dart';
 
 /// Curved modal sheet asking which Stack status and/or custom category a title belongs to,
 /// along with only the tracking methods currently available.
@@ -61,31 +60,17 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
   final _newCatController = TextEditingController();
   bool _creatingCategory = false;
   bool _saving = false;
-  String _selectedTracker = 'Local';
+  late bool _syncToAniList;
 
-  bool get _isSpecific =>
-      widget.prefs?.trackingMode == TrackingMode.specific;
-
-  List<String> get _specificTrackers {
-    final exceptions = widget.prefs?.specificExceptions ?? const <String>{};
-    final all = <String>[
-      'Local',
-      if (widget.anilistAuth?.isLoggedIn == true) 'AniList',
-    ];
-    final isolated =
-        all.where((s) => !exceptions.contains(s)).toList(growable: false);
-    return isolated.isEmpty ? all : isolated;
-  }
+  bool get _canSyncAniList =>
+      widget.anilistAuth?.isLoggedIn == true &&
+      TrackingSyncService.parseAniListMediaId(widget.media.id) != null;
 
   @override
   void initState() {
     super.initState();
-    if (_isSpecific) {
-      final trackers = _specificTrackers;
-      if (trackers.isNotEmpty) {
-        _selectedTracker = trackers.first;
-      }
-    }
+    final existing = widget.library.stateFor(widget.media.id);
+    _syncToAniList = existing?.anilistTrackingEnabled ?? false;
   }
 
   @override
@@ -131,51 +116,23 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
 
   Future<void> _selectStatus(ReadingStatus status) async {
     if (_saving) return;
-    final specific = _isSpecific;
-    final trackers = _specificTrackers;
-    final selectedTracker = trackers.contains(_selectedTracker)
-        ? _selectedTracker
-        : (trackers.isEmpty ? 'Local' : trackers.first);
-    final target =
-        specific && selectedTracker == 'AniList' ? 'AniList' : 'Local';
-
     setState(() => _saving = true);
     try {
       var existing = widget.library.entryFor(widget.media.id);
       existing ??= await widget.library.trackMedia(
         widget.media,
-        status: target == 'AniList' ? ReadingStatus.planToRead : status,
+        status: status,
       );
-
-      late TrackedEntry updated;
-      if (target == 'AniList') {
-        final aniState = TrackerServiceState(
-          service: 'AniList',
-          status: status,
-          chaptersRead: existing.chaptersRead,
-          rating: existing.rating,
-          rereads: existing.rereads,
-          startDate: existing.startDate,
-          endDate: existing.endDate,
-          notes: existing.notes,
-          isHidden: existing.isHidden,
-        );
-        updated = existing.copyWith(
-          trackerStates: {
-            ...existing.trackerStates,
-            'AniList': aniState,
-          },
-        );
-      } else {
-        updated = existing.copyWith(status: status);
-      }
-
+      final updated = existing.copyWith(
+        status: status,
+        anilistTrackingEnabled:
+            _canSyncAniList ? _syncToAniList : existing.anilistTrackingEnabled,
+      );
       final result = await TrackingSyncService.saveAndSyncEntry(
         entry: updated,
         library: widget.library,
         prefs: widget.prefs,
         anilistAuth: widget.anilistAuth,
-        targetService: target,
       );
       unawaited(
         HistoryService.shared.recordTracked(
@@ -235,32 +192,28 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
     final colors = MangrinColors.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            decoration: BoxDecoration(
-              color: colors.background.withValues(alpha: 0.90),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: colors.tertiary.withValues(alpha: 0.28),
-                width: 1,
-              ),
-            ),
-            child: ListenableBuilder(
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        blurSigma: 12,
+        tintColor: isDark ? colors.surfaceElevated : colors.background,
+        tintOpacity: isDark ? 0.84 : 0.88,
+        rimWidth: 0.0,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+        child: ListenableBuilder(
               listenable: widget.library,
               builder: (context, _) {
                 final existing = widget.library.entryFor(widget.media.id);
                 final customTags = widget.library.allCustomTags;
-                final specific = _isSpecific;
-                final trackers = _specificTrackers;
-                final activeTracker = trackers.contains(_selectedTracker)
-                    ? _selectedTracker
-                    : (trackers.isEmpty ? 'Local' : trackers.first);
 
                 return SingleChildScrollView(
                   child: Column(
@@ -270,7 +223,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                       const MangrinSheetHandle(),
                       const SizedBox(height: 14),
                       Text(
-                        'Add to Stack',
+                        existing != null ? 'In Stack' : 'Add to Stack',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
@@ -311,7 +264,7 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'Status',
+                        'Reading Status',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
@@ -334,6 +287,15 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                         }).toList(),
                       ),
                       const SizedBox(height: 16),
+                      Text(
+                        'Categories',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.mutedInk,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
@@ -389,32 +351,44 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                           ],
                         ),
                       ],
-                      if (specific && trackers.isNotEmpty) ...[
-                        const SizedBox(height: 18),
-                        Text(
-                          'Tracker',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: colors.mutedInk,
+                      if (_canSyncAniList) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 4,
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: trackers.map((tracker) {
-                            final active = activeTracker == tracker;
-                            return MangrinSelectChip(
-                              label: tracker,
-                              selected: active,
-                              tone: MangrinTone.secondary,
-                              onTap: () {
-                                if (_saving) return;
-                                setState(() => _selectedTracker = tracker);
-                              },
-                            );
-                          }).toList(),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceControl,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text(
+                              'Track on AniList',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            subtitle: Text(
+                              _syncToAniList
+                                  ? 'Local + AniList'
+                                  : 'Local only',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: _syncToAniList
+                                    ? colors.secondaryInk
+                                    : colors.mutedInk,
+                              ),
+                            ),
+                            value: _syncToAniList,
+                            onChanged: _saving
+                                ? null
+                                : (v) => setState(() => _syncToAniList = v),
+                          ),
                         ),
                       ],
                       if (_saving) ...[
@@ -430,8 +404,6 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
                 );
               },
             ),
-          ),
-        ),
       ),
     );
   }

@@ -150,256 +150,136 @@ extension _ChaptersScreenBarsX on _ChaptersScreenState {
     required Set<String> bookmarkedKeys,
     required Set<String> downloadedKeys,
   }) {
-    return Positioned(
-                left: 16,
-                right: 16,
-                bottom: 20 + bottomPad,
-                child: IgnorePointer(
-                  ignoring: !_selectionMode,
-                  child: AnimatedSlide(
-                    offset:
-                        _selectionMode ? Offset.zero : const Offset(0, 1.5),
-                    duration: MangrinSpecs.fastAnim,
-                    curve: Curves.easeOutCubic,
-                    child: AnimatedOpacity(
-                      opacity: _selectionMode ? 1.0 : 0.0,
-                      duration: MangrinSpecs.fastAnim,
-                      child: Builder(
-                        builder: (context) {
-                        var dlCount = 0;
-                        var nonDlCount = 0;
-                        var readCount = 0;
-                        var unreadCount = 0;
-                        var bmCount = 0;
-                        var unbmCount = 0;
+    var dlCount = 0;
+    var nonDlCount = 0;
+    var readCount = 0;
+    var unreadCount = 0;
+    var bmCount = 0;
+    var unbmCount = 0;
 
-                        for (final ep in _chapters) {
-                          final key = chapterKey(ep);
-                          if (!_selectedIds.contains(key)) continue;
-                          if (isChapterDownloaded(
-                            ep,
-                            downloadedKeys,
-                            title: widget.media.title,
-                          )) {
-                            dlCount++;
-                          } else {
-                            nonDlCount++;
-                          }
-                          final isRead = isChapterMarkedRead(
-                            ep,
-                            chaptersRead: chaptersReadCount,
-                            chapterReadWatermark: chapterWatermark,
-                            readKeys: readKeys,
-                            unreadKeys: unreadKeys,
-                            title: widget.media.title,
-                          );
-                          if (isRead) {
-                            readCount++;
-                          } else {
-                            unreadCount++;
-                          }
-                          if (bookmarkedKeys.contains(key)) {
-                            bmCount++;
-                          } else {
-                            unbmCount++;
-                          }
-                        }
+    for (final ep in _chapters) {
+      final key = chapterKey(ep);
+      if (!_selectedIds.contains(key)) continue;
+      if (isChapterDownloaded(ep, downloadedKeys, title: widget.media.title)) {
+        dlCount++;
+      } else {
+        nonDlCount++;
+      }
+      final isRead = isChapterMarkedRead(
+        ep,
+        chaptersRead: chaptersReadCount,
+        chapterReadWatermark: chapterWatermark,
+        readKeys: readKeys,
+        unreadKeys: unreadKeys,
+        title: widget.media.title,
+      );
+      if (isRead) {
+        readCount++;
+      } else {
+        unreadCount++;
+      }
+      if (bookmarkedKeys.contains(key)) {
+        bmCount++;
+      } else {
+        unbmCount++;
+      }
+    }
 
-                        // Majority decides; ties / confusion default to Download,
-                        // Mark Read, and Bookmark respectively.
-                        final showDelete = dlCount > nonDlCount;
-                        final showMarkUnread = readCount > unreadCount;
-                        final showRemoveBookmark = bmCount > unbmCount;
-                        final allVisibleSelected = visible.isNotEmpty &&
-                            visible.every(
-                              (e) => _selectedIds.contains(chapterKey(e)),
-                            );
+    // Majority decides; ties default to Download, Mark Read, and Bookmark.
+    final showDelete = dlCount > nonDlCount;
+    final showMarkUnread = readCount > unreadCount;
+    final showRemoveBookmark = bmCount > unbmCount;
+    final allVisibleSelected =
+        visible.isNotEmpty &&
+        visible.every((e) => _selectedIds.contains(chapterKey(e)));
 
-                        final barBg = colors.onBackground;
-                        final fg = colors.background;
-                        final deleteColor = barBg.computeLuminance() > 0.5
-                            ? const Color(0xFFB00001)
-                            : const Color(0xFFFF6B6B);
-                        const compactIconConstraints = BoxConstraints.tightFor(
-                          width: 38,
-                          height: 38,
-                        );
-
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: barBg,
-                            borderRadius: BorderRadius.circular(999),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.24),
-                                blurRadius: 16,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: fg.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  '${_selectedIds.length}',
-                                  style: TextStyle(
-                                    color: fg,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12.5,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: showDelete
-                                    ? 'Delete downloads'
-                                    : 'Download selected',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: compactIconConstraints,
-                                icon: Icon(
-                                  showDelete
-                                      ? Icons.delete_outline_rounded
-                                      : Icons.download_rounded,
-                                  color: showDelete ? deleteColor : fg,
-                                ),
-                                onPressed: showDelete
-                                    ? _deleteSelectedDownloads
-                                    : _downloadSelected,
-                              ),
-                              IconButton(
-                                tooltip: showRemoveBookmark
-                                    ? 'Remove bookmark'
-                                    : 'Bookmark selected',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: compactIconConstraints,
-                                icon: Icon(
-                                  showRemoveBookmark
-                                      ? Icons.bookmark_remove_rounded
-                                      : Icons.bookmark_add_rounded,
-                                  color: fg,
-                                ),
-                                onPressed: () async {
-                                  final keys = Set<String>.from(_selectedIds);
-                                  final entry = await _ensureEntry();
-                                  final nextBm = {
-                                    ...entry.bookmarkedChapterKeys,
-                                  };
-                                  if (showRemoveBookmark) {
-                                    nextBm.removeAll(keys);
-                                  } else {
-                                    nextBm.addAll(keys);
-                                  }
-                                  await widget.library.upsertControlState(
-                                    entry.copyWith(
-                                      bookmarkedChapterKeys: nextBm,
-                                    ),
-                                  );
-                                  if (mounted) {
-                                    _rebuild(() {
-                                      _selectedIds.clear();
-                                      _lastSelectedKey = null;
-                                    });
-                                  }
-                                },
-                              ),
-                              IconButton(
-                                tooltip: 'Read till here',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: compactIconConstraints,
-                                icon: Icon(
-                                  Icons.check_circle_outline_rounded,
-                                  color: fg,
-                                ),
-                                onPressed: _markReadTillSelection,
-                              ),
-                              IconButton(
-                                tooltip: showMarkUnread
-                                    ? 'Mark unread'
-                                    : 'Mark read',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: compactIconConstraints,
-                                icon: Icon(
-                                  showMarkUnread
-                                      ? Icons.remove_done_rounded
-                                      : Icons.done_all_rounded,
-                                  color: fg,
-                                ),
-                                onPressed: () async {
-                                  final keys = Set<String>.from(_selectedIds);
-                                  _rebuild(() {
-                                    _selectedIds.clear();
-                                    _lastSelectedKey = null;
-                                  });
-                                  if (showMarkUnread) {
-                                    await _markChaptersUnread(keys);
-                                  } else {
-                                    await _markChaptersRead(keys);
-                                  }
-                                },
-                              ),
-                              IconButton(
-                                tooltip: allVisibleSelected
-                                    ? 'Deselect all'
-                                    : 'Select all',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: compactIconConstraints,
-                                icon: Icon(
-                                  allVisibleSelected
-                                      ? Icons.deselect_rounded
-                                      : Icons.select_all_rounded,
-                                  color: fg,
-                                ),
-                                onPressed: () => _rebuild(() {
-                                  if (allVisibleSelected) {
-                                    _selectedIds.clear();
-                                    _lastSelectedKey = null;
-                                  } else {
-                                    for (final ep in visible) {
-                                      _selectedIds.add(chapterKey(ep));
-                                    }
-                                    if (visible.isNotEmpty) {
-                                      _lastSelectedKey =
-                                          chapterKey(visible.last);
-                                    }
-                                  }
-                                }),
-                              ),
-                              IconButton(
-                                tooltip: 'Clear selection',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: compactIconConstraints,
-                                icon: Icon(Icons.close_rounded, color: fg),
-                                onPressed: () => _rebuild(() {
-                                  _selectedIds.clear();
-                                  _lastSelectedKey = null;
-                                }),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    ),
-                  ),
-                ),
-              );
+    return MangrinSelectionToolbar(
+      visible: _selectionMode,
+      selectedCount: _selectedIds.length,
+      bottomOffset: 16 + bottomPad,
+      allSelected: allVisibleSelected,
+      onSelectAll: () => _rebuild(() {
+        if (allVisibleSelected) {
+          _selectedIds.clear();
+          _lastSelectedKey = null;
+        } else {
+          for (final ep in visible) {
+            _selectedIds.add(chapterKey(ep));
+          }
+          if (visible.isNotEmpty) {
+            _lastSelectedKey = chapterKey(visible.last);
+          }
+        }
+      }),
+      onClose: () => _rebuild(() {
+        _selectedIds.clear();
+        _lastSelectedKey = null;
+      }),
+      actions: [
+        MangrinSelectionAction(
+          icon: showDelete
+              ? Icons.delete_outline_rounded
+              : Icons.download_rounded,
+          label: showDelete ? 'Delete' : 'Download',
+          tooltip: showDelete ? 'Delete downloads' : 'Download selected',
+          tone: showDelete ? MangrinTone.destructive : MangrinTone.neutral,
+          onTap: showDelete ? _deleteSelectedDownloads : _downloadSelected,
+        ),
+        MangrinSelectionAction(
+          icon: showRemoveBookmark
+              ? Icons.bookmark_remove_rounded
+              : Icons.bookmark_add_rounded,
+          label: showRemoveBookmark ? 'Unmark' : 'Bookmark',
+          tooltip: showRemoveBookmark
+              ? 'Remove bookmark'
+              : 'Bookmark selected',
+          onTap: () async {
+            final keys = Set<String>.from(_selectedIds);
+            final entry = await _ensureEntry();
+            final nextBm = {...entry.bookmarkedChapterKeys};
+            if (showRemoveBookmark) {
+              nextBm.removeAll(keys);
+            } else {
+              nextBm.addAll(keys);
+            }
+            await widget.library.upsertControlState(
+              entry.copyWith(bookmarkedChapterKeys: nextBm),
+            );
+            if (mounted) {
+              _rebuild(() {
+                _selectedIds.clear();
+                _lastSelectedKey = null;
+              });
+            }
+          },
+        ),
+        MangrinSelectionAction(
+          icon: Icons.playlist_add_check_rounded,
+          label: 'Up to here',
+          tooltip: 'Read till here',
+          onTap: _markReadTillSelection,
+        ),
+        MangrinSelectionAction(
+          icon: showMarkUnread
+              ? Icons.remove_done_rounded
+              : Icons.done_all_rounded,
+          label: showMarkUnread ? 'Unread' : 'Read',
+          tooltip: showMarkUnread ? 'Mark unread' : 'Mark read',
+          tone: showMarkUnread ? MangrinTone.neutral : MangrinTone.secondary,
+          onTap: () async {
+            final keys = Set<String>.from(_selectedIds);
+            _rebuild(() {
+              _selectedIds.clear();
+              _lastSelectedKey = null;
+            });
+            if (showMarkUnread) {
+              await _markChaptersUnread(keys);
+            } else {
+              await _markChaptersRead(keys);
+            }
+          },
+        ),
+      ],
+    );
   }
 }

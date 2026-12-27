@@ -484,7 +484,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                           ),
                         ],
                         const SizedBox(height: 12),
-                        // Format (+ side-by-side Stack Category when tracked)
+                        // Format (+ reading status badge when tracked, separate from categories)
                         Center(
                           child: Wrap(
                             spacing: 8,
@@ -501,7 +501,18 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                   label: tracked.status.label,
                                   bg: colors.secondaryTint,
                                   fg: colors.secondaryInk,
-                                  icon: Icons.layers_rounded,
+                                  icon: switch (tracked.status) {
+                                    ReadingStatus.reading =>
+                                      Icons.menu_book_rounded,
+                                    ReadingStatus.planToRead =>
+                                      Icons.schedule_rounded,
+                                    ReadingStatus.completed =>
+                                      Icons.check_circle_rounded,
+                                    ReadingStatus.onHold =>
+                                      Icons.pause_circle_rounded,
+                                    ReadingStatus.dropped =>
+                                      Icons.cancel_rounded,
+                                  },
                                 ),
                             ],
                           ),
@@ -738,10 +749,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                                       ),
                                     ),
                                     backgroundColor: colors.surfaceElevated,
-                                    side: BorderSide(
-                                      color: colors.borderSubtle,
-                                      width: 0.9,
-                                    ),
+                                    side: BorderSide.none,
                                     shape: const StadiumBorder(),
                                     onPressed: () => _launchUrl(link.url),
                                   ),

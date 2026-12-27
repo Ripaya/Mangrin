@@ -18,11 +18,14 @@ import 'package:mangrin/data/services/app_lock_service.dart';
 import 'package:mangrin/data/services/binary_backup_codec.dart';
 import 'package:mangrin/data/sources/mal_rss_source.dart';
 import 'package:mangrin/data/sources/metadata_source.dart';
+import 'package:mangrin/features/content/widgets/content_menu_launcher.dart';
 import 'package:mangrin/features/home/widgets/story_viewer_screen.dart';
 import 'package:mangrin/features/shell/widgets/mangrin_floating_nav_bar.dart';
 import 'package:mangrin/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'test_helpers.dart';
 
 class _FakeMetadataSource implements MetadataSource {
   static final List<MediaItem> _sampleItems = List.generate(12, (i) {
@@ -356,7 +359,7 @@ void main() {
   });
 
   testWidgets(
-      'Stack tab shows secondary category capsule and half-pill dropdown inside category',
+      'Stack tab keeps categories separate from reading status and shows filter half-pill',
       (WidgetTester tester) async {
     final bundle = await _buildTestBundle(withTrackedItem: true);
     await tester.pumpWidget(bundle.app);
@@ -370,16 +373,36 @@ void main() {
     expect(find.byKey(const ValueKey('stack_wordmark')), findsOneWidget);
     expect(find.text('+ Add'), findsNothing);
     expect(find.text('+1'), findsNothing);
-    expect(find.text('Reading'), findsWidgets);
+    // Reading statuses must NOT appear as top category capsule tabs.
+    expect(find.text('#Pile'), findsOneWidget);
+    expect(find.text('Plan'), findsNothing);
+    expect(find.text('Done'), findsNothing);
+    expect(find.text('Hold'), findsNothing);
+    expect(find.text('Dropped'), findsNothing);
 
-    // Tap Reading inside the secondary capsule -> delicate half-pill dropdown appears.
-    await tester.tap(find.text('Reading').first);
+    // Tap #Pile category capsule -> half-pill shows active sort/filter summary.
+    await tester.tap(find.text('#Pile'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('All • Updated'), findsOneWidget);
+
+    // Open Filter & Sort sheet -> Reading Status is its own separate filter section.
+    await tester.tap(find.text('All • Updated'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Reading Status'), findsOneWidget);
+    expect(find.text('Filters (tap: Include / Exclude / Off)'), findsOneWidget);
+    expect(find.text('Finished'), findsOneWidget);
+    expect(find.text('AniList'), findsOneWidget);
+
+    // Close sheet and tap entry to open ContentDetailScreen.
+    Navigator.of(tester.element(find.text('Reading Status'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('#Pile'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    expect(find.text('All • Updated'), findsOneWidget);
-
-    // Tapping entry opens ContentDetailScreen with snapped Read pill.
     await tester.tap(find.text('Series 1').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -417,29 +440,135 @@ void main() {
     expect(auth.viewerName, isNull);
   });
 
-  test('Specific Tracking auto-shifts to Global when all services are excepted',
-      () async {
+  test('TrackedEntry migrates legacy AniList state to explicit toggle', () {
+    final media = _FakeMetadataSource._sampleItems.first;
+    final legacy = TrackedEntry.fromJson({
+      'media': media.toJson(),
+      'status': 'reading',
+      'chaptersRead': 5,
+      'updatedAt': '2026-01-01T00:00:00.000',
+      'trackerStates': {
+        'AniList': {
+          'service': 'AniList',
+          'status': 'reading',
+          'chaptersRead': 5,
+          'customLists': ['Peak'],
+        },
+      },
+    });
+    expect(legacy.anilistTrackingEnabled, isTrue);
+    expect(legacy.trackerStates['AniList']?.customLists, ['Peak']);
+
+    final explicitOff = TrackedEntry.fromJson({
+      'media': media.toJson(),
+      'status': 'reading',
+      'chaptersRead': 5,
+      'updatedAt': '2026-01-01T00:00:00.000',
+      'anilistTrackingEnabled': false,
+      'trackerStates': {
+        'AniList': {
+          'service': 'AniList',
+          'status': 'reading',
+          'chaptersRead': 5,
+        },
+      },
+    });
+    expect(explicitOff.anilistTrackingEnabled, isFalse);
+  });
+
+  testWidgets(
+      'ContentTrackingSheet shows Local vs AniList state, toggle, custom lists, and expandable payload',
+      (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
+    final server = MockAniListServer(
+      mangaCustomLists: const ['Favorites', 'Peak'],
+      remoteEntry: {
+        'status': 'CURRENT',
+        'score': 8.0,
+        'progress': 4,
+        'repeat': 0,
+        'notes': '',
+        'hiddenFromStatusLists': false,
+        'customLists': {'Favorites': true, 'Peak': false},
+        'startedAt': {'year': 2025, 'month': 1, 'day': 10},
+        'completedAt': {'year': null, 'month': null, 'day': null},
+      },
+    );
+    final auth = await server.createLoggedInService();
+    final library = LibraryRepository();
     final prefs = AppPreferencesRepository();
-    await prefs.load();
-
-    await prefs.setTrackingMode(TrackingMode.specific);
-    expect(prefs.trackingMode, TrackingMode.specific);
-
-    await prefs.toggleSpecificException(
-      'Local',
-      availableServices: const ['Local', 'AniList'],
+    await Future.wait([library.load(), prefs.load()]);
+    const media = MediaItem(
+      id: 'anilist:101',
+      source: 'anilist',
+      title: 'Test Series',
+      format: MediaFormat.manga,
+      publishingStatus: PublishingStatus.releasing,
+      totalChapters: 50,
     );
-    expect(prefs.trackingMode, TrackingMode.specific);
-    expect(prefs.specificExceptions, contains('Local'));
-
-    // Adding the last remaining available service auto-shifts to Global and clears exceptions.
-    await prefs.toggleSpecificException(
-      'AniList',
-      availableServices: const ['Local', 'AniList'],
+    await library.trackMedia(
+      media,
+      status: ReadingStatus.reading,
+      chaptersRead: 4.5,
     );
-    expect(prefs.trackingMode, TrackingMode.global);
-    expect(prefs.specificExceptions, isEmpty);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => ContentTrackingSheet.show(
+                context,
+                ContentMenuContext(
+                  media: media,
+                  library: library,
+                  prefs: prefs,
+                  anilistAuth: auth,
+                ),
+              ),
+              child: const Text('Open Tracking'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Tracking'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Local Tracking'), findsOneWidget);
+    expect(find.text('On device'), findsOneWidget);
+    expect(find.text('In Stack'), findsOneWidget);
+    expect(find.text('AniList'), findsOneWidget);
+    expect(find.text('Save Locally'), findsOneWidget);
+
+    // Enable AniList tracking toggle -> shows custom lists & Save & Sync button.
+    await tester.ensureVisible(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Local + AniList'), findsOneWidget);
+    expect(find.text('Favorites'), findsWidgets);
+    expect(find.text('Peak'), findsOneWidget);
+    expect(find.text('Save & Sync to AniList'), findsOneWidget);
+
+    // Toggle "Peak" custom list and expand payload inspector.
+    await tester.ensureVisible(find.text('Peak'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Peak'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('What gets sent to AniList'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('What gets sent to AniList'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Copy JSON'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('SaveMediaListEntry'), findsOneWidget);
+    expect(find.text('101'), findsOneWidget);
+    expect(find.text('Favorites, Peak'), findsOneWidget);
+    expect(find.text('floored from 4.5'), findsOneWidget);
+    expect(find.text('Copy JSON'), findsOneWidget);
   });
 
   testWidgets(
@@ -493,11 +622,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('About'), findsOneWidget);
-    expect(find.text('Mangrin'), findsOneWidget);
-    expect(find.text(AppConstants.appVersion), findsOneWidget);
+    expect(find.byKey(const ValueKey('about_wordmark')), findsOneWidget);
+    expect(find.text('App ID'), findsOneWidget);
     expect(find.text('manga.grin'), findsOneWidget);
-    expect(find.text('Mahomi Module'), findsOneWidget);
+    expect(find.text('Version'), findsOneWidget);
+    expect(find.text(AppConstants.appVersion), findsOneWidget);
+    expect(find.text('Mahomi'), findsOneWidget);
+    expect(find.text('Auto-updates'), findsOneWidget);
+    expect(find.text('Check for updates'), findsOneWidget);
+    expect(find.textContaining('Changelog'), findsNothing);
+    expect(find.textContaining('Build '), findsNothing);
     expect(find.textContaining('Ripaya'), findsNothing);
   });
 

@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,7 +16,9 @@ import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_controls.dart';
+import '../shell/widgets/mangrin_glass.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/mangrin_selection_toolbar.dart';
 import 'widgets/downloads_queue_sheet.dart';
 
 part 'widgets/stack_tab_sheets.dart';
@@ -60,7 +61,7 @@ class _StackTabViewState extends State<StackTabView> {
   final _capsuleScrollController = ScrollController();
   late final HeaderSearchController _searchController;
 
-  ReadingStatus? _selectedStatus;
+  final Set<ReadingStatus> _statusFilters = {};
   String? _selectedCustomCategory;
   MediaFormat? _halfPillFormat;
   String _halfPillSort = 'Updated';
@@ -74,8 +75,8 @@ class _StackTabViewState extends State<StackTabView> {
     'Unread': TriFilterState.off,
     'Started': TriFilterState.off,
     'Bookmarked': TriFilterState.off,
-    'Completed': TriFilterState.off,
-    'Tracked': TriFilterState.off,
+    'Finished': TriFilterState.off,
+    'AniList': TriFilterState.off,
   };
 
   final Set<String> _selectedIds = {};
@@ -95,7 +96,6 @@ class _StackTabViewState extends State<StackTabView> {
 
   String get _currentCategoryKey {
     if (_selectedCustomCategory != null) return 'cat:$_selectedCustomCategory';
-    if (_selectedStatus != null) return 'status:${_selectedStatus!.name}';
     return 'all';
   }
 
@@ -203,8 +203,7 @@ class _StackTabViewState extends State<StackTabView> {
     }
   }
 
-  bool get _isInsideCategory =>
-      _selectedStatus != null || _selectedCustomCategory != null;
+  bool get _isInsideCategory => _selectedCustomCategory != null;
 
   int get _activeTriFilterCount =>
       _triFilters.values.where((v) => v != TriFilterState.off).length;
@@ -224,9 +223,8 @@ class _StackTabViewState extends State<StackTabView> {
           (e.media.totalChapters == null && e.status != ReadingStatus.completed),
       'Started' => e.chaptersRead > 0 || e.readChapterKeys.isNotEmpty,
       'Bookmarked' => e.bookmarkedChapterKeys.isNotEmpty,
-      'Completed' => e.status == ReadingStatus.completed ||
-          e.media.publishingStatus == PublishingStatus.finished,
-      'Tracked' => e.trackerStates.containsKey('AniList'),
+      'Finished' => e.media.publishingStatus == PublishingStatus.finished,
+      'AniList' => e.anilistTrackingEnabled,
       _ => true,
     };
     return state == TriFilterState.include ? hit : !hit;
@@ -250,7 +248,7 @@ class _StackTabViewState extends State<StackTabView> {
       if (dlOnly && e.downloadedChapterKeys.isEmpty) return false;
 
       if (!searchMode) {
-        if (_selectedStatus != null && e.status != _selectedStatus) {
+        if (_statusFilters.isNotEmpty && !_statusFilters.contains(e.status)) {
           return false;
         }
         if (_selectedCustomCategory != null &&
@@ -344,22 +342,13 @@ class _StackTabViewState extends State<StackTabView> {
             : widget.prefs.gridColumns;
 
         void stepCategory(int delta) {
-          final slots = <({ReadingStatus? status, String? cat})>[
-            (status: null, cat: null),
-            for (final s in ReadingStatus.values) (status: s, cat: null),
-            for (final c in categories) (status: null, cat: c),
-          ];
-          var currentIdx = slots.indexWhere(
-            (slot) =>
-                slot.status == _selectedStatus &&
-                slot.cat == _selectedCustomCategory,
-          );
+          final slots = <String?>[null, ...categories];
+          var currentIdx = slots.indexOf(_selectedCustomCategory);
           if (currentIdx < 0) currentIdx = 0;
           final nextIdx = (currentIdx + delta).clamp(0, slots.length - 1);
           if (nextIdx == currentIdx) return;
           setState(() {
-            _selectedStatus = slots[nextIdx].status;
-            _selectedCustomCategory = slots[nextIdx].cat;
+            _selectedCustomCategory = slots[nextIdx];
           });
           if (_capsuleScrollController.hasClients) {
             final max = _capsuleScrollController.position.maxScrollExtent;
@@ -376,20 +365,17 @@ class _StackTabViewState extends State<StackTabView> {
         final filterLabel = [
           if (widget.prefs.downloadedOnlyMode) 'Offline',
           if (widget.prefs.incognitoMode) 'Incognito',
+          if (_statusFilters.length == 1) _statusFilters.first.shortLabel,
+          if (_statusFilters.length > 1) '${_statusFilters.length} statuses',
           _halfPillFormat?.label ?? 'All',
-          if (_activeTriFilterCount > 0) '$_activeTriFilterCount f',
+          if (_activeTriFilterCount > 0) '$_activeTriFilterCount filters',
           activeAsc ? '$activeSort ↑' : activeSort,
         ].join(' • ');
 
         final bottomPad = MediaQuery.paddingOf(context).bottom;
-        final barBg = colors.onBackground;
-        final deleteColor = barBg.computeLuminance() > 0.5
-            ? const Color(0xFFB00001)
-            : const Color(0xFFFF6B6B);
-        const compactIconConstraints = BoxConstraints.tightFor(
-          width: 38,
-          height: 38,
-        );
+        final allVisibleSelected =
+            items.isNotEmpty &&
+            items.every((e) => _selectedIds.contains(e.id));
         return PopScope(
           canPop: !_selectionMode,
           onPopInvokedWithResult: (didPop, _) {
@@ -457,26 +443,10 @@ class _StackTabViewState extends State<StackTabView> {
                                           HapticFeedback.selectionClick();
                                         }
                                         setState(() {
-                                          _selectedStatus = null;
                                           _selectedCustomCategory = null;
                                         });
                                       },
                                     ),
-                                    for (final status in ReadingStatus.values)
-                                      _CategoryCapsuleChip(
-                                        label: status.shortLabel,
-                                        selected: _selectedStatus == status,
-                                        onTap: () {
-                                          HapticFeedback.selectionClick();
-                                          setState(() {
-                                            _selectedCustomCategory = null;
-                                            _selectedStatus =
-                                                _selectedStatus == status
-                                                    ? null
-                                                    : status;
-                                          });
-                                        },
-                                      ),
                                     for (final cat in categories)
                                       _CategoryCapsuleChip(
                                         label: '#$cat',
@@ -485,7 +455,6 @@ class _StackTabViewState extends State<StackTabView> {
                                         onTap: () {
                                           HapticFeedback.selectionClick();
                                           setState(() {
-                                            _selectedStatus = null;
                                             _selectedCustomCategory =
                                                 _selectedCustomCategory == cat
                                                     ? null
@@ -513,9 +482,14 @@ class _StackTabViewState extends State<StackTabView> {
                                       borderRadius: const BorderRadius.vertical(
                                         bottom: Radius.circular(18),
                                       ),
-                                      border: Border.all(
-                                        color: colors.borderSubtle,
-                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.12),
+                                          blurRadius: 10,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
                                     ),
                                     child: Material(
                                       type: MaterialType.transparency,
@@ -608,7 +582,7 @@ class _StackTabViewState extends State<StackTabView> {
                                 if (widget.library.entries.isNotEmpty &&
                                     (_activeTriFilterCount > 0 ||
                                         _halfPillFormat != null ||
-                                        _selectedStatus != null ||
+                                        _statusFilters.isNotEmpty ||
                                         _selectedCustomCategory != null ||
                                         searchMode)) ...[
                                   const SizedBox(height: 10),
@@ -616,7 +590,7 @@ class _StackTabViewState extends State<StackTabView> {
                                     onPressed: () {
                                       setState(() {
                                         _halfPillFormat = null;
-                                        _selectedStatus = null;
+                                        _statusFilters.clear();
                                         _selectedCustomCategory = null;
                                         for (final k in _triFilters.keys) {
                                           _triFilters[k] = TriFilterState.off;
@@ -646,7 +620,7 @@ class _StackTabViewState extends State<StackTabView> {
                           18,
                           8,
                           18,
-                          (_selectionMode ? 176 : 112) + bottomPad,
+                          (_selectionMode ? 228 : 112) + bottomPad,
                         ),
                         sliver: TrackedCollectionView(
                           entries: items,
@@ -684,142 +658,48 @@ class _StackTabViewState extends State<StackTabView> {
               ),
             ),
 
-            // Multi-select bulk action capsule floating above nav bar
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: MediaQuery.paddingOf(context).bottom + 84,
-              child: IgnorePointer(
-                ignoring: !_selectionMode,
-                child: AnimatedSlide(
-                  offset: _selectionMode ? Offset.zero : const Offset(0, 1.5),
-                  duration: MangrinSpecs.fastAnim,
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedOpacity(
-                    opacity: _selectionMode ? 1.0 : 0.0,
-                    duration: MangrinSpecs.fastAnim,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: barBg,
-                        borderRadius: BorderRadius.circular(999),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.24),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.background.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '${_selectedIds.length}',
-                              style: TextStyle(
-                                color: colors.background,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Select All',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: compactIconConstraints,
-                            icon: Icon(
-                              Icons.select_all_rounded,
-                              color: colors.background,
-                            ),
-                            onPressed: () => setState(() {
-                              _selectedIds.addAll(items.map((e) => e.id));
-                            }),
-                          ),
-                          IconButton(
-                            tooltip: 'Invert Selection',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: compactIconConstraints,
-                            icon: Icon(
-                              Icons.flip_rounded,
-                              color: colors.background,
-                            ),
-                            onPressed: () => setState(() {
-                              final next = <String>{};
-                              for (final e in items) {
-                                if (!_selectedIds.contains(e.id)) {
-                                  next.add(e.id);
-                                }
-                              }
-                              _selectedIds
-                                ..clear()
-                                ..addAll(next);
-                            }),
-                          ),
-                          IconButton(
-                            tooltip: 'Category',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: compactIconConstraints,
-                            icon: Icon(
-                              Icons.label_outline_rounded,
-                              color: colors.background,
-                            ),
-                            onPressed: _bulkMoveCategory,
-                          ),
-                          IconButton(
-                            tooltip: 'Status',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: compactIconConstraints,
-                            icon: Icon(
-                              Icons.check_circle_outline_rounded,
-                              color: colors.background,
-                            ),
-                            onPressed: _bulkSetStatus,
-                          ),
-                          IconButton(
-                            tooltip: 'Remove',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: compactIconConstraints,
-                            icon: Icon(
-                              Icons.delete_outline_rounded,
-                              color: deleteColor,
-                            ),
-                            onPressed: _bulkRemove,
-                          ),
-                          IconButton(
-                            tooltip: 'Close',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: compactIconConstraints,
-                            icon: Icon(
-                              Icons.close_rounded,
-                              color: colors.background,
-                            ),
-                            onPressed: () =>
-                                setState(() => _selectedIds.clear()),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+            // Multi-select frosted action toolbar floating above nav bar
+            MangrinSelectionToolbar(
+              visible: _selectionMode,
+              selectedCount: _selectedIds.length,
+              bottomOffset: bottomPad + 86,
+              allSelected: allVisibleSelected,
+              onSelectAll: () => setState(() {
+                if (allVisibleSelected) {
+                  _selectedIds.clear();
+                } else {
+                  _selectedIds.addAll(items.map((e) => e.id));
+                }
+              }),
+              onInvertSelection: () => setState(() {
+                final next = <String>{};
+                for (final e in items) {
+                  if (!_selectedIds.contains(e.id)) next.add(e.id);
+                }
+                _selectedIds
+                  ..clear()
+                  ..addAll(next);
+              }),
+              onClose: () => setState(() => _selectedIds.clear()),
+              actions: [
+                MangrinSelectionAction(
+                  icon: Icons.label_outline_rounded,
+                  label: 'Category',
+                  onTap: _bulkMoveCategory,
                 ),
-              ),
+                MangrinSelectionAction(
+                  icon: Icons.flag_outlined,
+                  label: 'Status',
+                  tone: MangrinTone.secondary,
+                  onTap: _bulkSetStatus,
+                ),
+                MangrinSelectionAction(
+                  icon: Icons.delete_outline_rounded,
+                  label: 'Remove',
+                  tone: MangrinTone.destructive,
+                  onTap: _bulkRemove,
+                ),
+              ],
             ),
           ],
         ),
