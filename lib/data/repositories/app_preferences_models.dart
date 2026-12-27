@@ -139,33 +139,3 @@ String normalizeHexColor(String raw) {
   return '#$upper';
 }
 
-enum TrackingMode {
-  global('Global Tracking'),
-  specific('Specific Tracking');
-
-  const TrackingMode(this.label);
-  final String label;
-
-  static TrackingMode fromKey(String? key) {
-    return TrackingMode.values.firstWhere(
-      (v) => v.name == key,
-      orElse: () => TrackingMode.global,
-    );
-  }
-}
-
-enum GlobalUpdateStrategy {
-  autoHighest('Auto-Update (Highest)'),
-  priority('Priority Update');
-
-  const GlobalUpdateStrategy(this.label);
-  final String label;
-
-  static GlobalUpdateStrategy fromKey(String? key) {
-    return GlobalUpdateStrategy.values.firstWhere(
-      (v) => v.name == key,
-      orElse: () => GlobalUpdateStrategy.autoHighest,
-    );
-  }
-}
-

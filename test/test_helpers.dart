@@ -39,6 +39,7 @@ TrackedEntry testEntry({
   DateTime? endDate,
   bool isHidden = false,
   String? sourceExtensionId,
+  bool anilistTrackingEnabled = false,
   Map<String, TrackerServiceState> trackerStates = const {},
   Set<String> readChapterKeys = const {},
   Set<String> unreadChapterKeys = const {},
@@ -58,6 +59,7 @@ TrackedEntry testEntry({
     endDate: endDate,
     isHidden: isHidden,
     sourceExtensionId: sourceExtensionId,
+    anilistTrackingEnabled: anilistTrackingEnabled,
     trackerStates: trackerStates,
     readChapterKeys: readChapterKeys,
     unreadChapterKeys: unreadChapterKeys,
@@ -72,11 +74,13 @@ class MockAniListServer {
     this.remoteEntry,
     this.scoreFormat = 'POINT_10_DECIMAL',
     this.mediaListCollection,
+    this.mangaCustomLists = const [],
   });
 
   Map<String, dynamic>? remoteEntry;
   String scoreFormat;
   Map<String, dynamic>? mediaListCollection;
+  List<String> mangaCustomLists;
   String? mediaListError;
   String? saveError;
   int saveStatus = 200;
@@ -102,7 +106,10 @@ class MockAniListServer {
               'titleLanguage': 'ROMAJI',
               'displayAdultContent': false,
             },
-            'mediaListOptions': {'scoreFormat': scoreFormat},
+            'mediaListOptions': {
+              'scoreFormat': scoreFormat,
+              'mangaList': {'customLists': mangaCustomLists},
+            },
           },
         },
       });

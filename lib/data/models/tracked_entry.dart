@@ -13,6 +13,7 @@ class TrackerServiceState {
     this.endDate,
     this.notes = '',
     this.isHidden = false,
+    this.customLists = const [],
   });
 
   final String service;
@@ -24,8 +25,10 @@ class TrackerServiceState {
   final DateTime? endDate;
   final String notes;
   final bool isHidden;
+  final List<String> customLists;
 
   factory TrackerServiceState.fromJson(Map<String, dynamic> json) {
+    final rawLists = json['customLists'];
     return TrackerServiceState(
       service: json['service'] as String? ?? 'Local',
       status: ReadingStatus.fromKey(json['status'] as String?),
@@ -36,6 +39,13 @@ class TrackerServiceState {
       endDate: DateTime.tryParse(json['endDate'] as String? ?? ''),
       notes: json['notes'] as String? ?? '',
       isHidden: json['isHidden'] as bool? ?? false,
+      customLists: rawLists is List
+          ? rawLists
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toSet()
+              .toList()
+          : const [],
     );
   }
 
@@ -50,6 +60,7 @@ class TrackerServiceState {
       'endDate': endDate?.toIso8601String(),
       'notes': notes,
       'isHidden': isHidden,
+      if (customLists.isNotEmpty) 'customLists': customLists,
     };
   }
 
@@ -65,6 +76,7 @@ class TrackerServiceState {
     bool clearEndDate = false,
     String? notes,
     bool? isHidden,
+    List<String>? customLists,
   }) {
     return TrackerServiceState(
       service: service,
@@ -76,6 +88,7 @@ class TrackerServiceState {
       endDate: clearEndDate ? null : (endDate ?? this.endDate),
       notes: notes ?? this.notes,
       isHidden: isHidden ?? this.isHidden,
+      customLists: customLists ?? this.customLists,
     );
   }
 }
@@ -98,6 +111,7 @@ class TrackedEntry {
     this.isHidden = false,
     this.sourceExtensionId,
     this.sourcePinned = false,
+    this.anilistTrackingEnabled = false,
     this.trackerStates = const {},
     this.readChapterKeys = const {},
     this.unreadChapterKeys = const {},
@@ -146,6 +160,9 @@ class TrackedEntry {
   /// manual search match from it), so Auto mode must never override or fail
   /// over to another source.
   final bool sourcePinned;
+  /// Whether this title explicitly syncs reading updates to AniList.
+  /// Local tracking is always active on-device regardless of this flag.
+  final bool anilistTrackingEnabled;
   final Map<String, TrackerServiceState> trackerStates;
   final Set<String> readChapterKeys;
   final Set<String> unreadChapterKeys;
@@ -275,6 +292,9 @@ class TrackedEntry {
       isHidden: json['isHidden'] as bool? ?? false,
       sourceExtensionId: json['sourceExtensionId'] as String?,
       sourcePinned: json['sourcePinned'] as bool? ?? false,
+      anilistTrackingEnabled: json.containsKey('anilistTrackingEnabled')
+          ? (json['anilistTrackingEnabled'] as bool? ?? false)
+          : trackers.containsKey('AniList'),
       trackerStates: trackers,
       readChapterKeys: stringSet(json['readChapterKeys']),
       unreadChapterKeys: stringSet(json['unreadChapterKeys']),
@@ -323,6 +343,7 @@ class TrackedEntry {
       'isHidden': isHidden,
       'sourceExtensionId': sourceExtensionId,
       if (sourcePinned) 'sourcePinned': true,
+      'anilistTrackingEnabled': anilistTrackingEnabled,
       'trackerStates': {
         for (final entry in trackerStates.entries)
           entry.key: entry.value.toJson(),
@@ -378,6 +399,7 @@ class TrackedEntry {
     String? sourceExtensionId,
     bool clearSourceExtensionId = false,
     bool? sourcePinned,
+    bool? anilistTrackingEnabled,
     Map<String, TrackerServiceState>? trackerStates,
     Set<String>? readChapterKeys,
     Set<String>? unreadChapterKeys,
@@ -433,6 +455,8 @@ class TrackedEntry {
           ? null
           : (sourceExtensionId ?? this.sourceExtensionId),
       sourcePinned: sourcePinned ?? this.sourcePinned,
+      anilistTrackingEnabled:
+          anilistTrackingEnabled ?? this.anilistTrackingEnabled,
       trackerStates: trackerStates ?? this.trackerStates,
       readChapterKeys: readChapterKeys ?? this.readChapterKeys,
       unreadChapterKeys: unreadChapterKeys ?? this.unreadChapterKeys,

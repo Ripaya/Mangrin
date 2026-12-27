@@ -324,7 +324,10 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                           ),
                         )
                       : Text(
-                          record?.inStack == true ? 'Save & Sync' : 'Save Extras',
+                          (record?.anilistTrackingEnabled == true &&
+                                  _menu.anilistAuth?.isLoggedIn == true)
+                              ? 'Save & Sync'
+                              : 'Save Extras',
                           style: const TextStyle(fontWeight: FontWeight.w800),
                         ),
                 ),

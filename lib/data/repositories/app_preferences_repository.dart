@@ -39,13 +39,8 @@ class AppPreferencesRepository extends ChangeNotifier {
 
   bool _usePasswordToUnlock = false;
   bool _useBiometricsToUnlock = false;
-  List<String> _syncPriority = const ['Local', 'AniList'];
   Set<String> _seenStoryKeys = {};
   int _gridColumns = 3;
-  TrackingMode _trackingMode = TrackingMode.global;
-  GlobalUpdateStrategy _globalStrategy = GlobalUpdateStrategy.autoHighest;
-  String _priorityTrackingSource = 'Local';
-  Set<String> _specificExceptions = {};
   String _readerDefaultMode = 'webtoonVertical';
   String _readerDefaultFit = 'fitWidth';
   bool _readerKeepScreenOn = true;
@@ -70,6 +65,17 @@ class AppPreferencesRepository extends ChangeNotifier {
   DateTime? _lastChapterCheckAt;
   String? _lastChapterCheckError;
   int _lastChapterCheckNewChapters = 0;
+
+  // App & Mahomi update preferences and Drive metadata cache.
+  bool _autoUpdatesEnabled = true;
+  String? _ignoredAppVersionKey;
+  String? _ignoredMahomiVersionKey;
+  DateTime? _lastUpdateCheckAt;
+  String? _lastDriveApkModifiedAt;
+  int? _lastDriveApkSizeBytes;
+  String? _lastDriveApkVersionKey;
+  String? _lastDriveApkVersionName;
+  int? _lastDriveApkVersionCode;
 
   static const Set<String> allowedChapterNotificationStatuses = {
     'reading',
@@ -121,12 +127,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get usePasswordToUnlock => _usePasswordToUnlock;
   bool get useBiometricsToUnlock => _useBiometricsToUnlock;
   bool get isLockEnabled => _usePasswordToUnlock || _useBiometricsToUnlock;
-  List<String> get syncPriority => List.unmodifiable(_syncPriority);
   int get gridColumns => _gridColumns;
-  TrackingMode get trackingMode => _trackingMode;
-  GlobalUpdateStrategy get globalStrategy => _globalStrategy;
-  String get priorityTrackingSource => _priorityTrackingSource;
-  Set<String> get specificExceptions => Set.unmodifiable(_specificExceptions);
   String get readerDefaultMode => _readerDefaultMode;
   String get readerDefaultFit => _readerDefaultFit;
   bool get readerKeepScreenOn => _readerKeepScreenOn;
@@ -156,6 +157,16 @@ class AppPreferencesRepository extends ChangeNotifier {
   DateTime? get lastChapterCheckAt => _lastChapterCheckAt;
   String? get lastChapterCheckError => _lastChapterCheckError;
   int get lastChapterCheckNewChapters => _lastChapterCheckNewChapters;
+
+  bool get autoUpdatesEnabled => _autoUpdatesEnabled;
+  String? get ignoredAppVersionKey => _ignoredAppVersionKey;
+  String? get ignoredMahomiVersionKey => _ignoredMahomiVersionKey;
+  DateTime? get lastUpdateCheckAt => _lastUpdateCheckAt;
+  String? get lastDriveApkModifiedAt => _lastDriveApkModifiedAt;
+  int? get lastDriveApkSizeBytes => _lastDriveApkSizeBytes;
+  String? get lastDriveApkVersionKey => _lastDriveApkVersionKey;
+  String? get lastDriveApkVersionName => _lastDriveApkVersionName;
+  int? get lastDriveApkVersionCode => _lastDriveApkVersionCode;
 
   MahomiSourceMode get mahomiSourceMode => _mahomiSourceMode;
   Map<String, String> get mahomiManualSources =>
@@ -470,6 +481,78 @@ class AppPreferencesRepository extends ChangeNotifier {
     await _persistSettings();
   }
 
+  Future<void> setAutoUpdatesEnabled(bool value) async {
+    if (_autoUpdatesEnabled == value) return;
+    _autoUpdatesEnabled = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setIgnoredAppVersionKey(String? key) async {
+    final cleaned = key?.trim();
+    final next = (cleaned == null || cleaned.isEmpty) ? null : cleaned;
+    if (_ignoredAppVersionKey == next) return;
+    _ignoredAppVersionKey = next;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setIgnoredMahomiVersionKey(String? key) async {
+    final cleaned = key?.trim();
+    final next = (cleaned == null || cleaned.isEmpty) ? null : cleaned;
+    if (_ignoredMahomiVersionKey == next) return;
+    _ignoredMahomiVersionKey = next;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> recordUpdateCheck(DateTime checkedAt) async {
+    if (_lastUpdateCheckAt == checkedAt) return;
+    _lastUpdateCheckAt = checkedAt;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> recordDriveApkMetadata({
+    String? modifiedAtIso,
+    int? sizeBytes,
+    String? versionKey,
+    String? versionName,
+    int? versionCode,
+  }) async {
+    var changed = false;
+    final cleanMod = modifiedAtIso?.trim();
+    final nextMod = (cleanMod == null || cleanMod.isEmpty) ? null : cleanMod;
+    if (_lastDriveApkModifiedAt != nextMod) {
+      _lastDriveApkModifiedAt = nextMod;
+      changed = true;
+    }
+    if (_lastDriveApkSizeBytes != sizeBytes) {
+      _lastDriveApkSizeBytes = sizeBytes;
+      changed = true;
+    }
+    final cleanKey = versionKey?.trim();
+    final nextKey = (cleanKey == null || cleanKey.isEmpty) ? null : cleanKey;
+    if (_lastDriveApkVersionKey != nextKey) {
+      _lastDriveApkVersionKey = nextKey;
+      changed = true;
+    }
+    final cleanName = versionName?.trim();
+    final nextName =
+        (cleanName == null || cleanName.isEmpty) ? null : cleanName;
+    if (_lastDriveApkVersionName != nextName) {
+      _lastDriveApkVersionName = nextName;
+      changed = true;
+    }
+    if (_lastDriveApkVersionCode != versionCode) {
+      _lastDriveApkVersionCode = versionCode;
+      changed = true;
+    }
+    if (!changed) return;
+    notifyListeners();
+    await _persistSettings();
+  }
+
   Future<void> setMahomiEnabled(bool value) async {
     if (_mahomiEnabled == value) return;
     _mahomiEnabled = value;
@@ -489,50 +572,6 @@ class AppPreferencesRepository extends ChangeNotifier {
     final clamped = cols.clamp(2, 4);
     if (_gridColumns == clamped) return;
     _gridColumns = clamped;
-    notifyListeners();
-    await _persistSettings();
-  }
-
-  Future<void> setTrackingMode(TrackingMode mode) async {
-    _trackingMode = mode;
-    if (mode == TrackingMode.global) {
-      _specificExceptions = {};
-    }
-    notifyListeners();
-    await _persistSettings();
-  }
-
-  Future<void> setGlobalStrategy(GlobalUpdateStrategy strategy) async {
-    _globalStrategy = strategy;
-    notifyListeners();
-    await _persistSettings();
-  }
-
-  Future<void> setPriorityTrackingSource(String source) async {
-    _priorityTrackingSource = source;
-    notifyListeners();
-    await _persistSettings();
-  }
-
-  /// Toggles an exception service in Specific Tracking.
-  /// If all [availableServices] end up in exceptions, automatically shifts to
-  /// Global Tracking and clears the exceptions list.
-  Future<void> toggleSpecificException(
-    String service, {
-    required List<String> availableServices,
-  }) async {
-    final next = Set<String>.from(_specificExceptions);
-    if (!next.add(service)) {
-      next.remove(service);
-    }
-    final allExcepted = availableServices.isNotEmpty &&
-        availableServices.every(next.contains);
-    if (allExcepted) {
-      _trackingMode = TrackingMode.global;
-      _specificExceptions = {};
-    } else {
-      _specificExceptions = next;
-    }
     notifyListeners();
     await _persistSettings();
   }
@@ -588,13 +627,6 @@ class AppPreferencesRepository extends ChangeNotifier {
       AppConstants.seenStoriesStorageKey,
       _seenStoryKeys.toList(),
     );
-    notifyListeners();
-  }
-
-  Future<void> setSyncPriority(List<String> priority) async {
-    if (priority.isEmpty) return;
-    _syncPriority = List.unmodifiable(priority);
-    await _persistSettings();
     notifyListeners();
   }
 

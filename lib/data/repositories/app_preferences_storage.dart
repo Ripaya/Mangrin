@@ -94,13 +94,8 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _personalizationEnabled = true;
     _usePasswordToUnlock = false;
     _useBiometricsToUnlock = false;
-    _syncPriority = const ['Local', 'AniList'];
     _seenStoryKeys = {};
     _gridColumns = 3;
-    _trackingMode = TrackingMode.global;
-    _globalStrategy = GlobalUpdateStrategy.autoHighest;
-    _priorityTrackingSource = 'Local';
-    _specificExceptions = {};
     _readerDefaultMode = 'webtoonVertical';
     _readerDefaultFit = 'fitWidth';
     _readerKeepScreenOn = true;
@@ -119,6 +114,15 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _lastChapterCheckAt = null;
     _lastChapterCheckError = null;
     _lastChapterCheckNewChapters = 0;
+    _autoUpdatesEnabled = true;
+    _ignoredAppVersionKey = null;
+    _ignoredMahomiVersionKey = null;
+    _lastUpdateCheckAt = null;
+    _lastDriveApkModifiedAt = null;
+    _lastDriveApkSizeBytes = null;
+    _lastDriveApkVersionKey = null;
+    _lastDriveApkVersionName = null;
+    _lastDriveApkVersionCode = null;
     _mahomiSourceMode = MahomiSourceMode.auto;
     _mahomiManualSources = {};
     _defaultChapterLanguage = 'system';
@@ -191,12 +195,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       'personalizationEnabled': _personalizationEnabled,
       'usePasswordToUnlock': _usePasswordToUnlock,
       'useBiometricsToUnlock': _useBiometricsToUnlock,
-      'syncPriority': _syncPriority,
       'gridColumns': _gridColumns,
-      'trackingMode': _trackingMode.name,
-      'globalStrategy': _globalStrategy.name,
-      'priorityTrackingSource': _priorityTrackingSource,
-      'specificExceptions': _specificExceptions.toList(),
       'readerDefaultMode': _readerDefaultMode,
       'readerDefaultFit': _readerDefaultFit,
       'readerKeepScreenOn': _readerKeepScreenOn,
@@ -239,6 +238,15 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       'lastChapterCheckAt': _lastChapterCheckAt?.toIso8601String(),
       'lastChapterCheckError': _lastChapterCheckError,
       'lastChapterCheckNewChapters': _lastChapterCheckNewChapters,
+      'autoUpdatesEnabled': _autoUpdatesEnabled,
+      'ignoredAppVersionKey': _ignoredAppVersionKey,
+      'ignoredMahomiVersionKey': _ignoredMahomiVersionKey,
+      'lastUpdateCheckAt': _lastUpdateCheckAt?.toIso8601String(),
+      'lastDriveApkModifiedAt': _lastDriveApkModifiedAt,
+      'lastDriveApkSizeBytes': _lastDriveApkSizeBytes,
+      'lastDriveApkVersionKey': _lastDriveApkVersionKey,
+      'lastDriveApkVersionName': _lastDriveApkVersionName,
+      'lastDriveApkVersionCode': _lastDriveApkVersionCode,
     };
   }
 
@@ -258,22 +266,6 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _useBiometricsToUnlock = _usePasswordToUnlock &&
         (boolean(json['useBiometricsToUnlock']) ?? false);
     _gridColumns = (integer(json['gridColumns']) ?? 3).clamp(2, 4);
-    _trackingMode = TrackingMode.fromKey(str(json['trackingMode']));
-    _globalStrategy =
-        GlobalUpdateStrategy.fromKey(str(json['globalStrategy']));
-    const knownServices = {'Local', 'AniList'};
-    final rawPrioritySource = str(json['priorityTrackingSource']);
-    _priorityTrackingSource =
-        knownServices.contains(rawPrioritySource) ? rawPrioritySource! : 'Local';
-    final rawExceptions = json['specificExceptions'];
-    if (rawExceptions is List) {
-      _specificExceptions = rawExceptions
-          .map((e) => e.toString())
-          .where(knownServices.contains)
-          .toSet();
-    } else {
-      _specificExceptions = {};
-    }
     const readerModes = {
       'webtoonVertical',
       'continuousVerticalGaps',
@@ -370,6 +362,26 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
         (rawCheckError == null || rawCheckError.isEmpty) ? null : rawCheckError;
     final rawNewChapters = integer(json['lastChapterCheckNewChapters']) ?? 0;
     _lastChapterCheckNewChapters = rawNewChapters < 0 ? 0 : rawNewChapters;
+    _autoUpdatesEnabled = boolean(json['autoUpdatesEnabled']) ?? true;
+    final rawIgnoredApp = str(json['ignoredAppVersionKey'])?.trim();
+    _ignoredAppVersionKey =
+        (rawIgnoredApp == null || rawIgnoredApp.isEmpty) ? null : rawIgnoredApp;
+    final rawIgnoredMahomi = str(json['ignoredMahomiVersionKey'])?.trim();
+    _ignoredMahomiVersionKey =
+        (rawIgnoredMahomi == null || rawIgnoredMahomi.isEmpty)
+            ? null
+            : rawIgnoredMahomi;
+    _lastUpdateCheckAt = DateTime.tryParse(str(json['lastUpdateCheckAt']) ?? '');
+    final rawMod = str(json['lastDriveApkModifiedAt'])?.trim();
+    _lastDriveApkModifiedAt = (rawMod == null || rawMod.isEmpty) ? null : rawMod;
+    _lastDriveApkSizeBytes = integer(json['lastDriveApkSizeBytes']);
+    final rawApkKey = str(json['lastDriveApkVersionKey'])?.trim();
+    _lastDriveApkVersionKey =
+        (rawApkKey == null || rawApkKey.isEmpty) ? null : rawApkKey;
+    final rawApkName = str(json['lastDriveApkVersionName'])?.trim();
+    _lastDriveApkVersionName =
+        (rawApkName == null || rawApkName.isEmpty) ? null : rawApkName;
+    _lastDriveApkVersionCode = integer(json['lastDriveApkVersionCode']);
     _downloadWifiOnly = boolean(json['downloadWifiOnly']) ?? false;
     _saveAsCbz = boolean(json['saveAsCbz']) ?? true;
     _downloadAheadCount = (integer(json['downloadAheadCount']) ?? 0).clamp(0, 5);
@@ -396,19 +408,6 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       );
     }
     _syncOnManualMarkRead = boolean(json['syncOnManualMarkRead']) ?? true;
-    final rawPriority = json['syncPriority'];
-    if (rawPriority is List) {
-      final normalized = <String>[];
-      for (final item in rawPriority) {
-        final service = item.toString();
-        if (knownServices.contains(service) && !normalized.contains(service)) {
-          normalized.add(service);
-        }
-      }
-      if (normalized.isNotEmpty) {
-        _syncPriority = normalized;
-      }
-    }
   }
 
   ThemeMode _parseThemeMode(String? raw) {

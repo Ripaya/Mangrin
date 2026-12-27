@@ -328,11 +328,15 @@ class _ExpandingCapsuleMenuOverlayState
               ? MahomiService.shared.sourceDisplayName(rawSourceId)
               : 'Auto · ${MahomiService.shared.sourceDisplayName(rawSourceId)}')
         : 'Auto';
-    final trackingSubtitle = inStack
-        ? (record!.chaptersRead > 0
-              ? '${record.status.label} · Ch ${formatChapterNumber(record.chaptersRead)}'
-              : record.status.label)
-        : 'Not in Stack';
+    final trackingSubtitle = [
+      if (inStack)
+        record!.chaptersRead > 0
+            ? '${record.status.label} · Ch ${formatChapterNumber(record.chaptersRead)}'
+            : record.status.label
+      else
+        'Not in Stack',
+      if (record?.anilistTrackingEnabled == true) 'AniList',
+    ].join(' · ');
     final offlineCount = countOfflineChapters(
       record?.downloadedChapterKeys ?? const {},
     );
@@ -369,7 +373,8 @@ class _ExpandingCapsuleMenuOverlayState
     final extrasCount = record?.customTags.length ?? 0;
     final extrasSubtitle = [
       if (record != null && record.rereads > 0) '${record.rereads} re-reads',
-      if (extrasCount > 0) '$extrasCount lists',
+      if (extrasCount > 0)
+        '$extrasCount ${extrasCount == 1 ? 'category' : 'categories'}',
       if (record?.notes.trim().isNotEmpty == true) 'Notes',
     ].join(' · ');
 
@@ -402,7 +407,9 @@ class _ExpandingCapsuleMenuOverlayState
       _CapsuleEntrySpec(
         icon: Icons.tune_rounded,
         label: 'Extras',
-        subtitle: extrasSubtitle.isNotEmpty ? extrasSubtitle : 'Notes · Lists',
+        subtitle: extrasSubtitle.isNotEmpty
+            ? extrasSubtitle
+            : 'Notes · Categories',
         accent: colors.onBackground,
         accentTint: colors.surfaceControl,
         open: ContentExtrasSheet.show,
@@ -455,9 +462,7 @@ class _ExpandingSectionCapsule extends StatelessWidget {
       color: capsuleBg,
       elevation: 8,
       shadowColor: Colors.black.withValues(alpha: 0.34),
-      shape: StadiumBorder(
-        side: BorderSide(color: colors.borderSubtle, width: 1.0),
-      ),
+      shape: const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,

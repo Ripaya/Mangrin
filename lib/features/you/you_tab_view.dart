@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +9,8 @@ import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
+import '../shell/widgets/mangrin_glass.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
 import '../shell/widgets/mangrin_motion.dart';
@@ -69,6 +69,7 @@ class _YouTabViewState extends State<YouTabView> {
 
   void _openPfpOptions() {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasPfp = widget.prefs.pfpBytes != null;
 
     showModalBottomSheet<void>(
@@ -77,76 +78,80 @@ class _YouTabViewState extends State<YouTabView> {
       backgroundColor: Colors.transparent,
       builder: (context) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Material(
-              color: colors.background.withValues(alpha: 0.92),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(28),
-                side: BorderSide(
-                  color: colors.tertiary.withValues(alpha: 0.28),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ListTile(
-                      leading: Icon(Icons.photo_library_rounded,
-                          color: colors.primary),
-                      title: Text(
-                        'Change Photo',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: colors.onBackground,
-                        ),
-                      ),
-                      onTap: () async {
-                        Navigator.of(context).pop();
-                        try {
-                          final picked = await ImagePicker().pickImage(
-                            source: ImageSource.gallery,
-                            maxWidth: 512,
-                            maxHeight: 512,
-                            imageQuality: 85,
-                          );
-                          if (picked == null) return;
-                          final bytes = await picked.readAsBytes();
-                          await widget.prefs.setProfilePicture(bytes);
-                        } catch (_) {
-                          if (!mounted) return;
-                          showMangrinSnackBar(
-                            this.context,
-                            'Could not load selected photo',
-                            isError: true,
-                          );
-                        }
-                      },
-                    ),
-                    if (hasPfp)
-                      ListTile(
-                        leading: Icon(Icons.delete_outline_rounded,
-                            color: colors.primary),
-                        title: Text(
-                          'Remove Photo',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: colors.primary,
-                          ),
-                        ),
-                        onTap: () async {
-                          Navigator.of(context).pop();
-                          await widget.prefs.setProfilePicture(null);
-                        },
-                      ),
-                  ],
-                ),
-              ),
+        child: MangrinGlassSurface(
+          borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+          blurSigma: 12,
+          tintColor: isDark ? colors.surfaceElevated : colors.background,
+          tintOpacity: isDark ? 0.84 : 0.88,
+          rimWidth: 0.0,
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          shadows: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+              blurRadius: 28,
+              offset: const Offset(0, 10),
             ),
+          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const MangrinSheetHandle(),
+              const SizedBox(height: 8),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                leading: Icon(Icons.photo_library_rounded,
+                    color: colors.primary),
+                title: Text(
+                  'Change Photo',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: colors.onBackground,
+                  ),
+                ),
+                onTap: () async {
+                  Navigator.of(context).pop();
+                  try {
+                    final picked = await ImagePicker().pickImage(
+                      source: ImageSource.gallery,
+                      maxWidth: 512,
+                      maxHeight: 512,
+                      imageQuality: 85,
+                    );
+                    if (picked == null) return;
+                    final bytes = await picked.readAsBytes();
+                    await widget.prefs.setProfilePicture(bytes);
+                  } catch (_) {
+                    if (!mounted) return;
+                    showMangrinSnackBar(
+                      this.context,
+                      'Could not load selected photo',
+                      isError: true,
+                    );
+                  }
+                },
+              ),
+              if (hasPfp)
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  leading: Icon(Icons.delete_outline_rounded,
+                      color: colors.primary),
+                  title: Text(
+                    'Remove Photo',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: colors.primary,
+                    ),
+                  ),
+                  onTap: () async {
+                    Navigator.of(context).pop();
+                    await widget.prefs.setProfilePicture(null);
+                  },
+                ),
+            ],
           ),
         ),
       ),
@@ -185,7 +190,7 @@ class _YouTabViewState extends State<YouTabView> {
           authenticator: widget.authenticator,
           anilistAuth: _anilistAuth,
         );
-    void openAbout() => AboutScreen.open(context);
+    void openAbout() => AboutScreen.open(context, prefs: widget.prefs);
 
     return [
       _YouSearchItem(
@@ -198,12 +203,6 @@ class _YouTabViewState extends State<YouTabView> {
         title: 'AniList Account & Sync',
         section: 'Accounts',
         icon: Icons.auto_awesome_rounded,
-        onTap: openAccounts,
-      ),
-      _YouSearchItem(
-        title: 'Conflict Priority (Local > AniList)',
-        section: 'Accounts',
-        icon: Icons.low_priority_rounded,
         onTap: openAccounts,
       ),
       _YouSearchItem(
@@ -320,9 +319,9 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openAbout,
       ),
       _YouSearchItem(
-        title: 'Changelog',
+        title: 'Updates',
         section: 'About',
-        icon: Icons.info_outline_rounded,
+        icon: Icons.system_update_alt_rounded,
         onTap: openAbout,
       ),
       _YouSearchItem(
@@ -555,7 +554,10 @@ class _YouTabViewState extends State<YouTabView> {
                             icon: Icons.info_outline_rounded,
                             title: 'About',
                             enabled: true,
-                            onTap: () => AboutScreen.open(context),
+                            onTap: () => AboutScreen.open(
+                              context,
+                              prefs: widget.prefs,
+                            ),
                           ),
                         ],
                 ),
@@ -585,13 +587,23 @@ class _ReadingStatsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     Widget cell(String label, int value, {Color? accent}) {
       return Expanded(
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
           decoration: BoxDecoration(
-            color: colors.surfaceElevated,
+            color: colors.surfaceElevated.withValues(
+              alpha: isDark ? 0.90 : 0.92,
+            ),
             borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.045),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
           ),
           child: Column(
             children: [
@@ -672,56 +684,71 @@ class _YouMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return MangrinPressScale(
       enabled: enabled,
       pressedScale: 0.975,
       child: Opacity(
       opacity: enabled ? 1.0 : 0.45,
-      child: Material(
-        color: colors.surfaceElevated,
-        borderRadius: BorderRadius.circular(24),
-        child: InkWell(
-          onTap: enabled ? onTap : null,
-          borderRadius: BorderRadius.circular(24),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 22,
-                  color: enabled ? colors.primary : colors.tertiary,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w800,
-                      color: colors.onBackground,
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
+        blurSigma: 0,
+        tintColor: colors.surfaceElevated,
+        tintOpacity: isDark ? 0.90 : 0.92,
+        rimWidth: 0.0,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 22,
+                    color: enabled ? colors.primary : colors.tertiary,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: colors.onBackground,
+                      ),
                     ),
                   ),
-                ),
-                if (trailingLabel != null) ...[
-                  Text(
-                    trailingLabel!,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: colors.mutedInk,
+                  if (trailingLabel != null) ...[
+                    Text(
+                      trailingLabel!,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: colors.mutedInk,
+                      ),
                     ),
+                    const SizedBox(width: 6),
+                  ],
+                  Icon(
+                    enabled
+                        ? Icons.chevron_right_rounded
+                        : Icons.lock_outline_rounded,
+                    size: 20,
+                    color: colors.mutedInk,
                   ),
-                  const SizedBox(width: 6),
                 ],
-                Icon(
-                  enabled
-                      ? Icons.chevron_right_rounded
-                      : Icons.lock_outline_rounded,
-                  size: 20,
-                  color: colors.mutedInk,
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -753,60 +780,62 @@ class _EditNameDialogState extends State<_EditNameDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Dialog(
       backgroundColor: Colors.transparent,
-      child: ClipRRect(
+      child: MangrinGlassSurface(
         borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: colors.background.withValues(alpha: 0.94),
-              borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-              border: Border.all(color: colors.borderSubtle),
+        blurSigma: 12,
+        tintColor: isDark ? colors.surfaceElevated : colors.background,
+        tintOpacity: isDark ? 0.84 : 0.88,
+        rimWidth: 0.0,
+        padding: const EdgeInsets.all(20),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Name',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: colors.onBackground,
+              ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              onSubmitted: (v) => Navigator.of(context).pop(v),
+              decoration: const InputDecoration(hintText: 'Name'),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Text(
-                  'Name',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: colors.onBackground,
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(
+                    'Cancel',
+                    style: TextStyle(color: colors.mutedInk),
                   ),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _controller,
-                  autofocus: true,
-                  onSubmitted: (v) => Navigator.of(context).pop(v),
-                  decoration: const InputDecoration(hintText: 'Name'),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text(
-                        'Cancel',
-                        style: TextStyle(color: colors.mutedInk),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () =>
-                          Navigator.of(context).pop(_controller.text),
-                      child: const Text('Save'),
-                    ),
-                  ],
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () =>
+                      Navigator.of(context).pop(_controller.text),
+                  child: const Text('Save'),
                 ),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );

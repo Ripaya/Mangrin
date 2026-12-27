@@ -56,10 +56,9 @@ class AniListAuthService extends ChangeNotifier {
   // Service-specific settings
   String _scoreFormat = 'POINT_10_DECIMAL';
   String _titleLanguage = 'ROMAJI';
-  bool _autoUpdateProgress = true;
-  bool _autoMarkCompleted = true;
   ReadingStatus _defaultStatus = ReadingStatus.reading;
   bool _displayAdultContent = false;
+  List<String> _mangaCustomLists = const [];
   bool _busy = false;
   String? _lastError;
 
@@ -78,10 +77,9 @@ class AniListAuthService extends ChangeNotifier {
 
   String get scoreFormat => _scoreFormat;
   String get titleLanguage => _titleLanguage;
-  bool get autoUpdateProgress => _autoUpdateProgress;
-  bool get autoMarkCompleted => _autoMarkCompleted;
   ReadingStatus get defaultStatus => _defaultStatus;
   bool get displayAdultContent => _displayAdultContent;
+  List<String> get mangaCustomLists => List.unmodifiable(_mangaCustomLists);
   bool get busy => _busy;
   String? get lastError => _lastError;
 
@@ -309,6 +307,9 @@ class AniListAuthService extends ChangeNotifier {
           }
           mediaListOptions {
             scoreFormat
+            mangaList {
+              customLists
+            }
           }
         }
       }
@@ -366,6 +367,17 @@ class AniListAuthService extends ChangeNotifier {
     final listOpts = viewer['mediaListOptions'];
     if (listOpts is Map) {
       _scoreFormat = (listOpts['scoreFormat'] as String?) ?? _scoreFormat;
+      final mangaList = listOpts['mangaList'];
+      if (mangaList is Map && mangaList['customLists'] is List) {
+        final fetched = <String>[];
+        for (final rawName in mangaList['customLists'] as List) {
+          final name = rawName?.toString().trim() ?? '';
+          if (name.isNotEmpty && !fetched.contains(name)) {
+            fetched.add(name);
+          }
+        }
+        _mangaCustomLists = fetched;
+      }
     }
 
     _lastError = null;
@@ -373,7 +385,9 @@ class AniListAuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Imports the logged-in user's AniList manga lists into Mangrin's Stack.
+  /// Imports the logged-in user's AniList manga lists and custom lists into
+  /// Mangrin's Stack. Status lists set `status`, while AniList custom lists are
+  /// stored as both Stack categories and `trackerStates['AniList'].customLists`.
   Future<int> importListsToStack(LibraryRepository library) async {
     if (!isLoggedIn) return 0;
     if (_viewerId == null) {
@@ -385,6 +399,7 @@ class AniListAuthService extends ChangeNotifier {
         MediaListCollection(userId: \$userId, type: MANGA) {
           lists {
             name
+            isCustomList
             entries {
               status
               score(format: POINT_10_DECIMAL)
@@ -392,6 +407,7 @@ class AniListAuthService extends ChangeNotifier {
               repeat
               notes
               hiddenFromStatusLists
+              customLists
               startedAt { year month day }
               completedAt { year month day }
               media {
@@ -453,11 +469,29 @@ class AniListAuthService extends ChangeNotifier {
     final lists =
         (collection is Map ? collection['lists'] : null) as List<dynamic>? ??
         const [];
-    var imported = 0;
-    final batch = <TrackedEntry>[];
-    final now = DateTime.now();
+
+    // Deduplicate across status lists + custom lists by media ID so custom
+    // list membership accumulates cleanly instead of overwriting entries.
+    final aggregated = <String, ({
+      MediaItem media,
+      ReadingStatus status,
+      double progress,
+      double? rating,
+      int repeat,
+      DateTime? startDate,
+      DateTime? endDate,
+      String notes,
+      bool hidden,
+      Set<String> customLists,
+    })>{};
+    final discoveredCustomLists = <String>{..._mangaCustomLists};
 
     for (final rawList in lists.whereType<Map>()) {
+      final listName = (rawList['name']?.toString() ?? '').trim();
+      final isCustomList = rawList['isCustomList'] == true;
+      if (isCustomList && listName.isNotEmpty) {
+        discoveredCustomLists.add(listName);
+      }
       final entries = (rawList['entries'] as List<dynamic>?) ?? const [];
       for (final rawEntry in entries.whereType<Map>()) {
         final rawMedia = rawEntry['media'];
@@ -465,6 +499,13 @@ class AniListAuthService extends ChangeNotifier {
         final mediaMap = Map<String, dynamic>.from(rawMedia);
         final entryMap = Map<String, dynamic>.from(rawEntry);
         final media = MediaItem.fromAniListJson(mediaMap);
+        final entryCustom = _parseCustomLists(
+          entryMap['customLists'],
+          knownCollector: discoveredCustomLists,
+        );
+        if (isCustomList && listName.isNotEmpty) {
+          entryCustom.add(listName);
+        }
         final rawStatus = entryMap['status'] as String?;
         final status = _mapAniListStatus(rawStatus);
         final progress = ((entryMap['progress'] as num?)?.toDouble() ?? 0);
@@ -479,87 +520,151 @@ class AniListAuthService extends ChangeNotifier {
         final endDate = _parseFuzzyDate(entryMap['completedAt']);
         final rating = score != null && score > 0 ? score : null;
 
-        final aniState = TrackerServiceState(
-          service: 'AniList',
-          status: status,
-          chaptersRead: progress,
-          rating: rating,
-          rereads: repeat,
-          startDate: startDate,
-          endDate: endDate,
-          notes: notes,
-          isHidden: hidden,
-        );
-        final existing = library.stateFor(media.id);
-        if (existing != null && existing.inStack) {
-          // Importing AniList state must never clobber local progress/fields,
-          // while backfilling missing reading dates (or replacing a later
-          // auto-generated start date with AniList's real earlier start date).
-          final mergedStart =
-              (startDate != null &&
-                  (existing.startDate == null ||
-                      startDate.isBefore(existing.startDate!)))
-              ? startDate
-              : existing.startDate;
-          final mergedEnd = existing.endDate ?? endDate;
-          batch.add(
-            existing.copyWith(
-              startDate: mergedStart,
-              endDate: mergedEnd,
-              trackerStates: {...existing.trackerStates, 'AniList': aniState},
-            ),
-          );
-        } else if (existing != null) {
-          batch.add(
-            existing.copyWith(
-              media: media,
-              inStack: true,
-              status: status,
-              chaptersRead: progress,
-              chapterReadWatermark: progress,
-              rating: rating,
-              clearRating: rating == null,
-              rereads: repeat,
-              startDate: startDate,
-              clearStartDate: startDate == null,
-              endDate: endDate,
-              clearEndDate: endDate == null,
-              notes: notes,
-              isHidden: hidden,
-              addedAt: existing.addedAt ?? now,
-              trackerStates: {...existing.trackerStates, 'AniList': aniState},
-            ),
+        final prev = aggregated[media.id];
+        if (prev == null) {
+          aggregated[media.id] = (
+            media: media,
+            status: status,
+            progress: progress,
+            rating: rating,
+            repeat: repeat,
+            startDate: startDate,
+            endDate: endDate,
+            notes: notes,
+            hidden: hidden,
+            customLists: entryCustom,
           );
         } else {
-          batch.add(
-            TrackedEntry(
-              media: media,
-              status: status,
-              chaptersRead: progress,
-              chapterReadWatermark: progress,
-              updatedAt: now,
-              addedAt: now,
-              inStack: true,
-              rating: rating,
-              rereads: repeat,
-              startDate: startDate,
-              endDate: endDate,
-              notes: notes,
-              isHidden: hidden,
-              trackerStates: {'AniList': aniState},
-            ),
+          final mergedLists = {...prev.customLists, ...entryCustom};
+          aggregated[media.id] = (
+            media: prev.media,
+            status: isCustomList ? prev.status : status,
+            progress: progress > prev.progress ? progress : prev.progress,
+            rating: prev.rating ?? rating,
+            repeat: repeat > prev.repeat ? repeat : prev.repeat,
+            startDate: prev.startDate ?? startDate,
+            endDate: prev.endDate ?? endDate,
+            notes: prev.notes.isNotEmpty ? prev.notes : notes,
+            hidden: prev.hidden || hidden,
+            customLists: mergedLists,
           );
         }
-        imported++;
+      }
+    }
+
+    var listsChanged = false;
+    final nextKnown = discoveredCustomLists.toList()..sort();
+    if (nextKnown.length != _mangaCustomLists.length ||
+        !_mangaCustomLists.every(discoveredCustomLists.contains)) {
+      _mangaCustomLists = nextKnown;
+      listsChanged = true;
+    }
+
+    for (final listName in nextKnown) {
+      await library.addCustomCategory(listName);
+    }
+
+    final batch = <TrackedEntry>[];
+    final now = DateTime.now();
+    for (final item in aggregated.values) {
+      final sortedCustom = item.customLists.toList()..sort();
+      final aniState = TrackerServiceState(
+        service: 'AniList',
+        status: item.status,
+        chaptersRead: item.progress,
+        rating: item.rating,
+        rereads: item.repeat,
+        startDate: item.startDate,
+        endDate: item.endDate,
+        notes: item.notes,
+        isHidden: item.hidden,
+        customLists: sortedCustom,
+      );
+      final existing = library.stateFor(item.media.id);
+      if (existing != null && existing.inStack) {
+        // Importing AniList state must never clobber local progress/fields,
+        // while syncing custom list tags and backfilling missing reading dates.
+        final mergedStart =
+            (item.startDate != null &&
+                (existing.startDate == null ||
+                    item.startDate!.isBefore(existing.startDate!)))
+            ? item.startDate
+            : existing.startDate;
+        final mergedEnd = existing.endDate ?? item.endDate;
+        final mergedTags = <String>{
+          ...existing.customTags,
+          ...sortedCustom,
+        }.toList();
+        batch.add(
+          existing.copyWith(
+            startDate: mergedStart,
+            endDate: mergedEnd,
+            customTags: mergedTags,
+            anilistTrackingEnabled: true,
+            trackerStates: {...existing.trackerStates, 'AniList': aniState},
+          ),
+        );
+      } else if (existing != null) {
+        final mergedTags = <String>{
+          ...existing.customTags,
+          ...sortedCustom,
+        }.toList();
+        batch.add(
+          existing.copyWith(
+            media: item.media,
+            inStack: true,
+            status: item.status,
+            chaptersRead: item.progress,
+            chapterReadWatermark: item.progress,
+            rating: item.rating,
+            clearRating: item.rating == null,
+            rereads: item.repeat,
+            startDate: item.startDate,
+            clearStartDate: item.startDate == null,
+            endDate: item.endDate,
+            clearEndDate: item.endDate == null,
+            notes: item.notes,
+            isHidden: item.hidden,
+            customTags: mergedTags,
+            anilistTrackingEnabled: true,
+            addedAt: existing.addedAt ?? now,
+            trackerStates: {...existing.trackerStates, 'AniList': aniState},
+          ),
+        );
+      } else {
+        batch.add(
+          TrackedEntry(
+            media: item.media,
+            status: item.status,
+            chaptersRead: item.progress,
+            chapterReadWatermark: item.progress,
+            updatedAt: now,
+            addedAt: now,
+            inStack: true,
+            rating: item.rating,
+            rereads: item.repeat,
+            startDate: item.startDate,
+            endDate: item.endDate,
+            notes: item.notes,
+            isHidden: item.hidden,
+            customTags: sortedCustom,
+            anilistTrackingEnabled: true,
+            trackerStates: {'AniList': aniState},
+          ),
+        );
       }
     }
     if (batch.isNotEmpty) {
       await library.upsertBatch(batch);
     }
-    return imported;
+    if (listsChanged) {
+      await _persist();
+      notifyListeners();
+    }
+    return aggregated.length;
   }
 
-  /// Fetches a single tracked entry's state from AniList.
+  /// Fetches a single tracked entry's state (including custom lists) from AniList.
   Future<TrackerServiceState?> fetchMediaListEntry(int anilistMediaId) async {
     if (!isLoggedIn) return null;
     if (_viewerId == null) {
@@ -577,6 +682,7 @@ class AniListAuthService extends ChangeNotifier {
           repeat
           notes
           hiddenFromStatusLists
+          customLists
           startedAt { year month day }
           completedAt { year month day }
         }
@@ -627,6 +733,19 @@ class AniListAuthService extends ChangeNotifier {
     if (rawStatus?.toUpperCase() == 'REPEATING' && repeat <= 0) {
       repeat = 1;
     }
+    final discovered = <String>{..._mangaCustomLists};
+    final entryCustom = _parseCustomLists(
+      entry['customLists'],
+      knownCollector: discovered,
+    );
+    final nextKnown = discovered.toList()..sort();
+    if (nextKnown.length != _mangaCustomLists.length ||
+        !_mangaCustomLists.every(discovered.contains)) {
+      _mangaCustomLists = nextKnown;
+      await _persist();
+      notifyListeners();
+    }
+    final sortedCustom = entryCustom.toList()..sort();
     return TrackerServiceState(
       service: 'AniList',
       status: _mapAniListStatus(rawStatus),
@@ -637,11 +756,51 @@ class AniListAuthService extends ChangeNotifier {
       endDate: _parseFuzzyDate(entry['completedAt']),
       notes: (entry['notes'] as String?) ?? '',
       isHidden: (entry['hiddenFromStatusLists'] as bool?) ?? false,
+      customLists: sortedCustom,
     );
   }
 
-  /// Pushes reading progress, status, score, dates, re-reads, notes, and
-  /// hidden flag to AniList using `SaveMediaListEntry`.
+  /// Builds the exact GraphQL `variables` map sent by [saveMediaListEntry].
+  /// Exposed so the Tracking popup preview can display the literal payload.
+  Map<String, dynamic> buildSaveMediaListPayload({
+    required int anilistMediaId,
+    required ReadingStatus status,
+    required num progress,
+    double? score,
+    int repeat = 0,
+    DateTime? startedAt,
+    DateTime? completedAt,
+    String notes = '',
+    bool hiddenFromStatusLists = false,
+    List<String>? customLists,
+  }) {
+    final safeRepeat = repeat < 0 ? 0 : repeat;
+    final scoreRaw = _toScoreRaw(score);
+    final cleanedCustomLists = customLists
+        ?.map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ?..sort();
+    return <String, dynamic>{
+      'mediaId': anilistMediaId,
+      'status': _toAniListStatus(status, rereads: safeRepeat),
+      'progress': progress.isFinite ? progress.floor().clamp(0, 999999) : 0,
+      'repeat': safeRepeat,
+      'notes': notes,
+      'hiddenFromStatusLists': hiddenFromStatusLists,
+      'scoreRaw': ?scoreRaw,
+      if (startedAt != null) 'startedAt': _toFuzzyDate(startedAt),
+      if (completedAt != null) 'completedAt': _toFuzzyDate(completedAt),
+      'customLists': ?cleanedCustomLists,
+    };
+  }
+
+  /// Pushes reading progress, status, score, dates, re-reads, notes, hidden
+  /// flag, and optional [customLists] to AniList via `SaveMediaListEntry`.
+  ///
+  /// Passing `customLists: null` leaves existing custom list memberships on
+  /// AniList untouched.
   Future<bool> saveMediaListEntry({
     required int anilistMediaId,
     required ReadingStatus status,
@@ -652,12 +811,44 @@ class AniListAuthService extends ChangeNotifier {
     DateTime? completedAt,
     String notes = '',
     bool hiddenFromStatusLists = false,
+    List<String>? customLists,
   }) async {
     if (!isLoggedIn) {
       _lastError = 'Not signed in to AniList.';
       return false;
     }
-    const mutation = '''
+    final includeCustomLists = customLists != null;
+    final mutation = includeCustomLists
+        ? '''
+      mutation(
+        \$mediaId: Int,
+        \$status: MediaListStatus,
+        \$progress: Int,
+        \$scoreRaw: Int,
+        \$repeat: Int,
+        \$notes: String,
+        \$hiddenFromStatusLists: Boolean,
+        \$customLists: [String],
+        \$startedAt: FuzzyDateInput,
+        \$completedAt: FuzzyDateInput
+      ) {
+        SaveMediaListEntry(
+          mediaId: \$mediaId,
+          status: \$status,
+          progress: \$progress,
+          scoreRaw: \$scoreRaw,
+          repeat: \$repeat,
+          notes: \$notes,
+          hiddenFromStatusLists: \$hiddenFromStatusLists,
+          customLists: \$customLists,
+          startedAt: \$startedAt,
+          completedAt: \$completedAt
+        ) {
+          id
+        }
+      }
+    '''
+        : '''
       mutation(
         \$mediaId: Int,
         \$status: MediaListStatus,
@@ -685,19 +876,18 @@ class AniListAuthService extends ChangeNotifier {
       }
     ''';
 
-    final safeRepeat = repeat < 0 ? 0 : repeat;
-    final scoreRaw = _toScoreRaw(score);
-    final variables = <String, dynamic>{
-      'mediaId': anilistMediaId,
-      'status': _toAniListStatus(status, rereads: safeRepeat),
-      'progress': progress.isFinite ? progress.floor().clamp(0, 999999) : 0,
-      'repeat': safeRepeat,
-      'notes': notes,
-      'hiddenFromStatusLists': hiddenFromStatusLists,
-      'scoreRaw': ?scoreRaw,
-      if (startedAt != null) 'startedAt': _toFuzzyDate(startedAt),
-      if (completedAt != null) 'completedAt': _toFuzzyDate(completedAt),
-    };
+    final variables = buildSaveMediaListPayload(
+      anilistMediaId: anilistMediaId,
+      status: status,
+      progress: progress,
+      score: score,
+      repeat: repeat,
+      startedAt: startedAt,
+      completedAt: completedAt,
+      notes: notes,
+      hiddenFromStatusLists: hiddenFromStatusLists,
+      customLists: customLists,
+    );
 
     try {
       final response = await _engine.executeHttp(
@@ -815,6 +1005,31 @@ class AniListAuthService extends ChangeNotifier {
     );
   }
 
+  Set<String> _parseCustomLists(
+    dynamic raw, {
+    Set<String>? knownCollector,
+  }) {
+    final enabled = <String>{};
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        final name = entry.key.toString().trim();
+        if (name.isEmpty) continue;
+        knownCollector?.add(name);
+        if (entry.value == true) {
+          enabled.add(name);
+        }
+      }
+    } else if (raw is List) {
+      for (final item in raw) {
+        final name = item?.toString().trim() ?? '';
+        if (name.isEmpty) continue;
+        knownCollector?.add(name);
+        enabled.add(name);
+      }
+    }
+    return enabled;
+  }
+
   DateTime? _parseFuzzyDate(dynamic raw) {
     if (raw is! Map) return null;
     final y = (raw['year'] as num?)?.toInt();
@@ -870,18 +1085,6 @@ class AniListAuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setAutoUpdateProgress(bool value) async {
-    _autoUpdateProgress = value;
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> setAutoMarkCompleted(bool value) async {
-    _autoMarkCompleted = value;
-    await _persist();
-    notifyListeners();
-  }
-
   Future<void> setDefaultStatus(ReadingStatus value) async {
     _defaultStatus = value;
     await _persist();
@@ -902,6 +1105,7 @@ class AniListAuthService extends ChangeNotifier {
     _viewerName = null;
     _avatarUrl = null;
     _bannerUrl = null;
+    _mangaCustomLists = const [];
     _lastError = null;
     _prefs ??= await SharedPreferences.getInstance();
     await _prefs!.remove(AppConstants.anilistAuthStorageKey);
@@ -919,10 +1123,9 @@ class AniListAuthService extends ChangeNotifier {
       'bannerUrl': _bannerUrl,
       'scoreFormat': _scoreFormat,
       'titleLanguage': _titleLanguage,
-      'autoUpdateProgress': _autoUpdateProgress,
-      'autoMarkCompleted': _autoMarkCompleted,
       'defaultStatus': _defaultStatus.name,
       'displayAdultContent': _displayAdultContent,
+      if (_mangaCustomLists.isNotEmpty) 'mangaCustomLists': _mangaCustomLists,
     };
   }
 
@@ -964,10 +1167,19 @@ class AniListAuthService extends ChangeNotifier {
     _titleLanguage = validTitleLanguages.contains(rawLang)
         ? rawLang!
         : 'ROMAJI';
-    _autoUpdateProgress = boolean(json['autoUpdateProgress']) ?? true;
-    _autoMarkCompleted = boolean(json['autoMarkCompleted']) ?? true;
     _defaultStatus = ReadingStatus.fromKey(str(json['defaultStatus']));
     _displayAdultContent = boolean(json['displayAdultContent']) ?? false;
+    final rawCustom = json['mangaCustomLists'];
+    if (rawCustom is List) {
+      _mangaCustomLists = rawCustom
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+    } else {
+      _mangaCustomLists = const [];
+    }
   }
 
   Future<void> _persist() async {

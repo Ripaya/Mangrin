@@ -7,15 +7,10 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
     if (!mounted) return;
     final scope = MangrinShellScope.maybeOf(context);
     final auth = scope?.anilistAuth;
-    final prefs = scope?.prefs;
     if (auth == null || !auth.isLoggedIn) return;
-    if (prefs?.trackingMode == TrackingMode.specific) return;
     final current = widget.library.stateFor(widget.media.id);
-    if (current == null || !current.inStack) return;
+    if (current == null || !current.anilistTrackingEnabled) return;
     if (current.startDate != null && current.endDate != null) return;
-    if (TrackingSyncService.isInDefaultUntrackedCategory(current, prefs)) {
-      return;
-    }
     final mediaId = TrackingSyncService.parseAniListMediaId(widget.media.id);
     if (mediaId == null) return;
     try {

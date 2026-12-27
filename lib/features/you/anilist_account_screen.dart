@@ -11,6 +11,7 @@ import '../../data/models/reading_status.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
 
@@ -53,7 +54,7 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Scoring', 'Display', 'Tracking', 'Lists'],
+      filterOptions: const ['All', 'Scoring', 'Display', 'Lists'],
       sortOptions: const ['Default', 'A–Z'],
     );
     _countdownTimer = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -120,6 +121,23 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
     }
   }
 
+  Future<void> _handleRefreshCustomLists() async {
+    final auth = widget.anilistAuth;
+    try {
+      await auth.fetchViewer();
+      if (!mounted) return;
+      showMangrinSnackBar(
+        context,
+        auth.mangaCustomLists.isEmpty
+            ? 'No custom lists found'
+            : 'Synced ${auth.mangaCustomLists.length} custom list(s)',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showMangrinSnackBar(context, friendlyErrorMessage(e), isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
@@ -171,37 +189,7 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                   ),
                 ),
                 (
-                  category: 'Tracking',
-                  title: 'Auto-Update Progress',
-                  child: SwitchListTile.adaptive(
-                    value: auth.autoUpdateProgress,
-                    onChanged: loggedIn ? auth.setAutoUpdateProgress : null,
-                    title: const Text(
-                      'Auto-Update Progress',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-                (
-                  category: 'Tracking',
-                  title: 'Auto-Mark Completed',
-                  child: SwitchListTile.adaptive(
-                    value: auth.autoMarkCompleted,
-                    onChanged: loggedIn ? auth.setAutoMarkCompleted : null,
-                    title: const Text(
-                      'Auto-Mark Completed',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-                (
-                  category: 'Tracking',
+                  category: 'Lists',
                   title: 'Default Status',
                   child: _OptionPickerRow(
                     label: 'Default Status',
@@ -232,7 +220,73 @@ class _AniListAccountScreenState extends State<AniListAccountScreen> {
                 ),
                 (
                   category: 'Lists',
-                  title: 'Import AniList Lists to Categories',
+                  title: 'Custom Lists',
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Custom Lists',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Refresh custom lists',
+                              onPressed: loggedIn
+                                  ? _handleRefreshCustomLists
+                                  : null,
+                              icon: Icon(
+                                Icons.refresh_rounded,
+                                size: 20,
+                                color: loggedIn
+                                    ? colors.primaryInk
+                                    : colors.mutedInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (auth.mangaCustomLists.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Text(
+                              'No custom lists on AniList',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: colors.mutedInk,
+                              ),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6, right: 8),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: auth.mangaCustomLists
+                                  .map(
+                                    (name) => MangrinBadge(
+                                      label: name,
+                                      tone: MangrinTone.secondary,
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                (
+                  category: 'Lists',
+                  title: 'Import AniList Lists to Stack',
                   child: ListTile(
                     enabled: loggedIn && !_importing,
                     onTap: loggedIn && !_importing ? _handleImport : null,
