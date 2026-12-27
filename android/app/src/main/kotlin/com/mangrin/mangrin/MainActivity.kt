@@ -480,6 +480,38 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(launchBatteryOptimizationRequest())
                     }
 
+                    "getInstalledAppInfo" -> {
+                        result.success(readInstalledAppInfo())
+                    }
+
+                    "getUpdatesCacheDir" -> {
+                        try {
+                            val dir = File(cacheDir, "updates")
+                            if (!dir.exists()) dir.mkdirs()
+                            result.success(dir.absolutePath)
+                        } catch (_: Exception) {
+                            result.success(null)
+                        }
+                    }
+
+                    "inspectApkFile" -> {
+                        val path = call.argument<String>("path")?.trim().orEmpty()
+                        if (path.isEmpty()) {
+                            result.success(null)
+                        } else {
+                            ioExecutor.execute {
+                                val info = inspectApkFileSafe(path)
+                                runOnUiThread { result.success(info) }
+                            }
+                        }
+                    }
+
+                    "installApk" -> {
+                        val path = call.argument<String>("path")?.trim().orEmpty()
+                        val openSettings = call.argument<Boolean>("openSettings") ?: true
+                        result.success(launchApkInstall(path, openSettings))
+                    }
+
                     else -> result.notImplemented()
                 }
             }
@@ -697,6 +729,90 @@ class MainActivity : FlutterFragmentActivity() {
             } catch (_: Exception) {
                 false
             }
+        }
+    }
+
+    private fun readInstalledAppInfo(): Map<String, Any>? {
+        return try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            mapOf(
+                "packageName" to info.packageName,
+                "versionName" to (info.versionName ?: ""),
+                "versionCode" to versionCode,
+                "firstInstallTimeMs" to info.firstInstallTime,
+                "lastUpdateTimeMs" to info.lastUpdateTime,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun inspectApkFileSafe(path: String): Map<String, Any>? {
+        return try {
+            val file = File(path)
+            if (!file.exists() || !file.isFile) return null
+            val info = packageManager.getPackageArchiveInfo(file.absolutePath, 0) ?: return null
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            mapOf(
+                "packageName" to (info.packageName ?: ""),
+                "versionName" to (info.versionName ?: ""),
+                "versionCode" to versionCode,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun launchApkInstall(path: String, openSettings: Boolean): String {
+        if (path.isBlank()) return "error:Missing APK path"
+        return try {
+            val updatesDir = File(cacheDir, "updates").canonicalFile
+            val apkFile = File(path).canonicalFile
+            if (!apkFile.exists() || !apkFile.isFile) {
+                return "error:Update file not found"
+            }
+            if (!apkFile.path.startsWith(updatesDir.path + File.separator)) {
+                return "error:Invalid update file path"
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !packageManager.canRequestPackageInstalls()
+            ) {
+                if (openSettings) {
+                    val settingsIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(settingsIntent)
+                }
+                return "permission_required"
+            }
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                apkFile,
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(installIntent)
+            "started"
+        } catch (e: Exception) {
+            "error:${e.message ?: "Could not open installer"}"
         }
     }
 }

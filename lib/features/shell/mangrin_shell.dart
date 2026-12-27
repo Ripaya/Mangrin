@@ -12,12 +12,14 @@ import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/app_lock_service.dart';
+import '../../data/services/app_update_service.dart';
 import '../../data/services/update_events_service.dart';
 import '../content/content_detail_screen.dart';
 import '../home/home_tab_view.dart';
 import '../home/widgets/story_viewer_screen.dart';
 import '../stack/stack_tab_view.dart';
 import '../stack/widgets/downloads_queue_sheet.dart';
+import '../you/widgets/update_prompt_sheet.dart';
 import '../you/you_tab_view.dart';
 import 'mangrin_shell_scope.dart';
 import 'widgets/header_search_controller.dart';
@@ -53,6 +55,9 @@ class MangrinShell extends StatefulWidget {
 class _MangrinShellState extends State<MangrinShell> {
   MangrinTab _currentTab = MangrinTab.home;
   bool _navVisible = true;
+  int _lastHandledUpdateRevision = 0;
+  String? _promptedUpdateSignature;
+  bool _updateSheetOpen = false;
   late final AniListAuthService _anilistAuth =
       widget.anilistAuth ?? AniListAuthService();
   final HeaderSearchController _homeSearchController = HeaderSearchController(
@@ -65,8 +70,46 @@ class _MangrinShellState extends State<MangrinShell> {
     super.initState();
     widget.filterBridge?.addListener(_onExternalHomeFilter);
     _homeSearchController.addListener(_onHomeSearchChanged);
+    AppUpdateService.shared.addListener(_onUpdateStateChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _onExternalHomeFilter();
+      if (mounted) {
+        _onExternalHomeFilter();
+        _onUpdateStateChanged();
+      }
+    });
+  }
+
+  void _onUpdateStateChanged() {
+    if (!mounted || _updateSheetOpen) return;
+    final updates = AppUpdateService.shared;
+    if (updates.isChecking || updates.checkRevision == _lastHandledUpdateRevision) {
+      return;
+    }
+    _lastHandledUpdateRevision = updates.checkRevision;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    if (!updates.hasAnyActionableUpdate) return;
+    final appKey = updates.hasActionableAppUpdate
+        ? updates.appUpdate!.versionKey
+        : '';
+    final mahomiKey = updates.hasActionableMahomiUpdate
+        ? '${updates.mahomiUpdate!.versionKey}:${updates.mahomiUpdate!.requiresAppUpdate}'
+        : '';
+    final sig = '$appKey|$mahomiKey';
+    if (sig == _promptedUpdateSignature) return;
+    _promptedUpdateSignature = sig;
+    _updateSheetOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (!mounted) return;
+        await showMangrinUpdateSheet(
+          context,
+          prefs: widget.prefs,
+          updates: updates,
+        );
+      } finally {
+        _updateSheetOpen = false;
+      }
     });
   }
 
@@ -239,6 +282,7 @@ class _MangrinShellState extends State<MangrinShell> {
   void dispose() {
     widget.filterBridge?.removeListener(_onExternalHomeFilter);
     _homeSearchController.removeListener(_onHomeSearchChanged);
+    AppUpdateService.shared.removeListener(_onUpdateStateChanged);
     _homeSearchController.dispose();
     super.dispose();
   }

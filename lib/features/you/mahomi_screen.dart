@@ -6,10 +6,12 @@ import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/network_error_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
+import '../../data/services/app_update_service.dart';
 import '../../data/services/mahomi_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
+import 'widgets/update_prompt_sheet.dart';
 
 /// Mahomi control screen: morphed "Mahomi" header, ON/OFF toggle,
 /// Auto vs Manual source selection, error-triggered (Auto) or always-visible
@@ -40,6 +42,7 @@ class MahomiScreen extends StatefulWidget {
 class _MahomiScreenState extends State<MahomiScreen> {
   late final HeaderSearchController _searchController;
   final MahomiService _mahomi = MahomiService.shared;
+  final AppUpdateService _updates = AppUpdateService.shared;
   bool _refreshingBundle = false;
   final Set<String> _generatingKeySources = {};
 
@@ -125,7 +128,12 @@ class _MahomiScreenState extends State<MahomiScreen> {
     return Scaffold(
       backgroundColor: colors.background,
       body: ListenableBuilder(
-        listenable: Listenable.merge([widget.prefs, _mahomi, _searchController]),
+        listenable: Listenable.merge([
+          widget.prefs,
+          _mahomi,
+          _updates,
+          _searchController,
+        ]),
         builder: (context, _) {
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter ?? 'All';
@@ -191,6 +199,14 @@ class _MahomiScreenState extends State<MahomiScreen> {
                 ),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
+                    if (_updates.mahomiBlockedByAppVersion) ...[
+                      MangrinUpdateCards(
+                        prefs: widget.prefs,
+                        updates: _updates,
+                        showIgnored: false,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     if (!hasAnyCard)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 48),
@@ -697,13 +713,8 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
+    return MangrinSectionCard(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-      decoration: BoxDecoration(
-        color: colors.surfaceElevated,
-        borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
-      ),
       child: child,
     );
   }

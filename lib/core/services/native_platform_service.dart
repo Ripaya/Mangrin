@@ -254,4 +254,55 @@ class NativePlatformService {
       return false;
     }
   }
+
+  /// Installed package metadata (`packageName`, `versionName`, `versionCode`,
+  /// `firstInstallTimeMs`, `lastUpdateTimeMs`) on Android; `null` elsewhere.
+  Future<Map<String, dynamic>?> getInstalledAppInfo() async {
+    if (!_isAndroid) return null;
+    try {
+      final raw =
+          await _channel.invokeMapMethod<String, dynamic>('getInstalledAppInfo');
+      return raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Returns `<cacheDir>/updates` guaranteed to match `file_paths.xml`.
+  Future<String?> getUpdatesCacheDir() async {
+    if (!_isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('getUpdatesCacheDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads `packageName`, `versionName`, and `versionCode` from a local APK.
+  Future<Map<String, dynamic>?> inspectApkFile(String path) async {
+    if (!_isAndroid) return null;
+    try {
+      return await _channel.invokeMapMethod<String, dynamic>(
+        'inspectApkFile',
+        {'path': path},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Opens the Android system installer for [path] (inside `<cacheDir>/updates`).
+  /// Returns `'started'`, `'permission_required'`, or `'error:<msg>'`.
+  Future<String> installApk(String path, {bool openSettings = true}) async {
+    if (!_isAndroid) return 'error:APK install is only supported on Android';
+    try {
+      final status = await _channel.invokeMethod<String>(
+        'installApk',
+        {'path': path, 'openSettings': openSettings},
+      );
+      return status ?? 'error:Unknown installer result';
+    } catch (e) {
+      return 'error:$e';
+    }
+  }
 }

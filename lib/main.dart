@@ -15,6 +15,7 @@ import 'data/repositories/metadata_repository.dart';
 import 'data/repositories/news_repository.dart';
 import 'data/services/anilist_auth_service.dart';
 import 'data/services/app_lock_service.dart';
+import 'data/services/app_update_service.dart';
 import 'data/services/chapter_download_service.dart';
 import 'data/services/chapter_release_service.dart';
 import 'data/services/history_service.dart';
@@ -47,12 +48,18 @@ Future<void> main() async {
         UpdateEventsService.shared.load(),
         ChapterDownloadService.shared.restoreQueue(),
       ]);
-      // Make sure the Mahomi bundle (and its sources) is available before a
-      // chapter check, otherwise every title fails against an empty source list.
+      // Load cached Mahomi bundle immediately, then run due auto-update checks
+      // (both Mangrin APK and Mahomi bundle) before checking new chapters.
       unawaited(
         () async {
           try {
-            await MahomiService.shared.checkForBundleUpdateIfDue();
+            await MahomiService.shared.ensureBundleLoaded();
+            if (prefs.autoUpdatesEnabled) {
+              await AppUpdateService.shared.checkAll(
+                prefs: prefs,
+                respectInterval: true,
+              );
+            }
           } catch (_) {}
           await ChapterReleaseService.shared.maybeRunDueCheck(
             library: library,
@@ -203,7 +210,13 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
       unawaited(
         () async {
           try {
-            await MahomiService.shared.checkForBundleUpdateIfDue();
+            await MahomiService.shared.ensureBundleLoaded();
+            if (widget.prefs.autoUpdatesEnabled) {
+              await AppUpdateService.shared.checkAll(
+                prefs: widget.prefs,
+                respectInterval: true,
+              );
+            }
           } catch (_) {}
           await ChapterReleaseService.shared.maybeRunDueCheck(
             library: widget.library,
