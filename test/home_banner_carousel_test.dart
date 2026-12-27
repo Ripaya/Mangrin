@@ -3,6 +3,7 @@ import 'package:mangrin/data/models/media_format.dart';
 import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/news_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
+import 'package:mangrin/data/models/reading_status.dart';
 import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/repositories/metadata_repository.dart';
@@ -14,6 +15,7 @@ import 'package:mangrin/features/content/content_detail_screen.dart';
 import 'package:mangrin/features/content/stack_category_sheet.dart';
 import 'package:mangrin/features/content/widgets/trailer_banner_player.dart';
 import 'package:mangrin/features/home/widgets/home_banner_carousel.dart';
+import 'package:mangrin/features/shell/widgets/mangrin_glass.dart';
 import 'package:mangrin/features/shell/widgets/mangrin_motion.dart';
 import 'package:mangrin/main.dart';
 import 'package:material_ui/material_ui.dart';
@@ -249,6 +251,60 @@ void main() {
 
     await gesture.up();
     await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'MangrinGlassSurface defaults to borderless and carousel handles tracking and large text cleanly',
+      (tester) async {
+    const surface = MangrinGlassSurface(child: SizedBox.shrink());
+    expect(surface.rimWidth, 0.0);
+
+    SharedPreferences.setMockInitialValues({});
+    final library = LibraryRepository();
+    final prefs = AppPreferencesRepository();
+    await Future.wait([library.load(), prefs.load()]);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 740),
+          textScaler: TextScaler.linear(1.6),
+        ),
+        child: MangrinApp(
+          library: library,
+          prefs: prefs,
+          metadata: MetadataRepository(primarySource: _FakeMetadataSource()),
+          newsRepository: NewsRepository(source: _FakeNewsSource()),
+          authenticator: _FakeAuth(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+
+    final carousel = find.byType(HomeBannerCarousel);
+    final beforeItems = tester.widget<HomeBannerCarousel>(carousel).items;
+    final firstId = beforeItems.first.id;
+
+    // Tracking the visible banner keeps it mounted so '+' morphs to checkmark.
+    await library.trackMedia(
+      beforeItems.first,
+      status: ReadingStatus.reading,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final afterItems = tester.widget<HomeBannerCarousel>(carousel).items;
+    expect(afterItems.first.id, firstId);
+    expect(
+      find.descendant(
+        of: carousel,
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsWidgets,
+    );
     expect(tester.takeException(), isNull);
   });
 }

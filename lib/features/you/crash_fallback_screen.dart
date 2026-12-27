@@ -96,9 +96,6 @@ class CrashFallbackScreen extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(
                                   MangrinSpecs.cardRadius,
                                 ),
-                                border: Border.all(
-                                  color: colors.borderSubtle,
-                                ),
                               ),
                               child: SingleChildScrollView(
                                 physics: const BouncingScrollPhysics(),

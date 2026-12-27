@@ -139,11 +139,10 @@ class ContentSheetShell extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(12, 16, 12, 12 + bottomInset),
       child: MangrinGlassSurface(
         borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-        blurSigma: 16,
+        blurSigma: 12,
         tintColor: surfaceBg,
-        tintOpacity: isDark ? 0.80 : 0.88,
-        glossIntensity: 0.9,
-        rimWidth: 1.05,
+        tintOpacity: isDark ? 0.84 : 0.88,
+        rimWidth: 0.0,
         shadows: [
           BoxShadow(
             color: Colors.black.withValues(alpha: isDark ? 0.48 : 0.16),

@@ -56,7 +56,7 @@ class MangrinPillButton extends StatelessWidget {
       case MangrinTone.neutral:
         bg = outlined ? Colors.transparent : colors.surfaceControl;
         fg = colors.onBackground;
-        border = colors.borderSubtle;
+        border = outlined ? colors.borderSubtle : Colors.transparent;
       case MangrinTone.destructive:
         bg = outlined ? Colors.transparent : colors.primaryTint;
         fg = colors.primaryInk;
@@ -92,17 +92,17 @@ class MangrinPillButton extends StatelessWidget {
     );
 
     final disabled = onPressed == null || loading;
-    final hasGloss = !outlined &&
+    final hasAccentGlow = !outlined &&
         (tone == MangrinTone.primary || tone == MangrinTone.secondary);
     final btn = Opacity(
       opacity: disabled ? 0.52 : 1.0,
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(999),
-          boxShadow: hasGloss && !disabled
+          boxShadow: hasAccentGlow && !disabled
               ? [
                   BoxShadow(
-                    color: bg.withValues(alpha: 0.32),
+                    color: bg.withValues(alpha: 0.28),
                     blurRadius: 14,
                     offset: const Offset(0, 5),
                   ),
@@ -116,27 +116,15 @@ class MangrinPillButton extends StatelessWidget {
           child: InkWell(
             onTap: disabled ? null : onPressed,
             customBorder: const StadiumBorder(),
-            child: Stack(
+            child: Container(
+              constraints: BoxConstraints(minHeight: height),
+              width: expand ? double.infinity : null,
+              padding: EdgeInsets.symmetric(
+                horizontal: size == MangrinButtonSize.compact ? 14 : 18,
+                vertical: 6,
+              ),
               alignment: Alignment.center,
-              children: [
-                if (hasGloss)
-                  const Positioned.fill(
-                    child: MangrinCapsuleGloss(
-                      borderRadius: BorderRadius.all(Radius.circular(999)),
-                      strength: 0.9,
-                    ),
-                  ),
-                Container(
-                  constraints: BoxConstraints(minHeight: height),
-                  width: expand ? double.infinity : null,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: size == MangrinButtonSize.compact ? 14 : 18,
-                    vertical: 6,
-                  ),
-                  alignment: Alignment.center,
-                  child: content,
-                ),
-              ],
+              child: content,
             ),
           ),
         ),
@@ -179,34 +167,28 @@ class MangrinSelectChip extends StatelessWidget {
     final colors = MangrinColors.of(context);
     final Color bg;
     final Color fg;
-    final Color border;
 
     if (selected) {
       switch (tone) {
         case MangrinTone.primary:
           bg = colors.primary;
           fg = colors.onPrimary;
-          border = colors.primary;
         case MangrinTone.secondary:
           bg = colors.secondary;
           fg = colors.onSecondary;
-          border = colors.secondary;
         case MangrinTone.neutral:
           bg = colors.onBackground;
           fg = colors.background;
-          border = colors.onBackground;
         case MangrinTone.destructive:
           bg = colors.primaryTint;
           fg = colors.primaryInk;
-          border = colors.primary.withValues(alpha: 0.65);
       }
     } else {
       bg = onSurface ? colors.surfaceElevated : colors.surfaceControl;
       fg = colors.onBackground;
-      border = colors.borderSubtle;
     }
 
-    final chipGloss = selected &&
+    final chipAccent = selected &&
         (tone == MangrinTone.primary || tone == MangrinTone.secondary);
     return MangrinPressScale(
       pressedScale: 0.96,
@@ -217,80 +199,56 @@ class MangrinSelectChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: chipGloss ? Colors.transparent : border,
-            width: 0.9,
-          ),
-          boxShadow: chipGloss
+          boxShadow: chipAccent
               ? [
                   BoxShadow(
-                    color: bg.withValues(alpha: 0.30),
+                    color: bg.withValues(alpha: 0.24),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
                 ]
               : null,
         ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (chipGloss)
-              const Positioned.fill(
-                child: MangrinCapsuleGloss(
-                  borderRadius: BorderRadius.all(Radius.circular(999)),
-                  strength: 0.85,
-                ),
-              )
-            else if (!selected)
-              const Positioned.fill(
-                child: MangrinGlossOverlay(
-                  borderRadius: BorderRadius.all(Radius.circular(999)),
-                  intensity: 0.45,
-                  diagonalSheen: false,
-                ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(999),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: dense ? 11 : 14,
+                vertical: dense ? 6.5 : 8.5,
               ),
-            Material(
-              type: MaterialType.transparency,
-              borderRadius: BorderRadius.circular(999),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(999),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: dense ? 11 : 14,
-                    vertical: dense ? 6.5 : 8.5,
-                  ),
-                  child: Row(
-                    mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (icon != null) ...[
-                        Icon(icon, size: dense ? 14 : 15.5, color: fg),
-                        const SizedBox(width: 6),
-                      ],
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: dense ? 12.0 : 12.8,
-                            fontWeight: FontWeight.w800,
-                            color: fg,
-                          ),
-                        ),
+              child: Row(
+                mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: dense ? 14 : 15.5, color: fg),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: dense ? 12.0 : 12.8,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
                       ),
-                      if (trailing != null) ...[
-                        const SizedBox(width: 5),
-                        trailing!,
-                      ],
-                    ],
+                    ),
                   ),
-                ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 5),
+                    trailing!,
+                  ],
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -322,9 +280,8 @@ class MangrinSegmentGroup<T> extends StatelessWidget {
       borderRadius: BorderRadius.circular(999),
       blurSigma: 0,
       tintColor: colors.surfaceControl,
-      tintOpacity: 0.86,
-      glossIntensity: 0.55,
-      rimWidth: 0.9,
+      tintOpacity: 1.0,
+      rimWidth: 0.0,
       padding: const EdgeInsets.all(4),
       child: Row(
         children: [
@@ -365,47 +322,34 @@ class MangrinSegmentGroup<T> extends StatelessWidget {
                             ]
                           : null,
                     ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        if (selected)
-                          const Positioned.fill(
-                            child: MangrinCapsuleGloss(
-                              borderRadius:
-                                  BorderRadius.all(Radius.circular(999)),
-                              strength: 0.8,
-                            ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      borderRadius: BorderRadius.circular(999),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onChanged(option),
+                        borderRadius: BorderRadius.circular(999),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 8.5,
+                            horizontal: 6,
                           ),
-                        Material(
-                          type: MaterialType.transparency,
-                          borderRadius: BorderRadius.circular(999),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: () => onChanged(option),
-                            borderRadius: BorderRadius.circular(999),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 8.5,
-                                horizontal: 6,
-                              ),
-                              child: Center(
-                                child: Text(
-                                  labelOf(option),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.8,
-                                    fontWeight: FontWeight.w800,
-                                    color: selected
-                                        ? activeFg
-                                        : colors.onBackground,
-                                  ),
-                                ),
+                          child: Center(
+                            child: Text(
+                              labelOf(option),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.8,
+                                fontWeight: FontWeight.w800,
+                                color: selected
+                                    ? activeFg
+                                    : colors.onBackground,
                               ),
                             ),
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   );
                 },
@@ -438,9 +382,8 @@ class MangrinSectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
         blurSigma: 0,
         tintColor: colors.surfaceElevated,
-        tintOpacity: isDark ? 0.78 : 0.88,
-        glossIntensity: isDark ? 0.65 : 0.85,
-        rimWidth: 0.9,
+        tintOpacity: isDark ? 0.90 : 0.92,
+        rimWidth: 0.0,
         padding: padding,
         shadows: [
           BoxShadow(

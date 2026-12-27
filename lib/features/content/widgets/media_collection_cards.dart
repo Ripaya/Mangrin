@@ -21,9 +21,15 @@ class _MediaListRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         blurSigma: 0,
         tintColor: colors.surfaceElevated,
-        tintOpacity: isDark ? 0.80 : 0.90,
-        glossIntensity: isDark ? 0.65 : 0.85,
-        rimWidth: 0.85,
+        tintOpacity: isDark ? 0.90 : 0.92,
+        rimWidth: 0.0,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.05),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
         child: Material(
           type: MaterialType.transparency,
           borderRadius: BorderRadius.circular(20),
@@ -193,14 +199,6 @@ class _MediaEditorialCard extends StatelessWidget {
                 type: MaterialType.transparency,
                 child: InkWell(onTap: onTap),
               ),
-              const MangrinGlossOverlay(
-                borderRadius: BorderRadius.all(Radius.circular(24)),
-                intensity: 0.55,
-              ),
-              const MangrinGlassRim(
-                borderRadius: BorderRadius.all(Radius.circular(24)),
-                strokeWidth: 1.0,
-              ),
             ],
           ),
         ),
@@ -253,14 +251,6 @@ class _MediaGridTile extends StatelessWidget {
                   ),
                 ),
               ),
-            MangrinGlossOverlay(
-              borderRadius: BorderRadius.circular(compact ? 14 : 20),
-              intensity: 0.45,
-            ),
-            MangrinGlassRim(
-              borderRadius: BorderRadius.circular(compact ? 14 : 20),
-              strokeWidth: 0.9,
-            ),
             if (rank != null)
               Positioned(
                 top: compact ? 6 : 8,

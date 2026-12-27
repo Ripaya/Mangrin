@@ -91,61 +91,72 @@ class _AmbientGlassLightLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pAlpha = isDark ? 0.08 : 0.045;
-    final sAlpha = isDark ? 0.065 : 0.055;
-    final tAlpha = isDark ? 0.08 : 0.055;
+    final pAlpha = isDark ? 0.12 : 0.075;
+    final sAlpha = isDark ? 0.095 : 0.08;
+    final tAlpha = isDark ? 0.10 : 0.07;
 
+    // Multi-stop radial gradients create velvety Gaussian-like blooms with
+    // zero offscreen ImageFiltered blur cost on the full-screen canvas.
     return IgnorePointer(
       child: Stack(
         fit: StackFit.expand,
         children: [
           Positioned(
-            top: -120,
-            right: -90,
-            width: 340,
-            height: 340,
+            top: -140,
+            right: -110,
+            width: 420,
+            height: 420,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: RadialGradient(
                   colors: [
                     primary.withValues(alpha: pAlpha),
+                    primary.withValues(alpha: pAlpha * 0.45),
+                    primary.withValues(alpha: pAlpha * 0.12),
                     primary.withValues(alpha: 0.0),
                   ],
+                  stops: const [0.0, 0.35, 0.70, 1.0],
                 ),
               ),
             ),
           ),
           Positioned(
-            top: 260,
-            left: -130,
-            width: 360,
-            height: 360,
+            top: 220,
+            left: -150,
+            width: 440,
+            height: 440,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: RadialGradient(
                   colors: [
                     secondary.withValues(alpha: sAlpha),
+                    secondary.withValues(alpha: sAlpha * 0.45),
+                    secondary.withValues(alpha: sAlpha * 0.12),
                     secondary.withValues(alpha: 0.0),
                   ],
+                  stops: const [0.0, 0.35, 0.70, 1.0],
                 ),
               ),
             ),
           ),
           Positioned(
-            bottom: -110,
-            right: -40,
-            width: 380,
-            height: 320,
+            bottom: -130,
+            right: -70,
+            width: 460,
+            height: 400,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: RadialGradient(
                   colors: [
                     tertiary.withValues(alpha: tAlpha),
+                    tertiary.withValues(alpha: tAlpha * 0.45),
+                    tertiary.withValues(alpha: tAlpha * 0.12),
                     tertiary.withValues(alpha: 0.0),
                   ],
+                  stops: const [0.0, 0.35, 0.70, 1.0],
                 ),
               ),
             ),

@@ -1,11 +1,10 @@
-import 'dart:ui';
-
 import '../../../data/models/source_models.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/chapter_utils.dart';
 import '../../shell/widgets/mangrin_controls.dart';
+import '../../shell/widgets/mangrin_glass.dart';
 
 /// Frosted curved chapter jump sheet launched from the outside dropdown button
 /// on the reader top bar, with quick search and auto-scroll to current chapter.
@@ -112,21 +111,26 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
           (index: i, ep: widget.chapters[i]),
     ];
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: EdgeInsets.fromLTRB(14, 24, 14, 14 + bottomInset),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-            decoration: BoxDecoration(
-              color: colors.background.withValues(alpha: 0.94),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(color: colors.borderSubtle),
-            ),
-            child: Column(
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        blurSigma: 12,
+        tintColor: isDark ? colors.surfaceElevated : colors.background,
+        tintOpacity: isDark ? 0.84 : 0.88,
+        rimWidth: 0.0,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+        child: Container(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const MangrinSheetHandle(),
@@ -265,7 +269,6 @@ class _ReaderChapterJumpSheetState extends State<ReaderChapterJumpSheet> {
                   ),
               ],
             ),
-          ),
         ),
       ),
     );

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +7,7 @@ import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/chapter_download_service.dart';
 import '../../shell/widgets/mangrin_controls.dart';
+import '../../shell/widgets/mangrin_glass.dart';
 
 /// Compact frosted bottom sheet showing the live chapter download queue
 /// without adding another top-level tab.
@@ -64,23 +64,28 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final downloads = widget.downloads;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 24, 14, 14),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.72,
-            ),
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-            decoration: BoxDecoration(
-              color: colors.background.withValues(alpha: 0.94),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(color: colors.borderSubtle),
-            ),
-            child: ListenableBuilder(
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        blurSigma: 12,
+        tintColor: isDark ? colors.surfaceElevated : colors.background,
+        tintOpacity: isDark ? 0.84 : 0.88,
+        rimWidth: 0.0,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: ListenableBuilder(
               listenable: downloads,
               builder: (context, _) {
                 final items = downloads.queue;
@@ -331,7 +336,6 @@ class _DownloadsQueueSheetState extends State<DownloadsQueueSheet> {
                 );
               },
             ),
-          ),
         ),
       ),
     );

@@ -13,6 +13,7 @@ import '../../content/content_detail_screen.dart';
 import '../../content/stack_category_sheet.dart';
 import '../../content/widgets/trailer_banner_player.dart';
 import '../../shell/mangrin_shell_scope.dart';
+import '../../shell/widgets/mangrin_controls.dart';
 import '../../shell/widgets/mangrin_glass.dart';
 import '../../shell/widgets/mangrin_image.dart';
 import '../../shell/widgets/mangrin_motion.dart';
@@ -39,11 +40,26 @@ class HomeBannerCarousel extends StatefulWidget {
 class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
   final _controller = PageController(viewportFraction: 0.90);
   int _activeIndex = 0;
+  String? _activeKey;
   final Set<String> _trailerPlayingIds = {};
   final Set<String> _recordedImpressionIds = {};
 
   PersonalizationService get _personalization =>
       widget.personalization ?? PersonalizationService.shared;
+
+  String _repoBannerKey(Map<String, dynamic> banner, int fallbackIndex) {
+    final id = banner['id']?.toString().trim() ?? '';
+    final url = banner['image_url']?.toString().trim() ?? '';
+    if (id.isNotEmpty) return 'repo:$id';
+    if (url.isNotEmpty) return 'repo:$url';
+    return 'repo:$fallbackIndex';
+  }
+
+  List<String> _slotKeys(List<Map<String, dynamic>> repoBanners) => [
+        for (var i = 0; i < repoBanners.length; i++)
+          _repoBannerKey(repoBanners[i], i),
+        for (final item in widget.items) 'media:${item.id}',
+      ];
 
   void _recordActiveImpressionIfNeeded(int activeIdx) {
     final repoCount = _activeRepoBanners().length;
@@ -61,9 +77,61 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
     );
   }
 
+  void _syncActiveToCurrentItems({bool scheduleJump = false}) {
+    final repoBanners = _activeRepoBanners();
+    final keys = _slotKeys(repoBanners);
+    if (keys.isEmpty) {
+      _activeIndex = 0;
+      _activeKey = null;
+      return;
+    }
+
+    int target = _activeIndex;
+    if (_activeKey != null) {
+      final found = keys.indexOf(_activeKey!);
+      if (found >= 0) {
+        target = found;
+      } else {
+        target = target.clamp(0, keys.length - 1);
+      }
+    } else {
+      target = target.clamp(0, keys.length - 1);
+    }
+
+    final changed = target != _activeIndex;
+    _activeIndex = target;
+    _activeKey = keys[target];
+
+    if (scheduleJump &&
+        (changed ||
+            (_controller.hasClients &&
+                _controller.position.haveDimensions &&
+                _controller.page?.round() != target))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_controller.hasClients) return;
+        if (!_controller.position.haveDimensions) return;
+        final currentCount = _activeRepoBanners().length + widget.items.length;
+        if (currentCount <= 0) return;
+        final clamped = _activeIndex.clamp(0, currentCount - 1);
+        if (_controller.page?.round() != clamped) {
+          _controller.jumpToPage(clamped);
+        }
+      });
+    }
+  }
+
+  void _onMahomiChanged() {
+    if (!mounted) return;
+    setState(() {
+      _syncActiveToCurrentItems(scheduleJump: true);
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    MahomiService.shared.addListener(_onMahomiChanged);
+    _syncActiveToCurrentItems();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final total = _activeRepoBanners().length + widget.items.length;
@@ -73,21 +141,11 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
     });
   }
 
-  void _syncActiveIndex(int totalCount) {
-    if (totalCount <= 0) {
-      _activeIndex = 0;
-    } else if (_activeIndex >= totalCount) {
-      _activeIndex = totalCount - 1;
-    }
-  }
-
   @override
   void didUpdateWidget(covariant HomeBannerCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncActiveToCurrentItems(scheduleJump: true);
     final total = _activeRepoBanners().length + widget.items.length;
-    if (_activeIndex >= total) {
-      _syncActiveIndex(total);
-    }
     if (!identical(oldWidget.items, widget.items) && total > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -103,6 +161,7 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
 
   @override
   void dispose() {
+    MahomiService.shared.removeListener(_onMahomiChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -116,11 +175,10 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         child: MangrinGlassSurface(
           borderRadius: BorderRadius.circular(28),
-          blurSigma: 16,
+          blurSigma: 12,
           tintColor: colors.background,
-          tintOpacity: 0.84,
-          glossIntensity: 1.0,
-          rimWidth: 1.05,
+          tintOpacity: 0.88,
+          rimWidth: 0.0,
           padding: const EdgeInsets.all(22),
           child: SingleChildScrollView(
             child: Column(
@@ -179,16 +237,17 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
         child: MangrinGlassSurface(
           borderRadius: BorderRadius.circular(28),
-          blurSigma: 16,
+          blurSigma: 12,
           tintColor: colors.background,
-          tintOpacity: 0.86,
-          glossIntensity: 1.0,
-          rimWidth: 1.05,
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          tintOpacity: 0.88,
+          rimWidth: 0.0,
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const MangrinSheetHandle(),
+              const SizedBox(height: 10),
               Text(
                 item.title,
                 maxLines: 1,
@@ -319,70 +378,87 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
   }) {
     final safeDelta = delta.isFinite ? delta.clamp(0.0, 1.0) : 0.0;
     final resting = safeDelta < 0.002;
-    // Keep Transform and Opacity always in the tree so crossing the resting
-    // threshold never unmounts card state (MangrinPressScale, InkWell, or
-    // TrailerBannerOverlay/AndroidView) mid-gesture. Opacity 1.0 takes
-    // Flutter's fast path with no saveLayer.
+    // Keep Transform always mounted so crossing the resting threshold never
+    // unmounts card state (MangrinPressScale, InkWell, or
+    // TrailerBannerOverlay/AndroidView) mid-gesture, and avoid Opacity so
+    // PageView never allocates saveLayer over AndroidView or drops frames.
     return Transform.scale(
-      scale: resting ? 1.0 : 1.0 - (safeDelta * 0.048),
-      child: Opacity(
-        opacity: resting ? 1.0 : (1.0 - (safeDelta * 0.16)).clamp(0.0, 1.0),
-        child: child,
-      ),
+      scale: resting ? 1.0 : 1.0 - (safeDelta * 0.045),
+      child: child,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final scope = MangrinShellScope.maybeOf(context);
     final mq = MediaQuery.of(context);
     final bannerCacheWidth = (mq.size.width * mq.devicePixelRatio.clamp(1.0, 3.0))
         .round()
         .clamp(640, 1200);
+    final baseHeight = (mq.size.width * 0.72).clamp(288.0, 344.0);
     final textExtra =
-        ((mq.textScaler.scale(1.0) - 1.0).clamp(0.0, 0.6)) * 100.0;
-    final carouselHeight = 292.0 + textExtra;
+        ((mq.textScaler.scale(1.0) - 1.0).clamp(0.0, 0.8)) * 160.0;
+    final carouselHeight = baseHeight + textExtra;
+    final cardShadow = [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.11),
+        blurRadius: 18,
+        offset: const Offset(0, 6),
+      ),
+    ];
 
-    return ListenableBuilder(
-      listenable: MahomiService.shared,
-      builder: (context, _) {
-        final repoBanners = _activeRepoBanners();
-        final totalCount = repoBanners.length + widget.items.length;
-        if (totalCount == 0) {
-          return const SizedBox.shrink();
-        }
-        final activeIdx = _activeIndex.clamp(0, totalCount - 1);
+    final repoBanners = _activeRepoBanners();
+    final keys = _slotKeys(repoBanners);
+    final totalCount = keys.length;
+    if (totalCount == 0) {
+      return const SizedBox.shrink();
+    }
+    final activeIdx = _activeIndex.clamp(0, totalCount - 1);
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              height: carouselHeight,
-              child: PageView.builder(
-                controller: _controller,
-                itemCount: totalCount,
-                onPageChanged: (i) {
-                  setState(() => _activeIndex = i);
-                  _recordActiveImpressionIfNeeded(i);
-                },
-                itemBuilder: (context, index) {
-                  if (index < repoBanners.length) {
-                    final banner = repoBanners[index];
-                    final title = banner['title']?.toString().trim() ?? '';
-                    final subtitle = banner['subtitle']?.toString().trim() ?? '';
-                    final imageUrl = banner['image_url']?.toString().trim() ?? '';
-                    return AnimatedBuilder(
-                      animation: _controller,
-                      builder: (context, child) {
-                        final delta = _signedDeltaFor(index, activeIdx).abs();
-                        return _applyCarouselTransform(
-                          delta: delta,
-                          child: child!,
-                        );
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: carouselHeight,
+          child: PageView.builder(
+            controller: _controller,
+            padEnds: true,
+            itemCount: totalCount,
+            onPageChanged: (i) {
+              setState(() {
+                _activeIndex = i;
+                if (i >= 0 && i < keys.length) {
+                  _activeKey = keys[i];
+                }
+              });
+              _recordActiveImpressionIfNeeded(i);
+            },
+            itemBuilder: (context, index) {
+              if (index < repoBanners.length) {
+                final banner = repoBanners[index];
+                final title = banner['title']?.toString().trim() ?? '';
+                final subtitle = banner['subtitle']?.toString().trim() ?? '';
+                final imageUrl = banner['image_url']?.toString().trim() ?? '';
+                return KeyedSubtree(
+                  key: ValueKey(keys[index]),
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (context, child) {
+                      final delta = _signedDeltaFor(index, activeIdx).abs();
+                      return _applyCarouselTransform(
+                        delta: delta,
+                        child: child!,
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 4, 6, 10),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(28),
+                          boxShadow: cardShadow,
+                        ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(28),
                           child: Material(
@@ -411,39 +487,47 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                 Positioned(
                                   left: 18,
                                   right: 18,
+                                  top: 18,
                                   bottom: 18,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (title.isNotEmpty)
-                                        Text(
-                                          title,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 21,
-                                            fontWeight: FontWeight.w800,
-                                            height: 1.15,
-                                          ),
-                                        ),
-                                      if (subtitle.isNotEmpty) ...[
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          subtitle,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.86),
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                  child: Align(
+                                    alignment: Alignment.bottomLeft,
+                                    child: SingleChildScrollView(
+                                      physics:
+                                          const NeverScrollableScrollPhysics(),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (title.isNotEmpty)
+                                            Text(
+                                              title,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 21,
+                                                fontWeight: FontWeight.w800,
+                                                height: 1.15,
+                                              ),
+                                            ),
+                                          if (subtitle.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              subtitle,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: Colors.white
+                                                    .withValues(alpha: 0.86),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
                                 Positioned.fill(
@@ -455,53 +539,49 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                     ),
                                   ),
                                 ),
-                                const Positioned.fill(
-                                  child: MangrinGlossOverlay(
-                                    borderRadius:
-                                        BorderRadius.all(Radius.circular(28)),
-                                    intensity: 0.55,
-                                  ),
-                                ),
-                                const Positioned.fill(
-                                  child: MangrinGlassRim(
-                                    borderRadius:
-                                        BorderRadius.all(Radius.circular(28)),
-                                    strokeWidth: 1.15,
-                                  ),
-                                ),
                               ],
                             ),
                           ),
                         ),
                       ),
-                    );
-                  }
-                  final item = widget.items[index - repoBanners.length];
-                  final prefs = scope?.prefs;
-                  final bgImage =
-                      (item.bannerUrl != null && item.bannerUrl!.isNotEmpty)
-                          ? item.bannerUrl!
-                          : item.coverUrl;
-                  final desc = (item.synopsis ?? '').trim();
-                  final isLongDesc = desc.length > 96;
-                  final trailerPlaying = _trailerPlayingIds.contains(item.id);
+                    ),
+                  ),
+                );
+              }
+              final item = widget.items[index - repoBanners.length];
+              final prefs = scope?.prefs;
+              final bgImage =
+                  (item.bannerUrl != null && item.bannerUrl!.isNotEmpty)
+                      ? item.bannerUrl!
+                      : item.coverUrl;
+              final desc = (item.synopsis ?? '').trim();
+              final isLongDesc = desc.length > 96;
+              final trailerPlaying =
+                  index == activeIdx && _trailerPlayingIds.contains(item.id);
 
-                  return AnimatedBuilder(
-                    animation: _controller,
-                    builder: (context, child) {
-                      final delta = _signedDeltaFor(index, activeIdx).abs();
-                      return _applyCarouselTransform(
-                        delta: delta,
-                        child: child!,
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          MangrinPressScale(
-                            pressedScale: 0.975,
+              return KeyedSubtree(
+                key: ValueKey(keys[index]),
+                child: AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, child) {
+                    final delta = _signedDeltaFor(index, activeIdx).abs();
+                    return _applyCarouselTransform(
+                      delta: delta,
+                      child: child!,
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 4, 6, 10),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        MangrinPressScale(
+                          pressedScale: 0.975,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(28),
+                              boxShadow: cardShadow,
+                            ),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(28),
                               child: Material(
@@ -608,35 +688,11 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                         ),
                                       ),
                                     ),
-                                    // Scroll-reactive specular sheen (fades to 0 while trailer plays)
-                                    Positioned.fill(
-                                      child: AnimatedBuilder(
-                                        animation: _controller,
-                                        builder: (context, _) {
-                                          final signed = _signedDeltaFor(
-                                            index,
-                                            activeIdx,
-                                          );
-                                          return MangrinGlossSheen(
-                                            progress: signed,
-                                            opacity: trailerPlaying ? 0.0 : 0.9,
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                    const Positioned.fill(
-                                      child: MangrinGlassRim(
-                                        borderRadius: BorderRadius.all(
-                                          Radius.circular(28),
-                                        ),
-                                        strokeWidth: 1.15,
-                                      ),
-                                    ),
                                     // Bottom-left metadata stack (fades swiftly when trailer plays)
                                     Positioned(
                                       left: 18,
                                       right: 18,
-                                      top: 66,
+                                      top: 58,
                                       bottom: 16,
                                       child: IgnorePointer(
                                         ignoring: trailerPlaying,
@@ -646,99 +702,107 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                               const Duration(milliseconds: 320),
                                           child: Align(
                                             alignment: Alignment.bottomLeft,
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  item.title,
-                                                  maxLines: 2,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 20,
-                                                    fontWeight: FontWeight.w800,
-                                                    height: 1.15,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 6),
-                                                Wrap(
-                                                  spacing: 10,
-                                                  runSpacing: 4,
-                                                  crossAxisAlignment:
-                                                      WrapCrossAlignment.center,
-                                                  children: [
-                                                    if (item.averageScore !=
-                                                        null)
-                                                      _MetaPill(
-                                                        text:
-                                                            '★ ${item.averageScore!.toStringAsFixed(1)}',
-                                                        color: colors.secondary,
-                                                      ),
-                                                    _MetaPill(
-                                                      text: item
-                                                          .publishingStatus
-                                                          .label,
-                                                      color: Colors.white,
-                                                    ),
-                                                    _MetaPill(
-                                                      text:
-                                                          item.totalChapters !=
-                                                                  null
-                                                              ? '${item.totalChapters} ch'
-                                                              : 'Ongoing',
-                                                      color: Colors.white70,
-                                                    ),
-                                                  ],
-                                                ),
-                                                if (desc.isNotEmpty) ...[
-                                                  const SizedBox(height: 7),
+                                            child: SingleChildScrollView(
+                                              physics:
+                                                  const NeverScrollableScrollPhysics(),
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
                                                   Text(
-                                                    desc,
+                                                    item.title,
                                                     maxLines: 2,
                                                     overflow:
                                                         TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: Colors.white
-                                                          .withValues(
-                                                            alpha: 0.85,
-                                                          ),
-                                                      fontSize: 12.5,
-                                                      height: 1.35,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 20,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      height: 1.15,
                                                     ),
                                                   ),
-                                                  if (isLongDesc) ...[
-                                                    const SizedBox(height: 4),
-                                                    GestureDetector(
-                                                      behavior: HitTestBehavior
-                                                          .opaque,
-                                                      onTap: () =>
-                                                          _showFullDescription(
-                                                        item,
-                                                      ),
-                                                      child: Padding(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .symmetric(
-                                                          vertical: 4,
+                                                  const SizedBox(height: 6),
+                                                  Wrap(
+                                                    spacing: 8,
+                                                    runSpacing: 5,
+                                                    crossAxisAlignment:
+                                                        WrapCrossAlignment
+                                                            .center,
+                                                    children: [
+                                                      if (item.averageScore !=
+                                                          null)
+                                                        _MetaPill(
+                                                          text:
+                                                              '★ ${item.averageScore!.toStringAsFixed(1)}',
+                                                          color:
+                                                              colors.secondary,
                                                         ),
-                                                        child: Text(
-                                                          'Show more',
-                                                          style: TextStyle(
-                                                            color: colors
-                                                                .secondary,
-                                                            fontSize: 12,
-                                                            fontWeight:
-                                                                FontWeight.w800,
+                                                      _MetaPill(
+                                                        text: item
+                                                            .publishingStatus
+                                                            .label,
+                                                        color: Colors.white,
+                                                      ),
+                                                      _MetaPill(
+                                                        text: item.totalChapters !=
+                                                                null
+                                                            ? '${item.totalChapters} ch'
+                                                            : 'Ongoing',
+                                                        color: Colors.white70,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  if (desc.isNotEmpty) ...[
+                                                    const SizedBox(height: 7),
+                                                    Text(
+                                                      desc,
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        color: Colors.white
+                                                            .withValues(
+                                                              alpha: 0.85,
+                                                            ),
+                                                        fontSize: 12.5,
+                                                        height: 1.35,
+                                                      ),
+                                                    ),
+                                                    if (isLongDesc) ...[
+                                                      const SizedBox(height: 4),
+                                                      GestureDetector(
+                                                        behavior:
+                                                            HitTestBehavior
+                                                                .opaque,
+                                                        onTap: () =>
+                                                            _showFullDescription(
+                                                          item,
+                                                        ),
+                                                        child: Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            vertical: 4,
+                                                          ),
+                                                          child: Text(
+                                                            'Show more',
+                                                            style: TextStyle(
+                                                              color: colors
+                                                                  .secondary,
+                                                              fontSize: 12,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w800,
+                                                            ),
                                                           ),
                                                         ),
                                                       ),
-                                                    ),
+                                                    ],
                                                   ],
                                                 ],
-                                              ],
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -749,33 +813,39 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                               ),
                             ),
                           ),
-                          // Top-right opaque circle `+` button kept steady outside press-scale
-                          Positioned(
-                            top: 14,
-                            right: 14,
-                            child: ListenableBuilder(
-                              listenable: widget.library,
-                              builder: (context, _) {
-                                final tracked =
-                                    widget.library.isTracked(item.id);
-                                return MangrinGlassSurface(
-                                  borderRadius: BorderRadius.circular(999),
-                                  blurSigma: 10,
-                                  tintColor: colors.background,
-                                  tintOpacity: 0.72,
-                                  glossIntensity: 1.1,
-                                  rimWidth: 1.0,
-                                  shadows: [
-                                    BoxShadow(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.22),
-                                      blurRadius: 12,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
+                        ),
+                        // Top-right circle `+` button kept steady outside press-scale
+                        // and free of BackdropFilter inside scrolling PageView.
+                        Positioned(
+                          top: 14,
+                          right: 14,
+                          child: ListenableBuilder(
+                            listenable: widget.library,
+                            builder: (context, _) {
+                              final tracked =
+                                  widget.library.isTracked(item.id);
+                              return Semantics(
+                                button: true,
+                                label: tracked
+                                    ? 'Edit ${item.title} in Stack'
+                                    : 'Add ${item.title} to Stack',
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.24),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
                                   child: Material(
-                                    type: MaterialType.transparency,
+                                    color: colors.background
+                                        .withValues(alpha: 0.92),
                                     shape: const CircleBorder(),
+                                    clipBehavior: Clip.antiAlias,
                                     child: InkWell(
                                       onTap: () => StackCategorySheet.show(
                                         context,
@@ -815,47 +885,51 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                       ),
                                     ),
                                   ),
-                                );
-                              },
-                            ),
+                                ),
+                              );
+                            },
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  );
-                },
-              ),
-            ),
-            if (totalCount > 1) ...[
-              const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(
-                  totalCount.clamp(0, 12),
-                  (index) {
-                    final dotCount = totalCount.clamp(1, 12);
-                    final mappedActive = activeIdx.clamp(0, dotCount - 1);
-                    final selected = index == mappedActive;
-                    return AnimatedContainer(
-                      duration: MangrinSpecs.fastAnim,
-                      curve: MangrinCurves.spring,
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: selected ? 20 : 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? colors.primary
-                            : colors.tertiary.withValues(alpha: 0.35),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    );
-                  },
+                  ),
                 ),
-              ),
-            ],
-          ],
-        );
-      },
+              );
+            },
+          ),
+        ),
+        if (totalCount > 1) ...[
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(
+              totalCount.clamp(0, 12),
+              (index) {
+                final dotCount = totalCount.clamp(1, 12);
+                final mappedActive = totalCount > dotCount
+                    ? (activeIdx * (dotCount - 1) / (totalCount - 1))
+                        .round()
+                        .clamp(0, dotCount - 1)
+                    : activeIdx.clamp(0, dotCount - 1);
+                final selected = index == mappedActive;
+                return AnimatedContainer(
+                  duration: MangrinSpecs.fastAnim,
+                  curve: MangrinCurves.spring,
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: selected ? 20 : 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? colors.primary
+                        : colors.tertiary.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -868,14 +942,10 @@ class _MetaPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.14),
+        color: Colors.black.withValues(alpha: 0.42),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.24),
-          width: 0.8,
-        ),
       ),
       child: Text(
         text,

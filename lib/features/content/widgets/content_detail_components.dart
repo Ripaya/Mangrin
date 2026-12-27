@@ -204,9 +204,7 @@ class OpaqueBackButton extends StatelessWidget {
     final colors = MangrinColors.of(context);
     return Material(
       color: colors.background,
-      shape: CircleBorder(
-        side: BorderSide(color: colors.borderSubtle, width: 0.8),
-      ),
+      shape: const CircleBorder(),
       elevation: 2,
       child: InkWell(
         onTap: onTap,

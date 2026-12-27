@@ -1,10 +1,9 @@
-import 'dart:ui';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../shell/widgets/mangrin_controls.dart';
+import '../../shell/widgets/mangrin_glass.dart';
 import '../models/reader_settings.dart';
 import '../reader_controller.dart';
 
@@ -67,24 +66,27 @@ class _ReaderSettingsSheetState extends State<ReaderSettingsSheet> {
           mq.size.height * 0.84,
         );
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: EdgeInsets.fromLTRB(12, 20, 12, 12 + mq.viewInsets.bottom),
-      child: ClipRRect(
+      child: MangrinGlassSurface(
         borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Material(
-            color: colors.background.withValues(alpha: 0.94),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-              side: BorderSide(color: colors.borderSubtle),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-                child: ListenableBuilder(
+        blurSigma: 12,
+        tintColor: isDark ? colors.surfaceElevated : colors.background,
+        tintOpacity: isDark ? 0.84 : 0.88,
+        rimWidth: 0.0,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+            child: ListenableBuilder(
                   listenable: widget.controller,
                   builder: (context, _) {
                     final ctrl = widget.controller;
@@ -208,8 +210,6 @@ class _ReaderSettingsSheetState extends State<ReaderSettingsSheet> {
                 ),
               ),
             ),
-          ),
-        ),
       ),
     );
   }
@@ -791,8 +791,8 @@ class _TintSwatch extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(999),
           side: BorderSide(
-            color: selected ? colors.primary : colors.borderSubtle,
-            width: selected ? 1.8 : 1.0,
+            color: selected ? colors.primary : Colors.transparent,
+            width: 1.8,
           ),
         ),
         clipBehavior: Clip.antiAlias,

@@ -40,10 +40,16 @@ class _TrackedRowCard extends StatelessWidget {
         tintColor: selected
             ? colors.primary.withValues(alpha: 0.16)
             : colors.surfaceElevated,
-        tintOpacity: selected ? 0.92 : (isDark ? 0.80 : 0.90),
-        glossIntensity: isDark ? 0.6 : 0.8,
-        rimWidth: 0.9,
+        tintOpacity: selected ? 0.92 : (isDark ? 0.90 : 0.92),
+        rimWidth: selected ? 2.0 : 0.0,
         rimAccent: selected ? colors.primary : null,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.05),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
         child: Material(
           type: MaterialType.transparency,
           borderRadius: BorderRadius.circular(24),

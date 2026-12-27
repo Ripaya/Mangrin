@@ -18,7 +18,8 @@ enum MangrinTab {
   final IconData icon;
 }
 
-/// Static-width floating frosted-glass capsule navigation bar.
+/// Static-width floating frosted-glass capsule navigation bar with stable
+/// Gaussian blur (constant sigma prevents per-frame kernel rebuild jank).
 ///
 /// Each tab occupies an identical fixed slot so the outer pill never changes
 /// dimensions when switching tabs; only the inner `primary` indicator glides
@@ -43,9 +44,7 @@ class MangrinFloatingNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    // +2 accounts for the 1px border on all four sides inside BoxDecoration.
-    final totalWidth =
-        _slotWidth * MangrinTab.values.length + _innerPadding * 2 + 2;
+    final totalWidth = _slotWidth * MangrinTab.values.length + _innerPadding * 2;
     final activeIndex = MangrinTab.values.indexOf(currentTab);
 
     return SafeArea(
@@ -53,25 +52,23 @@ class MangrinFloatingNavBar extends StatelessWidget {
       minimum: const EdgeInsets.only(bottom: 14),
       child: SizedBox(
         width: totalWidth,
-        height: _slotHeight + _innerPadding * 2 + 2,
+        height: _slotHeight + _innerPadding * 2,
         child: MangrinGlassSurface(
           borderRadius: BorderRadius.circular(999),
-          blurSigma: 14,
+          blurSigma: 12,
           tintColor: isDark ? colors.surfaceElevated : colors.background,
-          tintOpacity: isDark ? 0.62 : 0.72,
-          glossIntensity: 1.15,
-          rimWidth: 1.1,
-          rimAccent: colors.tertiary,
+          tintOpacity: isDark ? 0.76 : 0.82,
+          rimWidth: 0.0,
           padding: const EdgeInsets.all(_innerPadding),
           shadows: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.52 : 0.16),
-              blurRadius: 28,
-              offset: const Offset(0, 10),
+              color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.14),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
             ),
             BoxShadow(
               color: colors.primary.withValues(alpha: isDark ? 0.14 : 0.06),
-              blurRadius: 20,
+              blurRadius: 18,
               offset: const Offset(0, 4),
             ),
           ],
@@ -90,15 +87,11 @@ class MangrinFloatingNavBar extends StatelessWidget {
                     borderRadius: BorderRadius.circular(999),
                     boxShadow: [
                       BoxShadow(
-                        color: colors.primary.withValues(alpha: 0.42),
-                        blurRadius: 16,
+                        color: colors.primary.withValues(alpha: 0.36),
+                        blurRadius: 14,
                         offset: const Offset(0, 4),
                       ),
                     ],
-                  ),
-                  child: const MangrinCapsuleGloss(
-                    borderRadius: BorderRadius.all(Radius.circular(999)),
-                    strength: 1.05,
                   ),
                 ),
               ),

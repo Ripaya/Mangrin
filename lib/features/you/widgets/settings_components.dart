@@ -65,7 +65,6 @@ class _SettingDropdownRow<T> extends StatelessWidget {
             decoration: BoxDecoration(
               color: colors.surfaceControl,
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: colors.borderSubtle, width: 0.9),
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<T>(

@@ -66,16 +66,28 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
     ChapterDisplayMode displayMode,
   ) async {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: colors.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: Colors.transparent,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
+        builder: (ctx, setModalState) => Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          child: MangrinGlassSurface(
+            borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+            blurSigma: 12,
+            tintColor: isDark ? colors.surfaceElevated : colors.background,
+            tintOpacity: isDark ? 0.84 : 0.88,
+            rimWidth: 0.0,
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            shadows: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+                blurRadius: 28,
+                offset: const Offset(0, 10),
+              ),
+            ],
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,16 +166,28 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
 
   Future<void> _openSortSheet() async {
     final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: colors.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: Colors.transparent,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
+        builder: (ctx, setModalState) => Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          child: MangrinGlassSurface(
+            borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+            blurSigma: 12,
+            tintColor: isDark ? colors.surfaceElevated : colors.background,
+            tintOpacity: isDark ? 0.84 : 0.88,
+            rimWidth: 0.0,
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            shadows: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+                blurRadius: 28,
+                offset: const Offset(0, 10),
+              ),
+            ],
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,

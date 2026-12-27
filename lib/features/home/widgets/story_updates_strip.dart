@@ -120,54 +120,42 @@ class StoryUpdatesStrip extends StatelessWidget {
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(17),
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        ColorFiltered(
-                                          colorFilter: allSeen
-                                              ? const ColorFilter.matrix(<double>[
-                                                  0.2126, 0.7152, 0.0722, 0, 0,
-                                                  0.2126, 0.7152, 0.0722, 0, 0,
-                                                  0.2126, 0.7152, 0.0722, 0, 0,
-                                                  0, 0, 0, 0.72, 0,
-                                                ])
-                                              : const ColorFilter.mode(
-                                                  Colors.transparent,
-                                                  BlendMode.dst,
-                                                ),
-                                          child: media.coverUrl != null &&
-                                                  media.coverUrl!.isNotEmpty
-                                              ? MangrinNetworkImage(
-                                                  url: media.coverUrl,
-                                                  fit: BoxFit.cover,
-                                                  cacheWidth: 210,
-                                                  fallbackColor:
-                                                      colors.surfaceElevated,
-                                                )
-                                              : Container(
-                                                  color: colors.surfaceElevated,
-                                                  alignment: Alignment.center,
-                                                  child: Text(
-                                                    media.title.isNotEmpty
-                                                        ? media
-                                                            .title.characters.first
-                                                            .toUpperCase()
-                                                        : 'M',
-                                                    style: TextStyle(
-                                                      fontWeight: FontWeight.w800,
-                                                      color: colors.onBackground,
-                                                    ),
-                                                  ),
-                                                ),
-                                        ),
-                                        if (!allSeen)
-                                          const MangrinGlossOverlay(
-                                            borderRadius: BorderRadius.all(
-                                              Radius.circular(17),
+                                    child: ColorFiltered(
+                                      colorFilter: allSeen
+                                          ? const ColorFilter.matrix(<double>[
+                                              0.2126, 0.7152, 0.0722, 0, 0,
+                                              0.2126, 0.7152, 0.0722, 0, 0,
+                                              0.2126, 0.7152, 0.0722, 0, 0,
+                                              0, 0, 0, 0.72, 0,
+                                            ])
+                                          : const ColorFilter.mode(
+                                              Colors.transparent,
+                                              BlendMode.dst,
                                             ),
-                                            intensity: 0.7,
-                                          ),
-                                      ],
+                                      child: media.coverUrl != null &&
+                                              media.coverUrl!.isNotEmpty
+                                          ? MangrinNetworkImage(
+                                              url: media.coverUrl,
+                                              fit: BoxFit.cover,
+                                              cacheWidth: 210,
+                                              fallbackColor:
+                                                  colors.surfaceElevated,
+                                            )
+                                          : Container(
+                                              color: colors.surfaceElevated,
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                media.title.isNotEmpty
+                                                    ? media.title.characters
+                                                        .first
+                                                        .toUpperCase()
+                                                    : 'M',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.onBackground,
+                                                ),
+                                              ),
+                                            ),
                                     ),
                                   ),
                                 ),
@@ -233,16 +221,23 @@ class _StoryEmptyPrompt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: MangrinGlassSurface(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
         blurSigma: 0,
         tintColor: colors.surfaceElevated,
-        tintOpacity: 0.85,
-        glossIntensity: 0.75,
-        rimWidth: 0.9,
+        tintOpacity: isDark ? 0.90 : 0.92,
+        rimWidth: 0.0,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
         child: SizedBox(
           width: double.infinity,
           child: Text(

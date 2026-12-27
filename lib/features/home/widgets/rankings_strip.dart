@@ -61,11 +61,10 @@ class RankingsStrip extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: MangrinGlassSurface(
                       borderRadius: BorderRadius.circular(999),
-                      blurSigma: 10,
+                      blurSigma: 0,
                       tintColor: colors.surfaceElevated,
-                      tintOpacity: 0.72,
-                      glossIntensity: 1.0,
-                      rimWidth: 1.0,
+                      tintOpacity: 0.94,
+                      rimWidth: 0.0,
                       shadows: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.14),
@@ -167,26 +166,11 @@ class RankingsStrip extends StatelessWidget {
                               ),
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(20),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    MangrinNetworkImage(
-                                      url: item.coverUrl,
-                                      fit: BoxFit.cover,
-                                      cacheWidth: 384,
-                                      fallbackColor: colors.surfaceElevated,
-                                    ),
-                                    const MangrinGlossOverlay(
-                                      borderRadius:
-                                          BorderRadius.all(Radius.circular(20)),
-                                      intensity: 0.65,
-                                    ),
-                                    const MangrinGlassRim(
-                                      borderRadius:
-                                          BorderRadius.all(Radius.circular(20)),
-                                      strokeWidth: 1.0,
-                                    ),
-                                  ],
+                                child: MangrinNetworkImage(
+                                  url: item.coverUrl,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 384,
+                                  fallbackColor: colors.surfaceElevated,
                                 ),
                               ),
                             ),

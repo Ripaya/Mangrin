@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import 'brand_primitives.dart';
 import 'header_search_controller.dart';
+import 'mangrin_controls.dart';
 import 'mangrin_glass.dart';
 
 /// Sliver header with inverted capsule curves, animated morphed wordmark,
@@ -17,6 +18,7 @@ class MangrinSliverHeader extends StatefulWidget {
     this.wordmarkKey = const ValueKey('mangrin_wordmark'),
     this.onSubmitSearch,
     this.trailingActions = const [],
+    this.showSearchButton = true,
   });
 
   final HeaderSearchController searchController;
@@ -26,6 +28,7 @@ class MangrinSliverHeader extends StatefulWidget {
   final Key wordmarkKey;
   final ValueChanged<String>? onSubmitSearch;
   final List<Widget> trailingActions;
+  final bool showSearchButton;
 
   @override
   State<MangrinSliverHeader> createState() => _MangrinSliverHeaderState();
@@ -84,12 +87,11 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
             padding: const EdgeInsets.fromLTRB(16, 48, 16, 20),
             child: MangrinGlassSurface(
               borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-              blurSigma: 14,
+              blurSigma: 12,
               tintColor: colors.background,
-              tintOpacity: 0.86,
-              glossIntensity: 0.95,
-              rimWidth: 1.05,
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              tintOpacity: 0.88,
+              rimWidth: 0.0,
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.sizeOf(context).height * 0.68,
@@ -99,6 +101,8 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        const MangrinSheetHandle(),
+                        const SizedBox(height: 10),
                         Row(
                           children: [
                             Text(
@@ -216,16 +220,17 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           child: MangrinGlassSurface(
             borderRadius: BorderRadius.circular(28),
-            blurSigma: 14,
+            blurSigma: 12,
             tintColor: colors.background,
-            tintOpacity: 0.86,
-            glossIntensity: 0.95,
-            rimWidth: 1.05,
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            tintOpacity: 0.88,
+            rimWidth: 0.0,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
             child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    const MangrinSheetHandle(),
+                    const SizedBox(height: 10),
                     Text(
                       title,
                       style: TextStyle(
@@ -329,6 +334,7 @@ class _MangrinSliverHeaderState extends State<MangrinSliverHeader> {
             wordmarkKey: widget.wordmarkKey,
             onSubmitSearch: widget.onSubmitSearch,
             trailingActions: widget.trailingActions,
+            showSearchButton: widget.showSearchButton,
             filterLabel: filterLabel,
             sortLabel: sortLabel,
             queryActive: ctrl.isActive,
@@ -376,6 +382,7 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.trailingCount,
     this.onSubmitSearch,
     this.trailingActions = const [],
+    this.showSearchButton = true,
     this.onOpenFilter,
     this.onOpenSort,
   });
@@ -399,6 +406,7 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
   final int trailingCount;
   final ValueChanged<String>? onSubmitSearch;
   final List<Widget> trailingActions;
+  final bool showSearchButton;
   final VoidCallback? onOpenFilter;
   final VoidCallback? onOpenSort;
 
@@ -498,19 +506,21 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
                               trailingActions[i],
                             ],
                           ],
-                          const SizedBox(width: 10),
-                          _OpaqueSearchButton(
-                            isOpen: expanded,
-                            onTap: () {
-                              if (searchController.isActive) {
-                                searchController.clearAll();
-                              } else if (searchController.isOpen) {
-                                searchController.closeIfIdle();
-                              } else {
-                                searchController.open();
-                              }
-                            },
-                          ),
+                          if (showSearchButton) ...[
+                            const SizedBox(width: 10),
+                            _OpaqueSearchButton(
+                              isOpen: expanded,
+                              onTap: () {
+                                if (searchController.isActive) {
+                                  searchController.clearAll();
+                                } else if (searchController.isOpen) {
+                                  searchController.closeIfIdle();
+                                } else {
+                                  searchController.open();
+                                }
+                              },
+                            ),
+                          ],
                         ],
                       ),
                       if (expanded) ...[
@@ -661,6 +671,7 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
         activeFilterCount != oldDelegate.activeFilterCount ||
         hasActiveSort != oldDelegate.hasActiveSort ||
         trailingCount != oldDelegate.trailingCount ||
+        showSearchButton != oldDelegate.showSearchButton ||
         actionsChanged ||
         (onOpenFilter == null) != (oldDelegate.onOpenFilter == null) ||
         (onOpenSort == null) != (oldDelegate.onOpenSort == null) ||
@@ -699,40 +710,29 @@ class _OpaqueSearchButton extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           customBorder: const CircleBorder(),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              const Positioned.fill(
-                child: MangrinGlassRim(
-                  borderRadius: BorderRadius.all(Radius.circular(999)),
-                  strokeWidth: 1.0,
+          child: SizedBox(
+            width: MangrinSpecs.circleButtonSize,
+            height: MangrinSpecs.circleButtonSize,
+            child: AnimatedSwitcher(
+              duration: MangrinSpecs.fastAnim,
+              switchInCurve: const Cubic(0.22, 1.14, 0.36, 1.0),
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => RotationTransition(
+                turns:
+                    Tween<double>(begin: 0.85, end: 1.0).animate(animation),
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.72, end: 1.0)
+                      .animate(animation),
+                  child: FadeTransition(opacity: animation, child: child),
                 ),
               ),
-              SizedBox(
-                width: MangrinSpecs.circleButtonSize,
-                height: MangrinSpecs.circleButtonSize,
-                child: AnimatedSwitcher(
-                  duration: MangrinSpecs.fastAnim,
-                  switchInCurve: const Cubic(0.22, 1.14, 0.36, 1.0),
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) => RotationTransition(
-                    turns:
-                        Tween<double>(begin: 0.85, end: 1.0).animate(animation),
-                    child: ScaleTransition(
-                      scale: Tween<double>(begin: 0.72, end: 1.0)
-                          .animate(animation),
-                      child: FadeTransition(opacity: animation, child: child),
-                    ),
-                  ),
-                  child: Icon(
-                    isOpen ? Icons.close_rounded : Icons.search_rounded,
-                    key: ValueKey(isOpen),
-                    size: 22,
-                    color: colors.onBackground,
-                  ),
-                ),
+              child: Icon(
+                isOpen ? Icons.close_rounded : Icons.search_rounded,
+                key: ValueKey(isOpen),
+                size: 22,
+                color: colors.onBackground,
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -759,10 +759,6 @@ class _FilterPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: selected ? colors.primary : colors.surfaceControl,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: selected ? Colors.transparent : colors.borderSubtle,
-          width: 0.9,
-        ),
         boxShadow: selected
             ? [
                 BoxShadow(
@@ -773,38 +769,25 @@ class _FilterPill extends StatelessWidget {
               ]
             : null,
       ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          if (selected)
-            const Positioned.fill(
-              child: MangrinCapsuleGloss(
-                borderRadius: BorderRadius.all(Radius.circular(999)),
-                strength: 0.85,
-              ),
-            ),
-          Material(
-            type: MaterialType.transparency,
-            borderRadius: BorderRadius.circular(999),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(999),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: selected ? colors.onPrimary : colors.onBackground,
-                  ),
-                ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: selected ? colors.onPrimary : colors.onBackground,
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }

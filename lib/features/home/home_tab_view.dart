@@ -147,7 +147,23 @@ class _HomeTabViewState extends State<HomeTabView> {
   void _onTasteInputsChanged() {
     if (!mounted) return;
     setState(() {
-      _recomputePersonalizedFeeds(updateCarousel: true);
+      // Keep the visible carousel stable during in-session taps and tracking
+      // so the `+` button can smoothly morph into `✓` instead of evicting the
+      // card under the user's finger. Newly dismissed items are dropped right
+      // away (and refilled if too few remain).
+      _recomputePersonalizedFeeds(updateCarousel: _carouselItems.isEmpty);
+      if (_carouselItems.isNotEmpty) {
+        final filtered = _carouselItems
+            .where((item) => !_personalization.isDismissed(item.id))
+            .toList(growable: false);
+        if (filtered.length != _carouselItems.length) {
+          if (filtered.length >= 4) {
+            _carouselItems = filtered;
+          } else {
+            _recomputePersonalizedFeeds(updateCarousel: true);
+          }
+        }
+      }
     });
     _scheduleTargetedRefreshIfShifted();
   }

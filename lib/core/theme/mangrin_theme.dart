@@ -232,11 +232,11 @@ class MangrinTheme {
             const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(20),
-          borderSide: BorderSide(color: tokens.borderSubtle, width: 0.9),
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(20),
-          borderSide: BorderSide(color: tokens.borderSubtle, width: 0.9),
+          borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(20),
@@ -244,10 +244,7 @@ class MangrinTheme {
         ),
         disabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(20),
-          borderSide: BorderSide(
-            color: tokens.borderSubtle.withValues(alpha: 0.5),
-            width: 0.9,
-          ),
+          borderSide: BorderSide.none,
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(20),
@@ -264,12 +261,7 @@ class MangrinTheme {
         selectedColor: tokens.primary,
         disabledColor: tokens.surfaceElevated,
         checkmarkColor: Colors.white,
-        side: WidgetStateBorderSide.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return BorderSide(color: tokens.primary, width: 1.0);
-          }
-          return BorderSide(color: tokens.borderSubtle, width: 0.9);
-        }),
+        side: BorderSide.none,
         labelStyle: TextStyle(
           fontFamily: fontFamily,
           fontSize: 12.5,
@@ -373,7 +365,6 @@ class MangrinTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
-          side: BorderSide(color: tokens.borderSubtle.withValues(alpha: 0.7)),
         ),
         titleTextStyle: TextStyle(
           fontFamily: fontFamily,
@@ -410,7 +401,6 @@ class MangrinTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: tokens.borderSubtle.withValues(alpha: 0.8)),
         ),
         textStyle: TextStyle(
           fontFamily: fontFamily,
