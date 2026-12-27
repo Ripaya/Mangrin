@@ -195,3 +195,80 @@ double _powHalf(double exponent) {
   // ln(2) = 0.6931471805599453
   return _expImpl(-0.6931471805599453 * exponent);
 }
+
+/// Exact persisted snapshot of a user's upvote (`+1`) or downvote (`-1`) on a
+/// title so unvoting or flipping applies exact delta reversal without drift.
+class _TitleVoteRecord {
+  const _TitleVoteRecord({
+    required this.direction,
+    required this.genres,
+    required this.genreLabels,
+    required this.pairs,
+    required this.tags,
+    required this.tagLabels,
+    required this.format,
+    required this.updatedAtMs,
+  });
+
+  /// `+1` for upvote, `-1` for downvote.
+  final int direction;
+  final List<String> genres;
+  final Map<String, String> genreLabels;
+  final List<String> pairs;
+  final List<String> tags;
+  final Map<String, String> tagLabels;
+  final MediaFormat format;
+  final int updatedAtMs;
+
+  Map<String, dynamic> toJson() => {
+        'd': direction,
+        'g': genres,
+        if (genreLabels.isNotEmpty) 'gl': genreLabels,
+        if (pairs.isNotEmpty) 'p': pairs,
+        'tg': tags,
+        if (tagLabels.isNotEmpty) 'tl': tagLabels,
+        'f': format.name,
+        't': updatedAtMs,
+      };
+
+  static _TitleVoteRecord? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final d = (raw['d'] as num?)?.toInt();
+    if (d == null || (d != 1 && d != -1)) return null;
+    final t = (raw['t'] as num?)?.toInt() ?? 0;
+    final genres = (raw['g'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString().trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    final rawGenreLabels = raw['gl'];
+    final genreLabels = <String, String>{
+      if (rawGenreLabels is Map)
+        for (final e in rawGenreLabels.entries)
+          e.key.toString(): e.value.toString(),
+    };
+    final pairs = (raw['p'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString().trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    final tags = (raw['tg'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString().trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    final rawTagLabels = raw['tl'];
+    final tagLabels = <String, String>{
+      if (rawTagLabels is Map)
+        for (final e in rawTagLabels.entries)
+          e.key.toString(): e.value.toString(),
+    };
+    return _TitleVoteRecord(
+      direction: d,
+      genres: genres,
+      genreLabels: genreLabels,
+      pairs: pairs,
+      tags: tags,
+      tagLabels: tagLabels,
+      format: MediaFormat.fromKey(raw['f']?.toString()),
+      updatedAtMs: t,
+    );
+  }
+}
