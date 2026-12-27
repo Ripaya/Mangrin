@@ -55,4 +55,20 @@ class AppConstants {
   static const String trailerCacheStorageKey = 'mangrin_trailer_cache_v2';
   static const String chapterReleaseStateStorageKey =
       'mangrin_chapter_release_state_v1';
+
+  // Decentralized Nostr voting (NIP-73 / custom kind 31700 with kind 17 fallback).
+  static const List<String> defaultNostrRelays = [
+    'wss://relay.damus.io',
+    'wss://nos.lol',
+    'wss://relay.snort.social',
+  ];
+  static const String nostrPrivateKeyStorageKey = 'mangrin_nostr_privkey_v1';
+  static const String nostrVoteCacheStorageKey = 'mangrin_nostr_vote_cache_v1';
+  static const String nostrLocalVotesStorageKey = 'mangrin_nostr_local_votes_v1';
+  static const String nostrRelaysStorageKey = 'mangrin_nostr_relays_v1';
+  static const int nostrVoteKind = 31700;
+  static const int nostrVoteFallbackKind = 17;
+  static const int nostrVoteDeleteKind = 5;
+  static const String nostrVoteTag = 'mangrin-vote';
+  static const int nostrVotePowBits = 8;
 }

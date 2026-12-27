@@ -46,6 +46,7 @@ dependencies:
   path_provider: ^2.1.0
   mahomi_plugin:
     path: ../Mahomi/reference/dart
+  dart_nostr: ^11.2.0
 
 dev_dependencies:
   flutter_test:
