@@ -4,7 +4,7 @@ This file stores persistent project understandings, rules, architecture invarian
 
 ## Project Identity
 - **Name:** Mangrin
-- **Current Version:** `0.3.8-alpha+22` (in `pubspec.yaml`, App ID `manga.grin`)
+- **Current Version:** `0.3.9-alpha+23` (in `pubspec.yaml`, App ID `manga.grin`)
 - **Platform Target:** Android (Flutter), compiled locally on Termux (`aarch64`).
 - **Scope for `0.0.1-alpha`:**
   - Minimal, functional UI (style-first foundation before heavy brand polish and extra features).
@@ -27,7 +27,7 @@ Keep these root markdown files updated whenever architecture, design, or milesto
 2. **Minimal Curved UI & Semantic Colors:** UI components must use `MangrinColors.of(context)` (`primary`, `secondary`, `tertiary`, `background`, `onBackground`) rather than hardcoded hex values in widgets, use bundled **Nunito** typography, and keep screens free of unrequested text or clutter. The app shell uses strictly three tabs: `Home`, `Stack`, and `You`.
 3. **Offline-First Local State:** Reading lists, progress increments, and cached metadata/news must persist locally via `SharedPreferences` (JSON serialized) so the user's library works offline.
 4. **Git Discipline:** Commit logically with clear conventional messages (`feat:`, `fix:`, `docs:`, `chore:`, `build:`). Never commit `android/local.properties`, `.dart_tool/`, or `build/`.
-5. **Version Discipline:** Keep `pubspec.yaml` version aligned with `PROGRESS.md` (`0.3.8-alpha` for current milestone).
+5. **Version Discipline:** Keep `pubspec.yaml` version aligned with `PROGRESS.md` (`0.3.9-alpha` for current milestone).
 6. **Brand Identity Palette:** Use `#E00001` (Primary Crimson), `#BED050` (Secondary Chartreuse), `#98938B` (Warm Stone silhouette/touches), `#FFFFFF` (Light bg), and `#000000` (Dark bg) for all brand assets and upcoming Brand UI updates (see `BRANDING.md`).
 
 ## Termux Local Build Environment (`aarch64`)

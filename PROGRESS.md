@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.8-alpha+22` • App ID: `manga.grin`
+## Current Version: `0.3.9-alpha+23` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -88,6 +88,26 @@
   - Replaced Home `Best` with personalized **`For You`** directly below the squircle strip, powered by real targeted AniList discovery queries, disk-cached per profile signature, and wired into the banner carousel (with long-press `More like this` / `Not interested` sheet) and Search ranking
   - Introduced `mangrin_glass.dart` liquid-glass and gloss primitives (`MangrinGlassSurface`, `MangrinGlassRimPainter`, `MangrinGlossOverlay`, `MangrinGlossSheen`, `MangrinCapsuleGloss`) and applied them across ambient background, floating nav bar, header/sheets, controls, cards, carousel, squircle/rankings strips, `[Menu | Read]` pill, and content sheets
   - Updated brand app, adaptive, monochrome, and notification icons; stabilized chip border widths across toggle states; verified `flutter analyze` (0 issues), XML/SVG integrity, and all 219 tests passing
+
+- [x] Minimal About, app + Mahomi updates, frosted Gaussian/motion blur & icon dot cleanup:
+  - Redesigned `AboutScreen` to display strictly `App ID`, `Version`, and active `Mahomi` module alongside casual `Auto-updates` and `Check for updates` controls (removed description, build number, changelog, and Mahomi Sources blurb)
+  - Added `AppUpdateService` + `ApkManifestInspector` (HTTP `Range` binary `AndroidManifest.xml` inspection) + native Android APK info/verification/FileProvider installer channels in `MainActivity.kt` and `file_paths.xml`
+  - Checks Google Drive APK link (`last-modified` date first, in-file manifest inspection when newer/missing/size changed), supports per-version Ignore or Update for both Mangrin and Mahomi, and warns whenever Mahomi's `min_app_version` exceeds the installed app version
+  - Added casual frosted `showMangrinUpdateSheet` prompt (triggered once per session when auto-updates find actionable updates or warnings) and inline incompatibility banner inside `MahomiScreen`
+  - Replaced all glossy highlights (`MangrinGlossOverlay`, `MangrinGlossSheen`, `MangrinCapsuleGloss`) with matte frosted glassmorphism, deeper Gaussian blur, directional swipe/scroll/tab/route motion blur (`MangrinGlassSurface`, `MangrinMotionBlur`, `MangrinDirectionalBlurVeil`, `MangrinScrollBlurTracker`)
+  - Removed the small top-right chartreuse circle from `ic_launcher_foreground.xml` and `mangrin_icon_{foreground,light,dark}.svg`, and regenerated all branding and mipmap PNGs
+  - Removed all thin white rims/borders across glass surfaces, cards, chips, buttons, pills, nav bar, header, dialogs, sheets, carousel meta pills, and reader overlays (`MangrinGlassSurface.rimWidth` defaults to `0.0`); fixed `MangrinFloatingNavBar` `+2px` asymmetric border padding
+  - Fixed `HomeBannerCarousel` swipe fog wash, nested `BackdropFilter`/`Opacity` drag glitches over `AndroidView` trailers, overflow under scaled text, proportional >12 indicator dots, stable slot keys & `PageController` index sync on repo-banner/dismiss updates, and kept newly tracked cards visible on Home so `+` smoothly morphs into `✓`
+  - Unified all modal sheets/dialogs (`YouTabView`, `StackCategorySheet`, `stack_tab_sheets`, `DownloadsQueueSheet`, `ChaptersScreen`, `ReaderSettingsSheet`, `ReaderChapterJumpSheet`) and card shadows/radii (`YouTabView`, `MahomiScreen`, `DataSecurityScreen`, `AboutScreen`, `RankingsScreen`, `AppLockScreen`, `CrashFallbackScreen`) around borderless matte frosted `MangrinGlassSurface` / `MangrinSectionCard`
+
+- [x] Finish-only chapter completion, AniList custom lists, per-title tracking popup & unified selection toolbar (`0.3.9-alpha+23`):
+  - Fixed `ReaderController` and `ReaderScreen` so chapters are marked finished **only** when reaching the final page via active reading/scrolling (continuous scroll `>= 98.5%` / bottom `32px`) or advancing past a 1-page chapter via `nextChapter()` — never at 50%, on load/resume, or while scrubbing preview
+  - Separated `ReadingStatus` from Stack Categories app-wide: removed status tabs from Stack's secondary Category capsule bar (now strictly `All` + `#Category` tags), added dedicated `Reading Status` filter section inside Filter & Sort, renamed tri-state group to `Filters` (`Finished` strictly checks publishing status, `AniList` checks per-title sync toggle), separated `Reading Status` and `Categories` headings in `StackCategorySheet`, changed Content View status badge icon off `Icons.layers_rounded`, and renamed AniList import label to `Import AniList Lists to Stack`
+  - Added full AniList custom list support: fetches `Viewer.mediaListOptions.mangaList.customLists`, `MediaList.customLists`, and `MediaListCollection.lists.isCustomList` + `entries.customLists` (deduplicating titles across multiple lists without clobbering local progress, adding custom lists to Stack categories and `trackerStates['AniList'].customLists`), shows custom lists + refresh in `AniListAccountScreen`, and sends `customLists` via `SaveMediaListEntry` strictly when explicitly supplied
+  - Removed Global/Specific tracking mode settings, exception services, dead conflict priority, and unused AniList `autoUpdateProgress`/`autoMarkCompleted` toggles from `AccountsScreen`, `AniListAccountScreen`, and `AppPreferencesRepository`; replaced with explicit per-title `anilistTrackingEnabled` flag (migrating legacy `trackerStates['AniList']` entries automatically)
+  - Redesigned `ContentTrackingSheet` (shared in Content View & Chapter View menus) to clearly separate Stack membership + title info, Local on-device tracking, and AniList tracking with toggle switch, custom list chips, and an expandable live `SaveMediaListEntry` payload inspector (exact variables from `buildSaveMediaListPayload`, remote diffs, floored decimal note, Pull remote, Copy JSON)
+  - Added shared borderless matte frosted two-tier `MangrinSelectionToolbar` (`mangrin_selection_toolbar.dart`) across Stack, Chapters, and History screens plus frosted reader page long-press menu
+  - Fixed `HistoryScreen` multi-select "Add to Stack" calling `ensureState` (`inStack: false`) instead of `trackMedia`, fixed `ChaptersScreen._markChaptersUnread` leaving stale `chaptersRead` when unreading highest chapter, and cleaned up stale You deep-search `Conflict Priority` entry
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

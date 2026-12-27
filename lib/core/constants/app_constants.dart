@@ -1,12 +1,12 @@
-/// Application-wide constants for Mangrin `0.3.8-alpha` (build 22).
+/// Application-wide constants for Mangrin `0.3.9-alpha` (build 23).
 class AppConstants {
   const AppConstants._();
 
   static const String appName = 'Mangrin';
   static const String appId = 'manga.grin';
-  static const String appVersion = '0.3.8-alpha';
-  static const int buildNumber = 22;
-  static const String userAgent = 'Mangrin/0.3.8-alpha (Android; Flutter)';
+  static const String appVersion = '0.3.9-alpha';
+  static const int buildNumber = 23;
+  static const String userAgent = 'Mangrin/0.3.9-alpha (Android; Flutter)';
 
   static const String anilistGraphqlUrl = 'https://graphql.anilist.co';
   static const String anilistAuthUrl =
@@ -27,6 +27,13 @@ class AppConstants {
       '1zRJ99nWT2T4hpbkJnJwyw9gSMPzJkWB8';
   static const String mahomiBundleResourceKey = '';
   static const Duration mahomiBundleCheckInterval = Duration(minutes: 2);
+
+  // Google Drive single-file Mangrin APK (public Viewer share link).
+  static const String appUpdateDriveFileId =
+      '1ZWaNjR9k8SwiNJpFU_r8zzcijtARnv_u';
+  static const String appUpdateDriveUrl =
+      'https://drive.google.com/file/d/1ZWaNjR9k8SwiNJpFU_r8zzcijtARnv_u/view?usp=drivesdk';
+  static const Duration appUpdateCheckInterval = Duration(hours: 6);
 
   static const String libraryStorageKey = 'mangrin_library_v1';
   static const String libraryRecoveryKey = 'mangrin_library_recovery_v1';
