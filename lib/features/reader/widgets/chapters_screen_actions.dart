@@ -311,6 +311,39 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
           incognito: prefs?.incognitoMode ?? false,
         ),
       );
+      if (progress > existing.chaptersRead) {
+        unawaited(
+          OnDevicePersonalizationEngine.shared.recordChapterRead(
+            widget.media,
+            chapterKey: 'ch_${progress.toStringAsFixed(1)}',
+            enabled: prefs?.personalizationEnabled ?? true,
+            incognito: prefs?.incognitoMode ?? false,
+            library: widget.library,
+          ),
+        );
+      }
+      if (nextStatus == ReadingStatus.completed &&
+          existing.status != ReadingStatus.completed) {
+        unawaited(
+          OnDevicePersonalizationEngine.shared.recordFavoriteOrComplete(
+            widget.media,
+            enabled: prefs?.personalizationEnabled ?? true,
+            incognito: prefs?.incognitoMode ?? false,
+            library: widget.library,
+          ),
+        );
+      } else if (nextStatus == ReadingStatus.dropped &&
+          existing.status != ReadingStatus.dropped) {
+        unawaited(
+          OnDevicePersonalizationEngine.shared.recordEarlyDrop(
+            widget.media,
+            chaptersRead: progress,
+            enabled: prefs?.personalizationEnabled ?? true,
+            incognito: prefs?.incognitoMode ?? false,
+            library: widget.library,
+          ),
+        );
+      }
     }
     if (existing.anilistTrackingEnabled &&
         progressChanged &&

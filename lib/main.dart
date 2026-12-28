@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/constants/app_constants.dart';
 import 'core/crash/crash_guard.dart';
 import 'core/navigation/trailer_route_observer.dart';
+import 'core/personalization/on_device_personalization_engine.dart';
 import 'core/services/native_platform_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/theme/mangrin_theme.dart';
@@ -46,9 +47,16 @@ Future<void> main() async {
         anilistAuth.load(),
         HistoryService.shared.load(),
         PersonalizationService.shared.load(),
+        OnDevicePersonalizationEngine.shared.load(),
         UpdateEventsService.shared.load(),
         ChapterDownloadService.shared.restoreQueue(),
       ]);
+      // Keep the on-device rulebook synced whenever Mahomi loads/refreshes a bundle.
+      MahomiService.shared.addListener(() {
+        OnDevicePersonalizationEngine.shared.applyBundle(
+          MahomiService.shared.activeBundle,
+        );
+      });
       // Load cached Mahomi bundle immediately, then run due auto-update checks
       // (both Mangrin APK and Mahomi bundle) before checking new chapters.
       unawaited(
@@ -56,6 +64,9 @@ Future<void> main() async {
           var checkedUpdates = false;
           try {
             await MahomiService.shared.ensureBundleLoaded();
+            OnDevicePersonalizationEngine.shared.applyBundle(
+              MahomiService.shared.activeBundle,
+            );
             if (prefs.autoUpdatesEnabled) {
               checkedUpdates = true;
               await AppUpdateService.shared.checkAll(

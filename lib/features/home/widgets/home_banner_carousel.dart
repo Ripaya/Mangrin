@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/navigation/mangrin_page_route.dart';
+import '../../../core/personalization/on_device_personalization_engine.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/mangrin_snackbar.dart';
 import '../../../data/models/media_item.dart';
@@ -82,6 +83,14 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
         item,
         enabled: prefs?.personalizationEnabled ?? true,
         incognito: prefs?.incognitoMode ?? false,
+      ),
+    );
+    unawaited(
+      OnDevicePersonalizationEngine.shared.recordImpression(
+        item,
+        enabled: prefs?.personalizationEnabled ?? true,
+        incognito: prefs?.incognitoMode ?? false,
+        library: widget.library,
       ),
     );
   }
@@ -398,6 +407,12 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                     item,
                     enabled: enabled,
                     incognito: incognito,
+                  );
+                  await OnDevicePersonalizationEngine.shared.recordNotInterested(
+                    item,
+                    enabled: enabled,
+                    incognito: incognito,
+                    library: widget.library,
                   );
                   if (!mounted) return;
                   showMangrinSnackBar(

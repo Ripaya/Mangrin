@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../../core/personalization/on_device_personalization_engine.dart';
 import '../../../core/utils/chapter_utils.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/models/source_models.dart';
@@ -72,6 +73,7 @@ class ReadingSessionLauncher {
           ) ?? 0)
         : 0;
 
+    final sessionId = '${media.id}_${DateTime.now().millisecondsSinceEpoch}';
     final ctrl = ReaderController(
       source: source,
       chapters: orderedChapters,
@@ -102,6 +104,7 @@ class ReadingSessionLauncher {
         downloads: downloadService,
         downloadPageLoader: downloadPageLoader ?? pageLoader,
         sourceId: MahomiService.sourceIdFromExtension(source.id),
+        sessionId: sessionId,
       ),
     );
 
@@ -148,14 +151,26 @@ class ReadingSessionLauncher {
     required ChapterDownloadService downloads,
     required Future<List<PageUrl>> Function(DEpisode chapter)? downloadPageLoader,
     String? sourceId,
+    String sessionId = 'default',
   }) {
+    final epKey = chapterKey(episode);
+    unawaited(
+      OnDevicePersonalizationEngine.shared.recordChapterRead(
+        media,
+        chapterKey: epKey,
+        sessionId: sessionId,
+        enabled: prefs?.personalizationEnabled ?? true,
+        incognito: prefs?.incognitoMode ?? false,
+        library: library,
+      ),
+    );
     final chapterNumber = parseEpisodeNumber(episode, title: media.title);
     if (chapterNumber != null) {
       unawaited(
         TrackingSyncService.syncReadingProgress(
           mediaId: media.id,
           chaptersRead: chapterNumber,
-          chapterKey: chapterKey(episode),
+          chapterKey: epKey,
           syncDuplicateNumbers: prefs?.autoMarkDuplicateChapters ?? true,
           library: library,
           prefs: prefs,
@@ -164,7 +179,6 @@ class ReadingSessionLauncher {
       );
     }
     if (prefs == null) return;
-    final epKey = chapterKey(episode);
     unawaited(
       downloads.applyAutoDeleteAfterRead(
         mediaId: media.id,

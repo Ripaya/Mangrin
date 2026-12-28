@@ -213,12 +213,41 @@ extension _SettingsSectionsX on _SettingsScreenState {
                           );
                         },
                       ),
+                    const SizedBox(height: 12),
+                    _ExplorationSliderControl(
+                      colors: colors,
+                      value: _personalizationEngine.explorationScale,
+                      enabled: widget.prefs.personalizationEnabled,
+                      onChanged: (value) => unawaited(
+                        _personalizationEngine.setExplorationScale(
+                          value,
+                          library: library,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _MutedTagsControl(
+                      colors: colors,
+                      controller: _mutedTagController,
+                      mutedTags: _personalizationEngine.mutedTags,
+                      onAdd: () => unawaited(_addMutedTag(library)),
+                      onRemove: (tag) => unawaited(
+                        _personalizationEngine.removeMutedTag(
+                          tag,
+                          library: library,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
-                        onPressed: _resetPersonalization,
+                        key: const ValueKey('reset_taste_profile_btn'),
+                        onPressed: () => unawaited(
+                          _resetPersonalization(library),
+                        ),
                         icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                        label: const Text('Reset taste data'),
+                        label: const Text('Reset Taste Profile'),
                       ),
                     ),
                   ],

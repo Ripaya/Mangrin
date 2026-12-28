@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
@@ -21,6 +22,7 @@ import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 import 'widgets/expandable_media_section.dart';
 import 'widgets/home_banner_carousel.dart';
+import 'widgets/personalized_shelves_section.dart';
 import 'widgets/rankings_strip.dart';
 import 'widgets/story_updates_strip.dart';
 import 'widgets/story_viewer_screen.dart';
@@ -37,6 +39,7 @@ class HomeTabView extends StatefulWidget {
     this.prefs,
     this.externalSearchController,
     this.personalization,
+    this.personalizationEngine,
     this.history,
   });
 
@@ -46,6 +49,7 @@ class HomeTabView extends StatefulWidget {
   final NewsRepository newsRepository;
   final HeaderSearchController? externalSearchController;
   final PersonalizationService? personalization;
+  final OnDevicePersonalizationEngine? personalizationEngine;
   final HistoryService? history;
 
   @override
@@ -74,10 +78,13 @@ class _HomeTabViewState extends State<HomeTabView> {
   int _lastPersonalizedFetchMs = 0;
   bool _personalizationEnabledCache = true;
   Timer? _profileRefreshDebounce;
+  Timer? _idleCandidateRefreshTimer;
   final UpdateEventsService _updateEvents = UpdateEventsService.shared;
 
   PersonalizationService get _personalization =>
       widget.personalization ?? PersonalizationService.shared;
+  OnDevicePersonalizationEngine get _engine =>
+      widget.personalizationEngine ?? OnDevicePersonalizationEngine.shared;
   HistoryService get _history => widget.history ?? HistoryService.shared;
   bool get _personalizationEnabled =>
       widget.prefs?.personalizationEnabled ?? true;
@@ -364,6 +371,7 @@ class _HomeTabViewState extends State<HomeTabView> {
   void dispose() {
     _searchDebounce?.cancel();
     _profileRefreshDebounce?.cancel();
+    _idleCandidateRefreshTimer?.cancel();
     _searchController.removeListener(_onSearchStateChanged);
     widget.library.removeListener(_onTasteInputsChanged);
     _personalization.removeListener(_onTasteInputsChanged);
@@ -584,6 +592,7 @@ class _HomeTabViewState extends State<HomeTabView> {
     await Future.wait([
       _updateEvents.load(),
       _personalization.load(),
+      _engine.load(),
       widget.metadata.loadDiskCache(),
       widget.newsRepository.loadDiskCache(),
     ]);
@@ -682,7 +691,10 @@ class _HomeTabViewState extends State<HomeTabView> {
     return raw;
   }
 
-  Future<void> _loadHomeData({bool forceRefresh = false}) async {
+  Future<void> _loadHomeData({
+    bool forceRefresh = false,
+    bool refreshPersonalizedCandidates = false,
+  }) async {
     if (!mounted) return;
     final loadGen = ++_loadGeneration;
     if (!_hasMediaContent) {
@@ -813,6 +825,43 @@ class _HomeTabViewState extends State<HomeTabView> {
       _recomputePersonalizedFeeds(updateCarousel: true);
     });
     _collectMetadataDiffs([..._famous, ..._personalizedPool, ..._newItems]);
+    // Seed local candidate pool immediately and schedule cooldown-aware idle
+    // discovery so startup stays 60fps and never opens eager sockets.
+    if (_personalizationEnabled && !(widget.prefs?.incognitoMode ?? false)) {
+      final localCandidates = _mergedCandidatePool();
+      if (localCandidates.isNotEmpty) {
+        unawaited(
+          _engine.upsertCandidatesFromMedia(
+            localCandidates,
+            library: widget.library,
+            recompute: _engine.rankedShelves.isEmpty || forceRefresh,
+          ),
+        );
+      }
+      _idleCandidateRefreshTimer?.cancel();
+      if (refreshPersonalizedCandidates) {
+        unawaited(
+          _engine.refreshCandidatesAndRank(
+            library: widget.library,
+            forceRefresh: true,
+          ),
+        );
+      } else {
+        _idleCandidateRefreshTimer = Timer(const Duration(seconds: 2), () {
+          if (!mounted ||
+              !_personalizationEnabled ||
+              (widget.prefs?.incognitoMode ?? false)) {
+            return;
+          }
+          unawaited(
+            _engine.refreshCandidatesAndRank(
+              library: widget.library,
+              forceRefresh: false,
+            ),
+          );
+        });
+      }
+    }
   }
 
   @override
@@ -824,6 +873,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         _searchController,
         widget.library,
         _updateEvents,
+        _engine,
         ?widget.prefs,
       ]),
       builder: (context, _) {
@@ -836,7 +886,10 @@ class _HomeTabViewState extends State<HomeTabView> {
 
         return RefreshIndicator(
           color: colors.primary,
-          onRefresh: () => _loadHomeData(forceRefresh: true),
+          onRefresh: () => _loadHomeData(
+            forceRefresh: true,
+            refreshPersonalizedCandidates: true,
+          ),
           child: CustomScrollView(
             controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(
@@ -992,6 +1045,21 @@ class _HomeTabViewState extends State<HomeTabView> {
                         top50: _top50,
                         library: widget.library,
                         prefs: widget.prefs,
+                      ),
+                    ],
+                    if (_personalizationEnabled &&
+                        _engine.rankedShelves.isNotEmpty) ...[
+                      const SizedBox(
+                        key: ValueKey('home_pers_shelves_gap'),
+                        height: 22,
+                      ),
+                      PersonalizedShelvesSection(
+                        key: const ValueKey('home_pers_shelves'),
+                        shelves: _engine.rankedShelves,
+                        library: widget.library,
+                        engine: _engine,
+                        enabled: _personalizationEnabled,
+                        incognito: widget.prefs?.incognitoMode ?? false,
                       ),
                     ],
                     if (_famous.isNotEmpty) ...[

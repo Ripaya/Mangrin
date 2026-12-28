@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
+import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/chapter_utils.dart';
@@ -150,6 +151,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           incognito: incognito,
         ),
       );
+      unawaited(
+        OnDevicePersonalizationEngine.shared.recordDetailTap(
+          widget.media,
+          enabled: personalize,
+          incognito: incognito,
+          library: widget.library,
+        ),
+      );
       unawaited(_voteService.fetchVotes(widget.media));
       unawaited(_hydrateReadingDatesFromAniList());
       if (widget.openChaptersOnStart) {
@@ -250,6 +259,15 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         nextVote,
         enabled: personalize,
         incognito: incognito,
+      );
+      unawaited(
+        OnDevicePersonalizationEngine.shared.recordNostrVote(
+          media,
+          nextVote,
+          enabled: personalize,
+          incognito: incognito,
+          library: widget.library,
+        ),
       );
     } on VotePublishException catch (e) {
       if (mounted) {
