@@ -258,38 +258,72 @@ class DriveAppUpdateNetworkClient implements AppUpdateNetworkClient {
     return null;
   }
 
+  static int? _parseContentRangeTotal(String? header) {
+    if (header == null || header.isEmpty) return null;
+    final match = RegExp(r'bytes\s+\d+-\d+/(\d+)', caseSensitive: false)
+        .firstMatch(header.trim());
+    if (match == null) return null;
+    return int.tryParse(match.group(1)!);
+  }
+
   @override
   Future<RemoteApkProbe?> probeDriveApk(Uri initialUrl) async {
     final client = _newHttpClient();
     try {
       var target = initialUrl;
       var res = await _sendWithRedirects(client, 'HEAD', target);
-      if (res == null) return null;
+      if (res == null) {
+        throw const HttpException('Google Drive did not respond.');
+      }
 
-      final contentType = (res.headers.contentType?.mimeType ?? '').toLowerCase();
-      if (res.statusCode == 200 && contentType.contains('text/html')) {
-        // Resolve virus-scan interstitial form once.
+      // Google Drive's download endpoint frequently rejects HEAD with 400/403/405.
+      // Fall back to a 1-byte Range GET before giving up.
+      if (res.statusCode == 400 ||
+          res.statusCode == 403 ||
+          res.statusCode == 405 ||
+          res.statusCode == 501) {
         await res.drain<void>();
-        final htmlRes = await _sendWithRedirects(client, 'GET', target);
-        if (htmlRes != null && htmlRes.statusCode == 200) {
-          final bytes = await _readBounded(htmlRes, maxBytes: 128 * 1024);
-          final html = String.fromCharCodes(bytes);
-          final next = parseDriveConfirmForm(html, target);
-          if (next != null) {
-            target = next;
-            res = await _sendWithRedirects(client, 'HEAD', target);
-            if (res == null) return null;
-          } else {
-            return null;
-          }
-        } else {
-          return null;
+        res = await _sendWithRedirects(
+          client,
+          'GET',
+          target,
+          headers: const {'Range': 'bytes=0-0'},
+        );
+        if (res == null) {
+          throw const HttpException('Google Drive did not respond.');
         }
       }
 
-      if (res.statusCode != 200) {
+      final contentType = (res.headers.contentType?.mimeType ?? '').toLowerCase();
+      if ((res.statusCode == 200 || res.statusCode == 206) &&
+          contentType.contains('text/html')) {
+        // Resolve virus-scan interstitial form once.
+        final htmlBytes = await _readBounded(res, maxBytes: 128 * 1024);
+        final next = parseDriveConfirmForm(
+          String.fromCharCodes(htmlBytes),
+          target,
+        );
+        if (next == null) {
+          throw const HttpException(
+            'Google Drive returned a warning page instead of the APK.',
+          );
+        }
+        target = next;
+        res = await _sendWithRedirects(
+          client,
+          'GET',
+          target,
+          headers: const {'Range': 'bytes=0-0'},
+        );
+        if (res == null) {
+          throw const HttpException('Google Drive confirm redirect failed.');
+        }
+      }
+
+      if (res.statusCode != 200 && res.statusCode != 206) {
+        final code = res.statusCode;
         await res.drain<void>();
-        return null;
+        throw HttpException('HTTP $code from Google Drive');
       }
 
       DateTime? lastModified;
@@ -299,9 +333,13 @@ class DriveAppUpdateNetworkClient implements AppUpdateNetworkClient {
           lastModified = HttpDate.parse(rawMod.trim()).toUtc();
         } catch (_) {}
       }
+      final rangeTotal = _parseContentRangeTotal(
+        res.headers.value(HttpHeaders.contentRangeHeader),
+      );
       final rawLen = res.headers.value(HttpHeaders.contentLengthHeader);
-      final contentLength = rawLen != null ? int.tryParse(rawLen.trim()) : null;
-      final acceptRanges =
+      final contentLength =
+          rangeTotal ?? (rawLen != null ? int.tryParse(rawLen.trim()) : null);
+      final acceptRanges = res.statusCode == 206 ||
           (res.headers.value(HttpHeaders.acceptRangesHeader) ?? '')
               .toLowerCase()
               .contains('bytes');
@@ -614,6 +652,22 @@ class AppUpdateService extends ChangeNotifier {
   bool get hasAnyActionableUpdate =>
       hasActionableAppUpdate || hasActionableMahomiUpdate;
 
+  bool get hasCheckErrors =>
+      (_appCheckError != null && _appCheckError!.isNotEmpty) ||
+      (_mahomiCheckError != null && _mahomiCheckError!.isNotEmpty);
+
+  /// Joins all non-empty update check failures so UI & notifications name every
+  /// component that failed rather than dropping one silently.
+  String? get combinedErrorSummary {
+    final parts = <String>[
+      if (_appCheckError != null && _appCheckError!.isNotEmpty) _appCheckError!,
+      if (_mahomiCheckError != null && _mahomiCheckError!.isNotEmpty)
+        _mahomiCheckError!,
+    ];
+    if (parts.isEmpty) return null;
+    return parts.join('\n');
+  }
+
   static Future<InstalledAppInfo> _defaultInstalledInfo() async {
     final map = await NativePlatformService.instance.getInstalledAppInfo();
     if (map != null) {
@@ -684,7 +738,11 @@ class AppUpdateService extends ChangeNotifier {
         _checkAppUpdateInner(prefs: prefs, force: force),
         _checkMahomiUpdateInner(prefs: prefs, force: force),
       ]);
-      await prefs.recordUpdateCheck(now);
+      // Only advance the auto-check interval when checks actually succeeded so
+      // a transient network failure retries cleanly instead of stalling 6 hours.
+      if (!hasCheckErrors) {
+        await prefs.recordUpdateCheck(now);
+      }
       _checkRevision++;
     } finally {
       _isChecking = false;
@@ -702,14 +760,15 @@ class AppUpdateService extends ChangeNotifier {
             _appDriveFileIdOrUrl,
           );
       if (probeUri == null) {
-        _appCheckError = 'Invalid app update link.';
+        _appCheckError = 'Mangrin app update check failed: invalid update link.';
         return;
       }
 
       final installed = await _installedInfoLoader();
       final probe = await _network.probeDriveApk(probeUri);
       if (probe == null) {
-        _appCheckError = 'Couldn’t check for app updates right now.';
+        _appCheckError =
+            'Mangrin app update check failed: Drive did not respond.';
         return;
       }
 
@@ -834,10 +893,11 @@ class AppUpdateService extends ChangeNotifier {
         _appUpdate = null;
       }
     } catch (e) {
-      _appCheckError = friendlyErrorMessage(
+      final detail = friendlyErrorMessage(
         e,
-        fallback: 'Couldn’t check for app updates right now.',
+        fallback: 'Drive could not be reached.',
       );
+      _appCheckError = 'Mangrin app update check failed: $detail';
     }
   }
 
@@ -850,19 +910,22 @@ class AppUpdateService extends ChangeNotifier {
       final installed = await _installedInfoLoader();
       final raw = await _network.fetchMahomiBundleRaw();
       if (raw == null || raw.trim().isEmpty) {
-        _mahomiCheckError = 'Couldn’t reach Mahomi updates right now.';
+        _mahomiCheckError =
+            'Mahomi update check failed: empty response from Drive.';
         return;
       }
       final decoded = tryParseJson(raw);
       if (decoded is! Map) {
-        _mahomiCheckError = 'Invalid Mahomi update response.';
+        _mahomiCheckError =
+            'Mahomi update check failed: invalid bundle response.';
         return;
       }
       // Validate schema + SHA-256 WITHOUT failing on min_app_version so we
       // can surface an explicit warning when a newer Mahomi needs a newer app.
       final validation = validateBundleJson(asJsonMap(decoded));
       if (!validation.ok || validation.bundle == null) {
-        _mahomiCheckError = 'Mahomi update failed verification.';
+        _mahomiCheckError =
+            'Mahomi update check failed: bundle verification failed.';
         return;
       }
 
@@ -911,8 +974,7 @@ class AppUpdateService extends ChangeNotifier {
           (next.bundleSeq > current.bundleSeq ||
               (next.sha256.isNotEmpty &&
                   current.sha256.isNotEmpty &&
-                  next.sha256 != current.sha256) ||
-              next.updatedAt != current.updatedAt);
+                  next.sha256 != current.sha256));
 
       if (hasNewerDisplayVersion) {
         _mahomiUpdate = MahomiUpdateCandidate(
@@ -954,10 +1016,11 @@ class AppUpdateService extends ChangeNotifier {
 
       _mahomiUpdate = null;
     } catch (e) {
-      _mahomiCheckError = friendlyErrorMessage(
+      final detail = friendlyErrorMessage(
         e,
-        fallback: 'Couldn’t check for Mahomi updates right now.',
+        fallback: 'Could not reach Mahomi updates.',
       );
+      _mahomiCheckError = 'Mahomi update check failed: $detail';
     }
   }
 

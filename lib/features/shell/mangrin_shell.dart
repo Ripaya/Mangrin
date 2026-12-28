@@ -90,9 +90,9 @@ class _MangrinShellState extends State<MangrinShell> {
     if (updates.isChecking || updates.checkRevision == _lastHandledUpdateRevision) {
       return;
     }
-    _lastHandledUpdateRevision = updates.checkRevision;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return;
+    _lastHandledUpdateRevision = updates.checkRevision;
     if (!updates.hasAnyActionableUpdate) return;
     final appKey = updates.hasActionableAppUpdate
         ? updates.appUpdate!.versionKey
@@ -367,6 +367,7 @@ class _MangrinShellState extends State<MangrinShell> {
       prefs: widget.prefs,
       library: widget.library,
       anilistAuth: _anilistAuth,
+      metadata: widget.metadata,
       child: ListenableBuilder(
         listenable: Listenable.merge([widget.prefs, _anilistAuth]),
         builder: (context, _) {
@@ -390,6 +391,7 @@ class _MangrinShellState extends State<MangrinShell> {
                           child: HomeTabView(
                             library: widget.library,
                             prefs: widget.prefs,
+                            anilistAuth: _anilistAuth,
                             metadata: widget.metadata,
                             newsRepository: widget.newsRepository,
                             externalSearchController: _homeSearchController,

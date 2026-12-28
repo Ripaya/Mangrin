@@ -557,5 +557,27 @@ void main() {
       expect(find.text('App update needed'), findsOneWidget);
       expect(find.text('Update Mangrin'), findsOneWidget);
     });
+
+    test('failed checks do not advance lastUpdateCheckAt and combinedErrorSummary names both targets', () async {
+      net.probe = null;
+      net.mahomiRaw = null;
+      final svc = AppUpdateService(
+        network: net,
+        mahomi: mahomi,
+        installedInfoLoader: () async => const InstalledAppInfo(
+          packageName: 'manga.grin',
+          versionName: '0.4.1-beta',
+          versionCode: 25,
+        ),
+      );
+
+      await svc.checkAll(prefs: prefs, force: true);
+      expect(prefs.lastUpdateCheckAt, isNull);
+      expect(svc.hasCheckErrors, isTrue);
+      expect(svc.appCheckError, contains('Mangrin app'));
+      expect(svc.mahomiCheckError, contains('Mahomi'));
+      expect(svc.combinedErrorSummary, contains('Mangrin app'));
+      expect(svc.combinedErrorSummary, contains('Mahomi'));
+    });
   });
 }

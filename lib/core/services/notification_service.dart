@@ -86,16 +86,19 @@ class NotificationService {
   static const String chaptersChannel = 'mangrin_chapters';
 
   /// Dispatches a cooldown-gated notification when an update/chapter check
-  /// fails so users are informed without being spammed on repeated retries.
+  /// fails so users are informed exactly which content/service failed without
+  /// being spammed on repeated retries.
   Future<void> notifyUpdateCheckFailed({
     required String title,
     required String message,
+    String? notificationKey,
     bool force = false,
   }) async {
     try {
       final sp = await SharedPreferences.getInstance();
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final key = '$_lastCheckErrorKey:${_stableId('$title::$message')}';
+      final stableSeed = notificationKey ?? '$title::$message';
+      final key = '$_lastCheckErrorKey:${_stableId(stableSeed)}';
       if (!force) {
         final prevMs = sp.getInt(key) ?? 0;
         if (nowMs - prevMs < _errorNotifyCooldown.inMilliseconds) {
@@ -104,7 +107,7 @@ class NotificationService {
       }
       final delivered = await NativePlatformService.instance.showNotification(
         channelId: updatesChannel,
-        id: _stableId('err:$title'),
+        id: _stableId('err:$stableSeed'),
         title: title,
         body: message,
         groupKey: 'mangrin_updates_group',

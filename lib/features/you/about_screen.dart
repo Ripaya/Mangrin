@@ -94,7 +94,7 @@ class _AboutScreenState extends State<AboutScreen> {
       showMangrinSnackBar(context, 'Update found!');
       return;
     }
-    final err = _updates.appCheckError ?? _updates.mahomiCheckError;
+    final err = _updates.combinedErrorSummary;
     if (err != null && err.isNotEmpty) {
       showMangrinSnackBar(context, err, isError: true);
       return;
@@ -313,12 +313,10 @@ class _AboutScreenState extends State<AboutScreen> {
                               expand: true,
                               onPressed: () => _checkForUpdates(prefs),
                             ),
-                            if (_updates.appCheckError != null ||
-                                _updates.mahomiCheckError != null) ...[
+                            if (_updates.combinedErrorSummary != null) ...[
                               const SizedBox(height: 10),
                               Text(
-                                _updates.appCheckError ??
-                                    _updates.mahomiCheckError!,
+                                _updates.combinedErrorSummary!,
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,

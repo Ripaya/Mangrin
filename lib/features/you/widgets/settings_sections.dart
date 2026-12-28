@@ -465,7 +465,7 @@ extension _SettingsSectionsX on _SettingsScreenState {
                             const SizedBox(height: 4),
                             Text(
                               checkStatus.text,
-                              maxLines: 2,
+                              maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 12.5,

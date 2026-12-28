@@ -53,6 +53,20 @@ Future<bool> _defaultNotificationsAllowed() async {
   }
 }
 
+/// Records which specific tracked title failed during a chapter-release check
+/// so notifications and popups can name the exact failing content.
+class ChapterCheckFailure {
+  const ChapterCheckFailure({
+    required this.entryId,
+    required this.title,
+    required this.reason,
+  });
+
+  final String entryId;
+  final String title;
+  final String reason;
+}
+
 /// Result of one automatic or manual chapter-release check pass.
 class ChapterReleaseCheckResult {
   const ChapterReleaseCheckResult({
@@ -68,6 +82,7 @@ class ChapterReleaseCheckResult {
     this.skipMessage,
     this.completedAt,
     this.alerts = const [],
+    this.failures = const [],
   });
 
   final int checked;
@@ -82,6 +97,10 @@ class ChapterReleaseCheckResult {
   final String? skipMessage;
   final DateTime? completedAt;
   final List<ChapterReleaseAlert> alerts;
+  final List<ChapterCheckFailure> failures;
+
+  List<String> get failedTitles =>
+      [for (final f in failures) f.title];
 
   bool get hasError => error != null && error!.isNotEmpty;
 }
@@ -357,6 +376,7 @@ class ChapterReleaseService extends ChangeNotifier {
       }
 
       final alerts = <ChapterReleaseAlert>[];
+      final failures = <ChapterCheckFailure>[];
       var seeded = 0;
       var failed = 0;
       var processed = 0;
@@ -390,9 +410,17 @@ class ChapterReleaseService extends ChangeNotifier {
           if (outcome.alert != null) alerts.add(outcome.alert!);
           consecutiveFailures = 0;
         } catch (e) {
+          final reason = mahomiErrorMessage(e);
           failed++;
           consecutiveFailures++;
-          firstError ??= mahomiErrorMessage(e);
+          firstError ??= reason;
+          failures.add(
+            ChapterCheckFailure(
+              entryId: entry.id,
+              title: entry.media.title,
+              reason: reason,
+            ),
+          );
         }
         processed = i + 1;
         _checked = processed;
@@ -414,12 +442,23 @@ class ChapterReleaseService extends ChangeNotifier {
       final completedAt = _now();
       final allFailed = processed > 0 && failed == processed;
       String? errorToPersist;
-      if (allFailed) {
+      if (failures.isNotEmpty) {
+        final preview = failures.take(3).map((f) => f.title).join(', ');
+        final remaining = failures.length - 3;
+        if (failures.length == 1) {
+          final f = failures.first;
+          errorToPersist = "Couldn't check ${f.title}: ${f.reason}";
+        } else if (remaining > 0) {
+          errorToPersist =
+              "Couldn't check $preview (+$remaining more).";
+        } else {
+          errorToPersist = "Couldn't check $preview.";
+        }
+        if (allFailed && firstError != null && failures.length > 1) {
+          errorToPersist = '$errorToPersist $firstError';
+        }
+      } else if (allFailed) {
         errorToPersist = firstError ?? 'Could not check for new chapters.';
-      } else if (failed > 0) {
-        errorToPersist = failed == 1
-            ? "1 title couldn't be checked."
-            : "$failed titles couldn't be checked.";
       }
       if (stoppedEarly && !allFailed) {
         final base = errorToPersist == null ? '' : '$errorToPersist ';
@@ -461,6 +500,7 @@ class ChapterReleaseService extends ChangeNotifier {
         error: errorToPersist,
         completedAt: completedAt,
         alerts: List.unmodifiable(alerts),
+        failures: List.unmodifiable(failures),
       );
       _lastResult = result;
       return result;

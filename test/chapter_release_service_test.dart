@@ -971,4 +971,49 @@ void main() {
     expect(repos.prefs.lastChapterCheckAt, isNotNull);
     expect(find.textContaining('Up to date'), findsOneWidget);
   });
+
+  test('chapter release check records exact failing content titles and reasons',
+      () async {
+    final repos = await _repos();
+    await repos.library.trackMedia(
+      _media('anilist:10', 'Berserk'),
+      status: ReadingStatus.reading,
+    );
+    await repos.library.trackMedia(
+      _media('anilist:11', 'Vagabond'),
+      status: ReadingStatus.reading,
+    );
+
+    final service = ChapterReleaseService(
+      loader: (
+        media, {
+        overrideLanguage,
+        preferredScanlator,
+        stickToScanlator = false,
+        forcedSourceId,
+        forcedMatchedId,
+        forcedMatchedUrl,
+        forcedMatchedSlug,
+        forcedMatchedTitle,
+        prefs,
+      }) async {
+        if (media.id == 'anilist:10') {
+          throw Exception('Source timed out');
+        }
+        return _result([1, 2, 3]);
+      },
+      notifier: (_) async {},
+      wifiChecker: () async => true,
+      notificationsAllowed: () async => true,
+    );
+
+    final res = await service.checkNow(
+      library: repos.library,
+      prefs: repos.prefs,
+    );
+    expect(res.failed, 1);
+    expect(res.failedTitles, ['Berserk']);
+    expect(res.failures.single.title, 'Berserk');
+    expect(res.error, contains('Berserk'));
+  });
 }

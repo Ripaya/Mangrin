@@ -150,10 +150,23 @@ class _SettingsScreenState extends State<SettingsScreen>
 
   Future<void> _runManualChapterCheck(LibraryRepository? library) async {
     if (library == null) return;
-    await _releaseService.checkNow(
+    final res = await _releaseService.checkNow(
       library: library,
       prefs: widget.prefs,
     );
+    if (!mounted) return;
+    if (res.hasError) {
+      showMangrinSnackBar(context, res.error!, isError: true);
+    } else if (res.skipped && res.skipMessage != null) {
+      showMangrinSnackBar(context, res.skipMessage!);
+    } else if (res.newChapters > 0) {
+      showMangrinSnackBar(
+        context,
+        'Found ${res.newChapters} new chapter${res.newChapters == 1 ? '' : 's'} across ${res.updatedTitles} title${res.updatedTitles == 1 ? '' : 's'}.',
+      );
+    } else {
+      showMangrinSnackBar(context, 'All checked titles are up to date.');
+    }
   }
 
   ({String text, Color color})? _chapterCheckStatus(MangrinColors colors) {

@@ -79,16 +79,35 @@ Future<void> main() async {
             library: library,
             prefs: prefs,
           );
-          final errMsg =
-              (checkedUpdates
-                  ? (AppUpdateService.shared.appCheckError ??
-                        AppUpdateService.shared.mahomiCheckError)
-                  : null) ??
-              (chapterRes.hasError ? chapterRes.error : null);
-          if (errMsg != null && errMsg.isNotEmpty) {
+          final failures = <({String key, String title, String message})>[
+            if (checkedUpdates && AppUpdateService.shared.appCheckError != null)
+              (
+                key: 'app_update',
+                title: 'App update check failed',
+                message: AppUpdateService.shared.appCheckError!,
+              ),
+            if (checkedUpdates &&
+                AppUpdateService.shared.mahomiCheckError != null)
+              (
+                key: 'mahomi_update',
+                title: 'Mahomi update check failed',
+                message: AppUpdateService.shared.mahomiCheckError!,
+              ),
+            if (chapterRes.hasError)
+              (
+                key: 'chapter:${chapterRes.failedTitles.join(',')}',
+                title: chapterRes.failed == 1 &&
+                        chapterRes.failedTitles.length == 1
+                    ? 'Check failed: ${chapterRes.failedTitles.first}'
+                    : 'Chapter check failed',
+                message: chapterRes.error!,
+              ),
+          ];
+          for (final failure in failures) {
             await NotificationService.shared.notifyUpdateCheckFailed(
-              title: 'Update check failed',
-              message: errMsg,
+              title: failure.title,
+              message: failure.message,
+              notificationKey: failure.key,
             );
           }
         }(),
@@ -232,27 +251,43 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
     required ChapterReleaseCheckResult chapterResult,
     required bool checkedUpdates,
   }) async {
-    final messages = <String>[];
-    if (checkedUpdates) {
-      final appErr = AppUpdateService.shared.appCheckError;
-      final mahomiErr = AppUpdateService.shared.mahomiCheckError;
-      if (appErr != null && appErr.isNotEmpty) messages.add(appErr);
-      if (mahomiErr != null && mahomiErr.isNotEmpty) messages.add(mahomiErr);
-    }
-    if (chapterResult.hasError) {
-      messages.add(chapterResult.error!);
-    }
-    if (messages.isEmpty) return;
+    final failures = <({String key, String title, String message})>[
+      if (checkedUpdates && AppUpdateService.shared.appCheckError != null)
+        (
+          key: 'app_update',
+          title: 'App update check failed',
+          message: AppUpdateService.shared.appCheckError!,
+        ),
+      if (checkedUpdates && AppUpdateService.shared.mahomiCheckError != null)
+        (
+          key: 'mahomi_update',
+          title: 'Mahomi update check failed',
+          message: AppUpdateService.shared.mahomiCheckError!,
+        ),
+      if (chapterResult.hasError)
+        (
+          key: 'chapter:${chapterResult.failedTitles.join(',')}',
+          title: chapterResult.failed == 1 &&
+                  chapterResult.failedTitles.length == 1
+              ? 'Check failed: ${chapterResult.failedTitles.first}'
+              : 'Chapter check failed',
+          message: chapterResult.error!,
+        ),
+    ];
+    if (failures.isEmpty) return;
 
-    final combined = messages.first;
     final ctx = _navigatorKey.currentContext;
     if (mounted && ctx != null && ctx.mounted) {
+      final combined = failures.map((f) => f.message).join(' ');
       showMangrinSnackBar(ctx, combined, isError: true);
     }
-    await NotificationService.shared.notifyUpdateCheckFailed(
-      title: 'Update check failed',
-      message: combined,
-    );
+    for (final failure in failures) {
+      await NotificationService.shared.notifyUpdateCheckFailed(
+        title: failure.title,
+        message: failure.message,
+        notificationKey: failure.key,
+      );
+    }
   }
 
   @override
