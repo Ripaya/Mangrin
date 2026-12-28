@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.4.0-beta+24` • App ID: `manga.grin`
+## Current Version: `0.4.1-beta+25` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -115,6 +115,12 @@
   - Removed the lone header back button from `RankingsScreen` to match all other subscreens
   - Added single-`PopScope` root navigation in `MangrinShell` (coordinated cleanly with `StackTabView` selection dismissal): Back from `Stack`/`You` returns to `Home`; active Home search clears first; double-back within 2s on `Home` exits via `SystemNavigator.pop()`
   - Polished tab transition motion (`AnimatedScale` + `AnimatedSlide` using `MangrinCurves.expressive`) and generated Play Store promotional assets in `store_assets/` (excluded from APK bundle)
+
+- [x] On-device personalization engine, AniList sync toggle & official service icons (`0.4.1-beta+25`):
+  - Added modular on-device personalization engine in `lib/core/personalization/` (Mahomi `bundle.json` rulebook parser with safe fallbacks, 4-dataset `SharedPreferences` storage, non-blocking signal capture & exact Nostr vote reversal, `Isolate.run` dynamic TF-IDF + dual-decay cosine + 9-feature online logistic SGD + MMR diversity + explainability, cooldown/429-aware AniList/Jikan/extension/Nostr discovery)
+  - Rendered cached personalized shelves with `"Why this"` labels and quick dismiss on Home, plus Exploration slider (`0.2×`–`2.0×`), Muted Tags list, and `Reset Taste Profile` in Settings
+  - Changed AniList sync inside the shared Stack edit sheet (`ContentTrackingSheet`) to an explicit toggle (OFF by default) with a manual refresh button visible only when toggled ON
+  - Added offline-first vector `ServiceBrandIcon` with official marks & brand colors for AniList, MyAnimeList, Kitsu, Google, Google Drive, GitHub, MangaDex, MangaUpdates, WEBTOON, MANGA Plus, Reddit, X, Discord, and Wikipedia across Accounts, AniList Account, You search, Content Sources, Extras, Settings, Mahomi, and Story News
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)
