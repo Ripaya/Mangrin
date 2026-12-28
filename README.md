@@ -18,12 +18,6 @@ Mangrin is an offline-first Android app built with Flutter. It pairs a quiet, ed
 - **Data & Security** — Local-first storage with selective `.mgb` backup/restore, password/biometric app lock, and one-tap data deletion.
 - **Interface** — A 3-tab `Home / Stack / You` shell with light and dark themes, semantic brand colors, Nunito typography, and borderless frosted glass surfaces.
 
-## Screenshots
-
-| Discover & Vote | Stack (Light) |
-| :---: | :---: |
-| ![Discover](store_assets/promo_discover_vote.jpg) | ![Stack](store_assets/promo_stack_light.jpg) |
-
 ## Tech Stack
 
 - **Flutter / Dart** (Dart SDK `^3.15.0-118.1.beta`) targeting Android, with native Kotlin components for notifications, WebView extraction, downloads, and APK updates
