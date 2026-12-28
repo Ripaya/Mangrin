@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../shell/widgets/mangrin_image.dart';
+import '../../shell/widgets/service_brand_icon.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/models/media_update_event.dart';
 import '../../../data/models/news_item.dart';
@@ -790,6 +791,18 @@ class _NewsPanelBody extends StatelessWidget {
             const SizedBox(height: 18),
             Row(
               children: [
+                if (ServiceBrand.tryParse(
+                      site: news.sourceName,
+                      url: news.url,
+                    ) !=
+                    null) ...[
+                  ServiceBrandIcon.forLinkOrFallback(
+                    site: news.sourceName,
+                    url: news.url,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Text(
                   TextUtils.formatRelativeTime(news.publishedAt),
                   style: TextStyle(

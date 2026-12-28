@@ -286,6 +286,8 @@ extension _SettingsSectionsX on _SettingsScreenState {
                 colors: colors,
                 child: Row(
                   children: [
+                    const ServiceBrandIcon(brand: ServiceBrand.mal, size: 22),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         'MAL RSS news',

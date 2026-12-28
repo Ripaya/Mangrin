@@ -14,6 +14,7 @@ import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
+import '../shell/widgets/service_brand_icon.dart';
 
 /// AniList Account management screen with Custom Tab OAuth login gate,
 /// mesh-blurred banner + PFP header, service-specific controls, token expiry
@@ -661,6 +662,11 @@ class _AniListProfileHero extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            const ServiceBrandIcon(
+                              brand: ServiceBrand.anilist,
+                              size: 40,
+                            ),
+                            const SizedBox(height: 10),
                             Text(
                               'Log in your AniList account to access the features',
                               textAlign: TextAlign.center,

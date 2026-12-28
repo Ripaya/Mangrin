@@ -13,6 +13,7 @@ import '../../../../data/models/tracked_entry.dart';
 import '../../../../data/services/stack_content_cache.dart';
 import '../../../../data/services/tracking_sync_service.dart';
 import '../../../shell/widgets/mangrin_controls.dart';
+import '../../../shell/widgets/service_brand_icon.dart';
 import 'content_sheet_shell.dart';
 
 enum _MirrorSyncState { idle, syncing, synced, failed }
@@ -334,12 +335,41 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
     );
   }
 
+  Future<void> _setAniListSyncEnabled(bool enabled) async {
+    if (!_showAniListIndicator) return;
+    if (!enabled) {
+      final existing = _menu.library.entryFor(_menu.media.id);
+      if (existing != null && existing.anilistTrackingEnabled) {
+        await _menu.library.upsertEntry(
+          existing.copyWith(anilistTrackingEnabled: false),
+        );
+      }
+      if (mounted) {
+        setState(() {
+          _mirrorState = _MirrorSyncState.idle;
+          _mirrorError = null;
+        });
+      }
+      return;
+    }
+
+    final entry = await _ensureSaved();
+    final enabledEntry = entry.anilistTrackingEnabled
+        ? entry
+        : entry.copyWith(anilistTrackingEnabled: true);
+    await _menu.library.upsertEntry(enabledEntry);
+    _syncMirrorInBackground(enabledEntry);
+  }
+
   Future<void> _resyncAniList() async {
     if (!_showAniListIndicator || _mirrorState == _MirrorSyncState.syncing) {
       return;
     }
-    final entry = await _ensureSaved();
-    _syncMirrorInBackground(entry, forceEnable: true);
+    final existing = _menu.library.entryFor(_menu.media.id);
+    if (existing == null || !existing.anilistTrackingEnabled) {
+      return;
+    }
+    _syncMirrorInBackground(existing);
   }
 
   Future<void> _removeFromStack() async {
@@ -782,14 +812,16 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                 ),
               ),
 
-              // 4. Minimal background sync status (ONLY when signed in to AniList)
+              // 4. AniList sync toggle (OFF by default) + conditional refresh button
+              // (visible only when signed in to AniList AND toggle is ON).
               if (_showAniListIndicator) ...[
                 const SizedBox(height: 12),
                 _MinimalAniListSyncRow(
                   state: _mirrorState,
-                  linked: state?.anilistTrackingEnabled == true,
+                  enabled: state?.anilistTrackingEnabled == true,
                   error: _mirrorError,
-                  onTap: () => unawaited(_resyncAniList()),
+                  onToggle: (value) => unawaited(_setAniListSyncEnabled(value)),
+                  onRefresh: () => unawaited(_resyncAniList()),
                 ),
               ],
 
@@ -827,84 +859,103 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
 class _MinimalAniListSyncRow extends StatelessWidget {
   const _MinimalAniListSyncRow({
     required this.state,
-    required this.linked,
-    required this.onTap,
+    required this.enabled,
+    required this.onToggle,
+    required this.onRefresh,
     this.error,
   });
 
   final _MirrorSyncState state;
-  final bool linked;
+  final bool enabled;
   final String? error;
-  final VoidCallback onTap;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final (label, icon, accent) = switch (state) {
-      _MirrorSyncState.syncing => (
-        'AniList · Syncing…',
-        Icons.sync_rounded,
-        colors.mutedInk,
-      ),
-      _MirrorSyncState.synced => (
-        'AniList · Synced',
-        Icons.cloud_done_rounded,
-        colors.secondaryInk,
-      ),
-      _MirrorSyncState.failed => (
-        'AniList · Tap to retry',
-        Icons.sync_problem_rounded,
-        colors.primaryInk,
-      ),
-      _MirrorSyncState.idle => (
-        linked ? 'AniList · Ready' : 'AniList · Tap to sync',
-        Icons.cloud_sync_rounded,
-        colors.mutedInk,
-      ),
-    };
+    final (subtitle, accent) = !enabled
+        ? ('Off', colors.mutedInk)
+        : switch (state) {
+            _MirrorSyncState.syncing => ('Syncing…', colors.mutedInk),
+            _MirrorSyncState.synced => ('Synced', colors.secondaryInk),
+            _MirrorSyncState.failed => (
+              error != null && error!.isNotEmpty
+                  ? 'Retry ($error)'
+                  : 'Sync failed',
+              colors.primaryInk,
+            ),
+            _MirrorSyncState.idle => ('On', colors.mutedInk),
+          };
 
-    return Material(
-      color: colors.surfaceControl,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: const ValueKey('anilist_resync_row'),
-        onTap: onTap,
+    return Container(
+      key: const ValueKey('anilist_resync_row'),
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+      decoration: BoxDecoration(
+        color: colors.surfaceControl,
         borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              if (state == _MirrorSyncState.syncing)
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: accent,
-                  ),
-                )
-              else
-                Icon(icon, size: 16, color: accent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  error != null && state == _MirrorSyncState.failed
-                      ? '$label ($error)'
-                      : label,
+      ),
+      child: Row(
+        children: [
+          const ServiceBrandIcon(brand: ServiceBrand.anilist, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'AniList Sync',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w800,
+                    color: colors.onBackground,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
                     color: accent,
                   ),
                 ),
-              ),
-              Icon(Icons.refresh_rounded, size: 16, color: colors.mutedInk),
-            ],
+              ],
+            ),
           ),
-        ),
+          if (enabled)
+            IconButton(
+              key: const ValueKey('anilist_resync_button'),
+              tooltip: 'Sync now',
+              visualDensity: VisualDensity.compact,
+              onPressed: state == _MirrorSyncState.syncing ? null : onRefresh,
+              icon: state == _MirrorSyncState.syncing
+                  ? SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.primaryInk,
+                      ),
+                    )
+                  : Icon(
+                      Icons.refresh_rounded,
+                      size: 18,
+                      color: state == _MirrorSyncState.failed
+                          ? colors.primaryInk
+                          : colors.onBackground,
+                    ),
+            ),
+          Switch.adaptive(
+            key: const ValueKey('anilist_sync_toggle'),
+            value: enabled,
+            onChanged: onToggle,
+          ),
+        ],
       ),
     );
   }

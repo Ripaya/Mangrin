@@ -569,12 +569,33 @@ void main() {
     expect(find.text('Details & Progress'), findsOneWidget);
     expect(find.text('Remove from Stack'), findsOneWidget);
 
-    // Minimal AniList sync indicator is shown when signed in; tap resyncs in background.
+    // AniList sync toggle is shown when signed in, OFF by default, and hides
+    // the manual refresh button until turned ON.
     expect(find.byKey(const ValueKey('anilist_resync_row')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('anilist_resync_row')));
+    expect(find.byKey(const ValueKey('anilist_sync_toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('anilist_resync_button')), findsNothing);
+    expect(find.text('Off'), findsOneWidget);
+
+    // Turning the toggle ON enables sync, reveals the refresh button, and syncs.
+    await tester.tap(find.byKey(const ValueKey('anilist_sync_toggle')));
     await tester.pumpAndSettle();
-    expect(server.savePayloads, isNotEmpty);
-    expect(find.text('AniList · Synced'), findsOneWidget);
+    expect(library.entryFor(media.id)?.anilistTrackingEnabled, isTrue);
+    expect(find.byKey(const ValueKey('anilist_resync_button')), findsOneWidget);
+    expect(server.savePayloads, hasLength(1));
+    expect(find.text('Synced'), findsOneWidget);
+
+    // Tapping the refresh button forces another sync on demand.
+    await tester.tap(find.byKey(const ValueKey('anilist_resync_button')));
+    await tester.pumpAndSettle();
+    expect(server.savePayloads, hasLength(2));
+    expect(find.text('Synced'), findsOneWidget);
+
+    // Turning the toggle OFF disables sync and hides the refresh button again.
+    await tester.tap(find.byKey(const ValueKey('anilist_sync_toggle')));
+    await tester.pumpAndSettle();
+    expect(library.entryFor(media.id)?.anilistTrackingEnabled, isFalse);
+    expect(find.byKey(const ValueKey('anilist_resync_button')), findsNothing);
+    expect(find.text('Off'), findsOneWidget);
 
     // Tapping a Status chip persists immediately with no Save button.
     await tester.tap(find.text('On Hold'));

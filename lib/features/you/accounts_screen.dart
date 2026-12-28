@@ -7,6 +7,7 @@ import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/service_brand_icon.dart';
 import 'anilist_account_screen.dart';
 
 /// Accounts & Sync hub with morphed "Accounts" header, deep sub-screen search,
@@ -84,7 +85,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
             String section,
             String title,
             String subtitle,
-            IconData icon,
+            ServiceBrand brand,
             bool enabled,
             VoidCallback? onTap,
           })>[
@@ -94,7 +95,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
               subtitle: widget.anilistAuth.isLoggedIn
                   ? 'Connected as ${widget.anilistAuth.viewerName ?? 'Reader'}'
                   : 'Tap to manage & log in',
-              icon: Icons.auto_awesome_rounded,
+              brand: ServiceBrand.anilist,
               enabled: true,
               onTap: () => AniListAccountScreen.open(
                 context,
@@ -106,7 +107,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
               section: 'Services',
               title: 'MyAnimeList',
               subtitle: 'Coming soon',
-              icon: Icons.bookmark_added_outlined,
+              brand: ServiceBrand.mal,
               enabled: false,
               onTap: null,
             ),
@@ -114,7 +115,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
               section: 'Services',
               title: 'Kitsu',
               subtitle: 'Coming soon',
-              icon: Icons.pets_rounded,
+              brand: ServiceBrand.kitsu,
               enabled: false,
               onTap: null,
             ),
@@ -122,7 +123,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
               section: 'Device Sync',
               title: 'Google',
               subtitle: 'Coming soon',
-              icon: Icons.cloud_sync_outlined,
+              brand: ServiceBrand.google,
               enabled: false,
               onTap: null,
             ),
@@ -130,7 +131,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
               section: 'Device Sync',
               title: 'GitHub',
               subtitle: 'Coming soon',
-              icon: Icons.code_rounded,
+              brand: ServiceBrand.github,
               enabled: false,
               onTap: null,
             ),
@@ -380,7 +381,7 @@ class _AccountTile extends StatelessWidget {
     String section,
     String title,
     String subtitle,
-    IconData icon,
+    ServiceBrand brand,
     bool enabled,
     VoidCallback? onTap,
   }) item;
@@ -393,10 +394,7 @@ class _AccountTile extends StatelessWidget {
       child: ListTile(
         enabled: item.enabled,
         onTap: item.onTap,
-        leading: Icon(
-          item.icon,
-          color: item.enabled ? colors.primary : colors.tertiary,
-        ),
+        leading: ServiceBrandIcon(brand: item.brand, size: 28),
         title: Text(
           item.title,
           style: TextStyle(

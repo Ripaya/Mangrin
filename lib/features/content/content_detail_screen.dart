@@ -29,6 +29,7 @@ import '../reader/services/reading_session_launcher.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_controls.dart';
+import '../shell/widgets/service_brand_icon.dart';
 import 'widgets/content_action_pill.dart';
 import 'widgets/content_detail_components.dart';
 import 'widgets/content_menu_launcher.dart';
@@ -794,10 +795,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                             children: allLinks
                                 .map(
                                   (link) => ActionChip(
-                                    avatar: Icon(
-                                      Icons.open_in_new_rounded,
-                                      size: 15,
-                                      color: colors.primaryInk,
+                                    avatar: ServiceBrandIcon.forLinkOrFallback(
+                                      site: link.site,
+                                      url: link.url,
+                                      size: 18,
+                                      fallbackColor: colors.primaryInk,
                                     ),
                                     label: Text(
                                       link.site,

@@ -11,6 +11,7 @@ import '../../data/services/mahomi_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/service_brand_icon.dart';
 import 'widgets/update_prompt_sheet.dart';
 
 /// Mahomi control screen: morphed "Mahomi" header, ON/OFF toggle,
@@ -494,6 +495,18 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                               ].join(' • ');
                                     return Row(
                                       children: [
+                                        if (ServiceBrand.tryParse(
+                                              site: src.name,
+                                              url: src.origin,
+                                            ) !=
+                                            null) ...[
+                                          ServiceBrandIcon.forLinkOrFallback(
+                                            site: src.name,
+                                            url: src.origin,
+                                            size: 24,
+                                          ),
+                                          const SizedBox(width: 10),
+                                        ],
                                         Expanded(
                                           child: Column(
                                             crossAxisAlignment:

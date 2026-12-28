@@ -14,6 +14,7 @@ import '../shell/widgets/mangrin_glass.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_image.dart';
 import '../shell/widgets/mangrin_motion.dart';
+import '../shell/widgets/service_brand_icon.dart';
 import '../history/history_screen.dart';
 import 'about_screen.dart';
 import 'accounts_screen.dart';
@@ -203,6 +204,10 @@ class _YouTabViewState extends State<YouTabView> {
         title: 'AniList Account & Sync',
         section: 'Accounts',
         icon: Icons.auto_awesome_rounded,
+        leadingWidget: const ServiceBrandIcon(
+          brand: ServiceBrand.anilist,
+          size: 22,
+        ),
         onTap: openAccounts,
       ),
       _YouSearchItem(
@@ -424,6 +429,7 @@ class _YouTabViewState extends State<YouTabView> {
                                   child: _YouMenuButton(
                                     colors: colors,
                                     icon: r.icon,
+                                    leadingWidget: r.leadingWidget,
                                     title: r.title,
                                     trailingLabel: r.section,
                                     enabled: true,
@@ -656,12 +662,14 @@ class _YouSearchItem {
     required this.title,
     required this.section,
     required this.icon,
+    this.leadingWidget,
     required this.onTap,
   });
 
   final String title;
   final String section;
   final IconData icon;
+  final Widget? leadingWidget;
   final VoidCallback onTap;
 }
 
@@ -671,12 +679,14 @@ class _YouMenuButton extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.enabled,
+    this.leadingWidget,
     this.trailingLabel,
     this.onTap,
   });
 
   final MangrinColors colors;
   final IconData icon;
+  final Widget? leadingWidget;
   final String title;
   final bool enabled;
   final String? trailingLabel;
@@ -713,11 +723,12 @@ class _YouMenuButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
               child: Row(
                 children: [
-                  Icon(
-                    icon,
-                    size: 22,
-                    color: enabled ? colors.primary : colors.tertiary,
-                  ),
+                  leadingWidget ??
+                      Icon(
+                        icon,
+                        size: 22,
+                        color: enabled ? colors.primary : colors.tertiary,
+                      ),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Text(

@@ -7,6 +7,7 @@ import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../core/utils/mangrin_snackbar.dart';
 import '../../../../core/utils/network_error_utils.dart';
 import '../../../../data/services/tracking_sync_service.dart';
+import '../../../shell/widgets/service_brand_icon.dart';
 import 'content_sheet_shell.dart';
 
 /// Focused popup sheet for secondary tools: personal notes, re-reads, hide
@@ -256,9 +257,11 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: Icon(
-                    Icons.open_in_new_rounded,
-                    color: colors.primaryInk,
+                  leading: ServiceBrandIcon.forLinkOrFallback(
+                    site: 'AniList',
+                    url: _menu.media.siteUrl,
+                    size: 20,
+                    fallbackColor: colors.primaryInk,
                   ),
                   title: const Text(
                     'Open on AniList',
