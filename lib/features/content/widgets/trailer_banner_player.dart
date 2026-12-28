@@ -26,6 +26,7 @@ class TrailerBannerOverlay extends StatefulWidget {
     this.delay = const Duration(seconds: 5),
     this.volume = 35,
     this.minVisibleFraction = 0.60,
+    this.externalScrollListenable,
     this.onPlayingChanged,
   });
 
@@ -37,6 +38,10 @@ class TrailerBannerOverlay extends StatefulWidget {
   /// Minimum visible area fraction required to keep playing (`0.60` = pauses
   /// as soon as more than 40% is cut off from the viewport).
   final double minVisibleFraction;
+
+  /// Optional external scroll listenable when the banner is pinned outside
+  /// its driving `Scrollable` so clip-ratio visibility checks still run.
+  final Listenable? externalScrollListenable;
   final ValueChanged<bool>? onPlayingChanged;
 
   @override
@@ -63,6 +68,7 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
 
   ModalRoute<dynamic>? _subscribedRoute;
   Map<ScrollableState, ScrollPosition> _scrollPositions = {};
+  Listenable? _externalScrollListenable;
 
   bool get _supportsPlatformView => !kIsWeb && Platform.isAndroid;
 
@@ -95,6 +101,11 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
       _playedMediaId = null;
       _stopTimer();
       _hideTrailer();
+    }
+    if (oldWidget.externalScrollListenable != widget.externalScrollListenable) {
+      _externalScrollListenable?.removeListener(_onScrollActivity);
+      _externalScrollListenable = widget.externalScrollListenable;
+      _externalScrollListenable?.addListener(_onScrollActivity);
     }
     if (mediaChanged || oldWidget.enabled != widget.enabled) {
       if (!widget.enabled) {
@@ -175,6 +186,11 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
   }
 
   void _syncScrollListeners() {
+    if (!identical(_externalScrollListenable, widget.externalScrollListenable)) {
+      _externalScrollListenable?.removeListener(_onScrollActivity);
+      _externalScrollListenable = widget.externalScrollListenable;
+      _externalScrollListenable?.addListener(_onScrollActivity);
+    }
     final current = <ScrollableState, ScrollPosition>{};
     context.visitAncestorElements((element) {
       if (element is StatefulElement && element.state is ScrollableState) {
@@ -200,6 +216,8 @@ class _TrailerBannerOverlayState extends State<TrailerBannerOverlay>
   }
 
   void _detachScrollListeners() {
+    _externalScrollListenable?.removeListener(_onScrollActivity);
+    _externalScrollListenable = null;
     for (final position in _scrollPositions.values) {
       position.removeListener(_onScrollActivity);
     }

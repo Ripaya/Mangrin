@@ -293,6 +293,7 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
       prefs: widget.prefs,
       library: widget.library,
       anilistAuth: _anilistAuth,
+      metadata: widget.metadata,
       child: ListenableBuilder(
         listenable: widget.prefs,
         builder: (context, _) {

@@ -23,8 +23,11 @@ class LibraryRepository extends ChangeNotifier {
   final Future<void> Function(String mediaId)? _onRemoveDownloads;
   Future<void>? _persistInFlight;
   bool _persistDirty = false;
+  static const String _defaultPileRemovedKey = 'mangrin_default_pile_removed_v1';
+
   List<TrackedEntry> _entries = [];
   List<String> _customCategories = [];
+  bool _defaultPileRemoved = false;
   ThemeMode _themeMode = ThemeMode.system;
   bool _isLoaded = false;
 
@@ -50,11 +53,26 @@ class LibraryRepository extends ChangeNotifier {
       .toList();
 
   List<String> get allCustomTags {
-    final set = <String>{'Pile', ..._customCategories};
-    for (final entry in entries) {
-      set.addAll(entry.customTags);
+    final seen = <String>{};
+    final list = <String>[];
+    void add(String tag) {
+      final trimmed = tag.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) {
+        list.add(trimmed);
+      }
     }
-    final list = set.toList()..sort();
+
+    if (!_defaultPileRemoved && !_customCategories.contains('Pile')) {
+      add('Pile');
+    }
+    for (final cat in _customCategories) {
+      add(cat);
+    }
+    for (final entry in entries) {
+      for (final tag in entry.customTags) {
+        add(tag);
+      }
+    }
     return list;
   }
 
@@ -102,6 +120,7 @@ class LibraryRepository extends ChangeNotifier {
     if (rawCategories != null) {
       _customCategories = rawCategories;
     }
+    _defaultPileRemoved = _prefs!.getBool(_defaultPileRemovedKey) ?? false;
 
     final rawTheme = _prefs!.getString(AppConstants.themeStorageKey);
     _themeMode = switch (rawTheme) {
@@ -143,13 +162,40 @@ class LibraryRepository extends ChangeNotifier {
   Future<void> addCustomCategory(String name) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty || _customCategories.contains(trimmed)) return;
-    _customCategories = [..._customCategories, trimmed]..sort();
+    _customCategories = [..._customCategories, trimmed];
     notifyListeners();
     _prefs ??= await SharedPreferences.getInstance();
     await _prefs!.setStringList(
       AppConstants.customCategoriesKey,
       _customCategories,
     );
+  }
+
+  /// Persists the exact custom display order for shelves without re-sorting
+  /// alphabetically.
+  Future<void> reorderCustomCategories(List<String> orderedCategories) async {
+    final seen = <String>{};
+    final next = <String>[];
+    for (final cat in orderedCategories) {
+      final trimmed = cat.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) {
+        next.add(trimmed);
+      }
+    }
+    for (final cat in _customCategories) {
+      if (seen.add(cat)) next.add(cat);
+    }
+    if (next.contains('Pile')) {
+      _defaultPileRemoved = false;
+    }
+    _customCategories = next;
+    notifyListeners();
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setStringList(
+      AppConstants.customCategoriesKey,
+      _customCategories,
+    );
+    await _prefs!.setBool(_defaultPileRemovedKey, _defaultPileRemoved);
   }
 
   Future<void> toggleCustomCategoryForEntry(
@@ -554,10 +600,17 @@ class LibraryRepository extends ChangeNotifier {
   Future<void> renameCustomCategory(String oldName, String newName) async {
     final trimmed = newName.trim();
     if (trimmed.isEmpty || oldName == trimmed) return;
-    _customCategories = _customCategories
-        .map((c) => c == oldName ? trimmed : c)
-        .toSet()
-        .toList();
+    if (oldName == 'Pile') {
+      _defaultPileRemoved = true;
+    }
+    if (_customCategories.contains(oldName)) {
+      _customCategories = _customCategories
+          .map((c) => c == oldName ? trimmed : c)
+          .toSet()
+          .toList();
+    } else if (oldName == 'Pile') {
+      _customCategories = {trimmed, ..._customCategories}.toList();
+    }
     _entries = _entries.map((entry) {
       if (!entry.customTags.contains(oldName)) return entry;
       final next = entry.customTags
@@ -572,10 +625,14 @@ class LibraryRepository extends ChangeNotifier {
       AppConstants.customCategoriesKey,
       _customCategories,
     );
+    await _prefs!.setBool(_defaultPileRemovedKey, _defaultPileRemoved);
     await _persistLibrary();
   }
 
   Future<void> deleteCustomCategory(String name) async {
+    if (name == 'Pile') {
+      _defaultPileRemoved = true;
+    }
     _customCategories = _customCategories.where((c) => c != name).toList();
     _entries = _entries.map((entry) {
       if (!entry.customTags.contains(name)) return entry;
@@ -589,6 +646,7 @@ class LibraryRepository extends ChangeNotifier {
       AppConstants.customCategoriesKey,
       _customCategories,
     );
+    await _prefs!.setBool(_defaultPileRemovedKey, _defaultPileRemoved);
     await _persistLibrary();
   }
 
@@ -629,13 +687,21 @@ class LibraryRepository extends ChangeNotifier {
     );
     final changed =
         prev.title != merged.title ||
+        prev.subtitle != merged.subtitle ||
         prev.publishingStatus != merged.publishingStatus ||
         prev.totalChapters != merged.totalChapters ||
         prev.totalChaptersFromSource != merged.totalChaptersFromSource ||
         prev.format != merged.format ||
         prev.averageScore != merged.averageScore ||
         prev.coverUrl != merged.coverUrl ||
-        prev.bannerUrl != merged.bannerUrl;
+        prev.bannerUrl != merged.bannerUrl ||
+        prev.coverColorHex != merged.coverColorHex ||
+        prev.synopsis != merged.synopsis ||
+        prev.siteUrl != merged.siteUrl ||
+        !_sameStringList(prev.genres, merged.genres) ||
+        !_sameStringList(prev.tags, merged.tags) ||
+        !_sameStaffList(prev.staff, merged.staff) ||
+        !_sameExternalLinks(prev.externalLinks, merged.externalLinks);
     if (!changed) return;
     final copy = [..._entries];
     copy[idx] = current.copyWith(media: merged);
@@ -696,7 +762,7 @@ class LibraryRepository extends ChangeNotifier {
     required List<String> customCategories,
   }) async {
     _entries = [...entries]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    _customCategories = [...customCategories.toSet()]..sort();
+    _customCategories = customCategories.toSet().toList();
     notifyListeners();
     await _persistLibrary();
     _prefs ??= await SharedPreferences.getInstance();
@@ -839,5 +905,32 @@ class LibraryRepository extends ChangeNotifier {
       ThemeMode.system => 'system',
     };
     await _prefs!.setString(AppConstants.themeStorageKey, key);
+  }
+
+  static bool _sameStringList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _sameStaffList(List<MediaStaffMember> a, List<MediaStaffMember> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].name != b[i].name || a[i].role != b[i].role) return false;
+    }
+    return true;
+  }
+
+  static bool _sameExternalLinks(
+    List<MediaExternalLink> a,
+    List<MediaExternalLink> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].site != b[i].site || a[i].url != b[i].url) return false;
+    }
+    return true;
   }
 }

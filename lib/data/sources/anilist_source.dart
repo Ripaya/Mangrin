@@ -325,6 +325,90 @@ class AniListSource implements MetadataSource {
   Future<int?> fetchChapterCount(int anilistId) async =>
       (await fetchChapterCountStatus(anilistId)).count;
 
+  /// Fetches full metadata for a single AniList manga ID.
+  Future<MediaItem?> fetchById(int anilistId) async {
+    const q =
+        '''
+      query RefreshManga(\$id: Int) {
+        Media(id: \$id, type: MANGA) {
+          $_mediaFields
+        }
+      }
+    ''';
+    const liteQ =
+        '''
+      query RefreshMangaLite(\$id: Int) {
+        Media(id: \$id, type: MANGA) {
+          $_liteMediaFields
+        }
+      }
+    ''';
+
+    Future<MediaItem?> run(String query) async {
+      _throwIfRateLimited();
+      final encodedBody = jsonEncode({
+        'query': query,
+        'variables': {'id': anilistId},
+      });
+      final response = await _engine.executeHttp(
+        dedupeKey: 'anilist:media:$anilistId:${query == liteQ ? 'lite' : 'full'}',
+        retryOnRateLimit: false,
+        () => _client
+            .post(
+              Uri.parse(AppConstants.anilistGraphqlUrl),
+              headers: const {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'User-Agent': AppConstants.userAgent,
+              },
+              body: encodedBody,
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
+      if (response.statusCode == 429) {
+        _recordRateLimit(response);
+        throw const AniListRateLimitException(
+          'AniList rate limit reached. Showing cached details.',
+        );
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AniListException(
+          'AniList returned HTTP ${response.statusCode}. Please try again.',
+        );
+      }
+      final decodedRaw = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decodedRaw is! Map) {
+        throw const AniListException('Unexpected AniList response format.');
+      }
+      final decoded = Map<String, dynamic>.from(decodedRaw);
+      final errors = decoded['errors'] as List<dynamic>?;
+      if (errors != null && errors.isNotEmpty) {
+        final first = errors.first;
+        final message = first is Map ? first['message'] : first;
+        throw AniListException(message?.toString() ?? 'AniList GraphQL error.');
+      }
+      final rawMedia = decoded['data']?['Media'];
+      if (rawMedia is! Map) return null;
+      final item = MediaItem.fromAniListJson(
+        Map<String, dynamic>.from(rawMedia),
+      );
+      final cleanedSynopsis = item.synopsis == null
+          ? null
+          : TextUtils.cleanHtmlText(item.synopsis!);
+      return item.copyWith(synopsis: cleanedSynopsis);
+    }
+
+    try {
+      return await run(q);
+    } on AniListRateLimitException {
+      rethrow;
+    } on AniListException {
+      return run(liteQ);
+    }
+  }
+
   @override
   Future<List<MediaItem>> fetchTrending({
     MediaFormat? formatFilter,

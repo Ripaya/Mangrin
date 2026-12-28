@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,6 +16,7 @@ import '../../data/models/tracked_entry.dart';
 import '../../data/models/source_models.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/repositories/metadata_repository.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
@@ -51,6 +53,7 @@ class ContentDetailScreen extends StatefulWidget {
     this.openChaptersOnStart = false,
     this.voteService,
     this.personalization,
+    this.metadata,
   });
 
   final MediaItem media;
@@ -58,6 +61,7 @@ class ContentDetailScreen extends StatefulWidget {
   final bool openChaptersOnStart;
   final NostrVoteService? voteService;
   final PersonalizationService? personalization;
+  final MetadataRepository? metadata;
 
   static Future<void> open(
     BuildContext context, {
@@ -89,6 +93,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool _showFloatingPill = true;
   bool _staffExpanded = false;
   bool _descExpanded = false;
+  bool _sourcesExpanded = false;
+  MediaItem? _refreshedMedia;
+  final ValueNotifier<double> _scrollOffset = ValueNotifier<double>(0.0);
 
   final ValueNotifier<double> _pullUpProgress = ValueNotifier<double>(0.0);
   bool _fetchingChapters = false;
@@ -180,6 +187,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     StackContentCache.shared.removeListener(_syncCachedFromShared);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _scrollOffset.dispose();
     _pullUpProgress.dispose();
     super.dispose();
   }
@@ -188,7 +196,12 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   void _rebuild(VoidCallback fn) => setState(fn);
 
-  void _onScroll() => _updateScrollDerived();
+  void _onScroll() {
+    if (_scrollController.hasClients) {
+      _scrollOffset.value = _scrollController.offset;
+    }
+    _updateScrollDerived();
+  }
 
   void _updateScrollDerived() {
     if (!mounted) return;
@@ -240,13 +253,52 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     }
   }
 
-  Color _resolveDominantColor(MangrinColors colors) {
-    final hex = widget.media.coverColorHex?.replaceAll('#', '').trim();
+  Color _resolveDominantColor(MangrinColors colors, MediaItem media) {
+    final hex = media.coverColorHex?.replaceAll('#', '').trim();
     if (hex != null && (hex.length == 6 || hex.length == 8)) {
       final parsed = int.tryParse(hex.length == 6 ? 'FF$hex' : hex, radix: 16);
       if (parsed != null) return Color(parsed);
     }
     return Color.lerp(colors.primary, colors.tertiary, 0.55) ?? colors.tertiary;
+  }
+
+  /// Refreshes content metadata, votes, and AniList reading dates without
+  /// touching chapter lists or chapter caches.
+  Future<void> _refreshContentDetails() async {
+    final state = widget.library.stateFor(widget.media.id);
+    final currentMedia = state?.media ?? _refreshedMedia ?? widget.media;
+    final metadataRepo =
+        widget.metadata ?? MangrinShellScope.maybeOf(context)?.metadata;
+    String? metadataError;
+
+    await Future.wait<void>([
+      () async {
+        if (metadataRepo == null) return;
+        try {
+          final latest = await metadataRepo.refreshMedia(currentMedia);
+          if (latest == null || !mounted) return;
+          if (widget.library.stateFor(latest.id) != null) {
+            await widget.library.updateMediaMetadata(latest);
+          } else {
+            setState(() => _refreshedMedia = latest);
+          }
+        } catch (_) {
+          metadataError = 'Could not refresh details';
+        }
+      }(),
+      () async {
+        try {
+          await _voteService.fetchVotes(currentMedia, forceRefresh: true);
+        } catch (_) {
+          // Non-fatal; keep existing tally.
+        }
+      }(),
+      _hydrateReadingDatesFromAniList(),
+    ]);
+
+    if (mounted && metadataError != null) {
+      showMangrinSnackBar(context, metadataError!, isError: true);
+    }
   }
 
   Future<void> _handleVoteChanged(MediaItem media, TitleVote nextVote) async {
@@ -301,7 +353,6 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final topPad = MediaQuery.paddingOf(context).top;
-    final dominant = _resolveDominantColor(colors);
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -312,7 +363,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         ]),
         builder: (context, _) {
           final state = widget.library.stateFor(widget.media.id);
-          final media = state?.media ?? widget.media;
+          final media = state?.media ?? _refreshedMedia ?? widget.media;
+          final dominant = _resolveDominantColor(colors, media);
           final tracked = state?.inStack == true ? state : null;
           final matchingCached = _matchingCached(state);
           final authoritativeAniListTotal =
@@ -364,6 +416,31 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
           return Stack(
             children: [
+              // Pinned banner backdrop: stays completely stationary on
+              // pull-down refresh (`offset <= 0`) and moves up with the body
+              // on normal downward scrolling (`offset > 0`) so shader fades
+              // and embedded trailers never stretch or detach.
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _scrollOffset,
+                  child: ContentPinnedBanner(
+                    media: media,
+                    hasBanner: hasBanner,
+                    dominantColor: dominant,
+                    topPad: topPad,
+                    trailerEnabled: !widget.library.isTracked(media.id),
+                    externalScrollListenable: _scrollOffset,
+                  ),
+                  builder: (_, offset, child) => Transform.translate(
+                    key: const ValueKey('content_pinned_banner_transform'),
+                    offset: Offset(0, -math.max(0.0, offset)),
+                    child: child,
+                  ),
+                ),
+              ),
               NotificationListener<ScrollNotification>(
                 onNotification: (notification) {
                   if (notification.metrics.axis == Axis.vertical &&
@@ -395,20 +472,25 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                   }
                   return false;
                 },
-                child: CustomScrollView(
-                controller: _scrollController,
-                physics: const BouncingScrollPhysics(),
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: PosterAndCoverHero(
-                      media: media,
-                      customCoverPath: state?.customCoverPath,
-                      hasBanner: hasBanner,
-                      dominantColor: dominant,
-                      topPad: topPad,
-                      trailerEnabled: !widget.library.isTracked(media.id),
+                child: RefreshIndicator(
+                  color: colors.primary,
+                  backgroundColor: colors.surfaceElevated,
+                  edgeOffset: topPad + 56,
+                  onRefresh: _refreshContentDetails,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
                     ),
-                  ),
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: ContentHeroCover(
+                          media: media,
+                          customCoverPath: state?.customCoverPath,
+                          dominantColor: dominant,
+                          topPad: topPad,
+                        ),
+                      ),
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(
                       20,
@@ -777,44 +859,109 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                               ),
                             ),
                         ],
-                        // Sources & Official Links
+                        // Sources & Official Links (collapsed by default)
                         if (allLinks.isNotEmpty) ...[
                           const SizedBox(height: 18),
-                          Text(
-                            'Sources',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: colors.onBackground,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: allLinks
-                                .map(
-                                  (link) => ActionChip(
-                                    avatar: ServiceBrandIcon.forLinkOrFallback(
-                                      site: link.site,
-                                      url: link.url,
-                                      size: 18,
-                                      fallbackColor: colors.primaryInk,
-                                    ),
-                                    label: Text(
-                                      link.site,
+                          Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(14),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: const ValueKey('content_sources_toggle'),
+                              onTap: () => setState(
+                                () => _sourcesExpanded = !_sourcesExpanded,
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      'Sources',
                                       style: TextStyle(
-                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
                                         color: colors.onBackground,
                                       ),
                                     ),
-                                    backgroundColor: colors.surfaceElevated,
-                                    side: BorderSide.none,
-                                    shape: const StadiumBorder(),
-                                    onPressed: () => _launchUrl(link.url),
-                                  ),
-                                )
-                                .toList(),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: colors.surfaceControl,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        '${allLinks.length}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: colors.mutedInk,
+                                        ),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    AnimatedRotation(
+                                      turns: _sourcesExpanded ? 0.5 : 0.0,
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                      child: Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        size: 20,
+                                        color: colors.mutedInk,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          AnimatedCrossFade(
+                            alignment: Alignment.topLeft,
+                            duration: const Duration(milliseconds: 240),
+                            sizeCurve: Curves.easeOutCubic,
+                            crossFadeState: _sourcesExpanded
+                                ? CrossFadeState.showSecond
+                                : CrossFadeState.showFirst,
+                            firstChild: const SizedBox(width: double.infinity),
+                            secondChild: Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: allLinks
+                                    .map(
+                                      (link) => ActionChip(
+                                        avatar:
+                                            ServiceBrandIcon.forLinkOrFallback(
+                                          site: link.site,
+                                          url: link.url,
+                                          size: 18,
+                                          fallbackColor: colors.primaryInk,
+                                        ),
+                                        label: Text(
+                                          link.site,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.onBackground,
+                                          ),
+                                        ),
+                                        backgroundColor: colors.surfaceElevated,
+                                        side: BorderSide.none,
+                                        shape: const StadiumBorder(),
+                                        onPressed: () => _launchUrl(link.url),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
                           ),
                         ],
                         const SizedBox(height: 26),
@@ -898,7 +1045,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                     ),
                   ),
                 ],
-              ),
+                  ),
+                ),
               ),
 
               // Morphing Content View Header (appears when title scrolls out)

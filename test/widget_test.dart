@@ -403,26 +403,40 @@ void main() {
       findsOneWidget,
     );
 
-    // Tap #Pile shelf chip -> half-pill shows active filter summary.
+    // Split Filter & Sort pill sits right alongside the shelves strip.
+    final filterPill = find.byKey(const ValueKey('stack_filter_pill'));
+    final sortPill = find.byKey(const ValueKey('stack_sort_pill'));
+    expect(filterPill, findsOneWidget);
+    expect(sortPill, findsOneWidget);
+    expect(find.byKey(const ValueKey('stack_add_shelf_btn')), findsOneWidget);
+
+    // Tap #Pile shelf chip, then open Filter sheet -> no duplicate Reading Status section.
     await tester.tap(find.text('#Pile'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('#Pile • All • Updated'), findsOneWidget);
 
-    // Open Filter & Sort sheet -> no duplicate Reading Status section.
-    await tester.tap(find.text('#Pile • All • Updated'));
+    await tester.tap(filterPill);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Filter & Sort'), findsOneWidget);
+    expect(find.text('Filter'), findsOneWidget);
     expect(find.text('Reading Status'), findsNothing);
     expect(find.text('Filters (tap: Include / Exclude / Off)'), findsOneWidget);
     expect(find.text('Finished'), findsOneWidget);
     expect(find.text('AniList'), findsOneWidget);
 
-    // Close sheet and tap entry to open ContentDetailScreen.
-    Navigator.of(tester.element(find.text('Filter & Sort'))).pop();
+    // Close Filter sheet and open Sort sheet.
+    Navigator.of(tester.element(find.text('Filter'))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(sortPill);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Sort & Display'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Sort & Display'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
     await tester.tap(find.text('#Pile'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));

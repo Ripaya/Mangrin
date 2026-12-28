@@ -9,146 +9,175 @@ import '../../shell/widgets/brand_primitives.dart';
 import '../../shell/widgets/mangrin_image.dart';
 import 'trailer_banner_player.dart';
 
-/// Feathered banner/poster backdrop with optional delayed trailer overlay and
-/// elevated cover art overlapping into the detail body.
-class PosterAndCoverHero extends StatelessWidget {
-  const PosterAndCoverHero({
+/// Feathered banner/poster backdrop with optional delayed trailer overlay,
+/// separated so screens can keep the banner pinned during pull-to-refresh.
+class ContentPinnedBanner extends StatelessWidget {
+  const ContentPinnedBanner({
     super.key,
     required this.media,
     required this.hasBanner,
     required this.dominantColor,
     required this.topPad,
-    this.customCoverPath,
     this.trailerEnabled = false,
+    this.externalScrollListenable,
   });
 
   final MediaItem media;
-  final String? customCoverPath;
   final bool hasBanner;
   final Color dominantColor;
   final double topPad;
   final bool trailerEnabled;
+  final Listenable? externalScrollListenable;
+
+  static double bannerHeightFor(double topPad) => topPad + 245;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final bannerHeight = topPad + 245;
+    final bannerHeight = bannerHeightFor(topPad);
+
+    return ClipRect(
+      child: SizedBox(
+        height: bannerHeight,
+        width: double.infinity,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ShaderMask(
+              shaderCallback: (rect) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, 0.52, 0.88, 1.0],
+                colors: [
+                  Colors.white,
+                  Colors.white,
+                  Color(0x44FFFFFF),
+                  Colors.transparent,
+                ],
+              ).createShader(rect),
+              blendMode: BlendMode.dstIn,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  hasBanner
+                      ? MangrinNetworkImage(
+                          url: media.bannerUrl,
+                          fit: BoxFit.cover,
+                          fallbackColor: dominantColor,
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                dominantColor,
+                                Color.lerp(
+                                      dominantColor,
+                                      colors.background,
+                                      0.45,
+                                    ) ??
+                                    dominantColor,
+                              ],
+                            ),
+                          ),
+                        ),
+                  Builder(
+                    builder: (context) {
+                      final prefs = MangrinShellScope.maybeOf(context)?.prefs;
+                      if (prefs == null) {
+                        return TrailerBannerOverlay(
+                          media: media,
+                          enabled: trailerEnabled,
+                          externalScrollListenable: externalScrollListenable,
+                        );
+                      }
+                      return ListenableBuilder(
+                        listenable: prefs,
+                        builder: (context, _) => TrailerBannerOverlay(
+                          media: media,
+                          enabled: trailerEnabled && prefs.showTrailers,
+                          externalScrollListenable: externalScrollListenable,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 88,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        dominantColor.withValues(alpha: 0.0),
+                        colors.background.withValues(alpha: 0.72),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: topPad + 70,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.26),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Foreground cover art slot aligned to overlap the bottom of
+/// [ContentPinnedBanner] inside the scrollable body.
+class ContentHeroCover extends StatelessWidget {
+  const ContentHeroCover({
+    super.key,
+    required this.media,
+    required this.dominantColor,
+    required this.topPad,
+    this.customCoverPath,
+  });
+
+  final MediaItem media;
+  final String? customCoverPath;
+  final Color dominantColor;
+  final double topPad;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    final bannerHeight = ContentPinnedBanner.bannerHeightFor(topPad);
 
     return SizedBox(
       height: bannerHeight + 132,
       child: Stack(
         alignment: Alignment.topCenter,
         children: [
-          ClipRect(
-            child: SizedBox(
-              height: bannerHeight,
-              width: double.infinity,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ShaderMask(
-                    shaderCallback: (rect) => const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: [0.0, 0.52, 0.88, 1.0],
-                      colors: [
-                        Colors.white,
-                        Colors.white,
-                        Color(0x44FFFFFF),
-                        Colors.transparent,
-                      ],
-                    ).createShader(rect),
-                    blendMode: BlendMode.dstIn,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        hasBanner
-                            ? MangrinNetworkImage(
-                                url: media.bannerUrl,
-                                fit: BoxFit.cover,
-                                fallbackColor: dominantColor,
-                              )
-                            : DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      dominantColor,
-                                      Color.lerp(
-                                            dominantColor,
-                                            colors.background,
-                                            0.45,
-                                          ) ??
-                                          dominantColor,
-                                    ],
-                                  ),
-                                ),
-                              ),
-                        Builder(
-                          builder: (context) {
-                            final prefs =
-                                MangrinShellScope.maybeOf(context)?.prefs;
-                            if (prefs == null) {
-                              return TrailerBannerOverlay(
-                                media: media,
-                                enabled: trailerEnabled,
-                              );
-                            }
-                            return ListenableBuilder(
-                              listenable: prefs,
-                              builder: (context, _) => TrailerBannerOverlay(
-                                media: media,
-                                enabled: trailerEnabled && prefs.showTrailers,
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: 88,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              dominantColor.withValues(alpha: 0.0),
-                              colors.background.withValues(alpha: 0.72),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: topPad + 70,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.black.withValues(alpha: 0.26),
-                            Colors.transparent,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
           Positioned(
             top: bannerHeight - 96,
             child: Container(
@@ -186,6 +215,58 @@ class PosterAndCoverHero extends StatelessWidget {
                       ),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Feathered banner/poster backdrop with optional delayed trailer overlay and
+/// elevated cover art overlapping into the detail body.
+class PosterAndCoverHero extends StatelessWidget {
+  const PosterAndCoverHero({
+    super.key,
+    required this.media,
+    required this.hasBanner,
+    required this.dominantColor,
+    required this.topPad,
+    this.customCoverPath,
+    this.trailerEnabled = false,
+  });
+
+  final MediaItem media;
+  final String? customCoverPath;
+  final bool hasBanner;
+  final Color dominantColor;
+  final double topPad;
+  final bool trailerEnabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final bannerHeight = ContentPinnedBanner.bannerHeightFor(topPad);
+    return SizedBox(
+      height: bannerHeight + 132,
+      child: Stack(
+        alignment: Alignment.topCenter,
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ContentPinnedBanner(
+              media: media,
+              hasBanner: hasBanner,
+              dominantColor: dominantColor,
+              topPad: topPad,
+              trailerEnabled: trailerEnabled,
+            ),
+          ),
+          ContentHeroCover(
+            media: media,
+            customCoverPath: customCoverPath,
+            dominantColor: dominantColor,
+            topPad: topPad,
           ),
         ],
       ),

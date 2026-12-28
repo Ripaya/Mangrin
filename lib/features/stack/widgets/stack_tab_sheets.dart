@@ -1,8 +1,8 @@
 part of '../stack_tab_view.dart';
 
-/// Filter/sort sheet and bulk action sheets for [_StackTabViewState].
+/// Filter sheet, sort/display sheet, and bulk action sheets for [_StackTabViewState].
 extension _StackTabSheetsX on _StackTabViewState {
-  void _openHalfPillDropdown() {
+  void _openFilterSheet() {
     final hostContext = context;
     final colors = MangrinColors.of(hostContext);
     showModalBottomSheet<void>(
@@ -17,9 +17,6 @@ extension _StackTabSheetsX on _StackTabViewState {
             ChapterDownloadService.shared,
           ]),
           builder: (sheetContext, _) {
-            final currentSort = _effectiveSort();
-            final currentAsc = _effectiveAscending();
-            final currentLayout = _effectiveLayout();
             final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
@@ -52,7 +49,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                           Row(
                             children: [
                               Text(
-                                'Filter & Sort',
+                                'Filter',
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
@@ -195,15 +192,71 @@ extension _StackTabSheetsX on _StackTabViewState {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 14),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openSortSheet() {
+    final hostContext = context;
+    final colors = MangrinColors.of(hostContext);
+    showModalBottomSheet<void>(
+      context: hostContext,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setModalState) => ListenableBuilder(
+          listenable: widget.prefs,
+          builder: (sheetContext, _) {
+            final currentSort = _effectiveSort();
+            final currentAsc = _effectiveAscending();
+            final currentLayout = _effectiveLayout();
+            final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
+              child: MangrinGlassSurface(
+                borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+                blurSigma: 12,
+                tintColor: isDark ? colors.surfaceElevated : colors.background,
+                tintOpacity: isDark ? 0.84 : 0.88,
+                rimWidth: 0.0,
+                shadows: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
+                    blurRadius: 28,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const MangrinSheetHandle(),
+                          const SizedBox(height: 10),
                           Row(
                             children: [
                               Text(
-                                'Sort',
+                                'Sort & Display',
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 16,
                                   fontWeight: FontWeight.w800,
-                                  color: colors.mutedInk,
+                                  color: colors.onBackground,
                                 ),
                               ),
                               const Spacer(),
@@ -248,7 +301,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 12),
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,

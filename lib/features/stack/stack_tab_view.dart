@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -78,8 +79,6 @@ class _StackTabViewState extends State<StackTabView> {
   String _halfPillSort = 'Updated';
   bool _sortAscending = false;
   int _randomSeed = DateTime.now().millisecondsSinceEpoch;
-  bool _halfPillVisible = true;
-  double _lastOffset = 0;
 
   final Map<String, TriFilterState> _triFilters = {
     'Downloaded': TriFilterState.off,
@@ -202,7 +201,6 @@ class _StackTabViewState extends State<StackTabView> {
         'Unread',
       ],
     );
-    _scrollController.addListener(_onScroll);
   }
 
   @override
@@ -217,26 +215,10 @@ class _StackTabViewState extends State<StackTabView> {
   @override
   void dispose() {
     widget.onBindBackHandler?.call(null);
-    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _capsuleScrollController.dispose();
     _searchController.dispose();
     super.dispose();
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final offset = _scrollController.offset;
-    final delta = offset - _lastOffset;
-    _lastOffset = offset;
-
-    if (offset <= 8) {
-      if (!_halfPillVisible) setState(() => _halfPillVisible = true);
-    } else if (delta > 3 && _halfPillVisible) {
-      setState(() => _halfPillVisible = false);
-    } else if (delta < -3 && !_halfPillVisible) {
-      setState(() => _halfPillVisible = true);
-    }
   }
 
   int get _activeTriFilterCount =>
@@ -345,6 +327,42 @@ class _StackTabViewState extends State<StackTabView> {
     }
   }
 
+  Future<void> _deleteShelfWithUndo(String shelf) async {
+    final prevOrder = List<String>.from(widget.library.allCustomTags);
+    final prevIndex = prevOrder.indexOf(shelf);
+    final affectedIds = widget.library.entries
+        .where((e) => e.customTags.contains(shelf))
+        .map((e) => e.id)
+        .toSet();
+    if (_selectedShelf == shelf) {
+      setState(() => _selectedShelf = null);
+    }
+    await widget.library.deleteCustomCategory(shelf);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Deleted shelf #$shelf'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              final restored = List<String>.from(widget.library.allCustomTags);
+              restored.remove(shelf);
+              final insertAt = prevIndex < 0
+                  ? restored.length
+                  : prevIndex.clamp(0, restored.length);
+              restored.insert(insertAt, shelf);
+              await widget.library.reorderCustomCategories(restored);
+              if (affectedIds.isNotEmpty) {
+                await widget.library.bulkChangeCategory(affectedIds, shelf);
+              }
+            },
+          ),
+        ),
+      );
+  }
+
   void _rebuild(VoidCallback fn) => setState(fn);
 
   @override
@@ -398,14 +416,11 @@ class _StackTabViewState extends State<StackTabView> {
           }
         }
 
-        final filterLabel = [
-          if (widget.prefs.downloadedOnlyMode) 'Offline',
-          if (widget.prefs.incognitoMode) 'Incognito',
-          if (_selectedShelf != null) '#$_selectedShelf',
-          _halfPillFormat?.label ?? 'All',
-          if (_activeTriFilterCount > 0) '$_activeTriFilterCount filters',
-          activeAsc ? '$activeSort ↑' : activeSort,
-        ].join(' • ');
+        final activeFilterCount = _activeTriFilterCount +
+            (_halfPillFormat != null ? 1 : 0) +
+            (widget.prefs.downloadedOnlyMode ? 1 : 0) +
+            (widget.prefs.incognitoMode ? 1 : 0);
+        final hasActiveSort = activeSort != 'Updated' || activeAsc;
 
         final bottomPad = MediaQuery.paddingOf(context).bottom;
         final allVisibleSelected =
@@ -494,140 +509,41 @@ class _StackTabViewState extends State<StackTabView> {
                                   ),
                                 ),
 
-                                // Secondary layer: optional Shelves filter strip
-                                if (visibleStack.isNotEmpty ||
-                                    shelves.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: SizedBox(
-                                      height: 34,
-                                      child: ListView(
-                                        key: const ValueKey('stack_shelves_row'),
-                                        scrollDirection: Axis.horizontal,
-                                        physics: const BouncingScrollPhysics(),
-                                        children: [
-                                          MangrinSelectChip(
-                                            label: 'All Shelves',
-                                            selected: _selectedShelf == null,
-                                            dense: true,
-                                            onTap: () => setState(
-                                              () => _selectedShelf = null,
-                                            ),
-                                          ),
-                                          for (final shelf in shelves) ...[
-                                            const SizedBox(width: 6),
-                                            MangrinSelectChip(
-                                              label: '#$shelf',
-                                              selected: _selectedShelf == shelf,
-                                              tone: MangrinTone.secondary,
-                                              dense: true,
-                                              onTap: () {
-                                                HapticFeedback.selectionClick();
-                                                setState(() {
-                                                  _selectedShelf =
-                                                      _selectedShelf == shelf
-                                                      ? null
-                                                      : shelf;
-                                                });
-                                              },
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-
-                                // Filter & Sort half-pill
-                                ClipRect(
-                                  child: AnimatedAlign(
-                                    alignment: Alignment.topCenter,
-                                    heightFactor: _halfPillVisible ? 1.0 : 0.0,
-                                    duration: const Duration(milliseconds: 160),
-                                    curve: Curves.easeOutCubic,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(top: 6),
-                                      child: Container(
-                                        height: 30,
-                                        constraints: const BoxConstraints(
-                                          maxWidth: 290,
-                                        ),
-                                        clipBehavior: Clip.antiAlias,
-                                        decoration: BoxDecoration(
-                                          color: colors.surfaceElevated,
-                                          borderRadius:
-                                              const BorderRadius.vertical(
-                                                bottom: Radius.circular(18),
-                                              ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black.withValues(
-                                                alpha: 0.12,
-                                              ),
-                                              blurRadius: 10,
-                                              offset: const Offset(0, 4),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Material(
-                                          type: MaterialType.transparency,
-                                          child: InkWell(
-                                            onTap: _openHalfPillDropdown,
-                                            borderRadius:
-                                                const BorderRadius.vertical(
-                                                  bottom: Radius.circular(18),
-                                                ),
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 12,
-                                                  ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                children: [
-                                                  Icon(
-                                                    Icons.tune_rounded,
-                                                    size: 13,
-                                                    color: colors.onBackground,
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  Flexible(
-                                                    child: AnimatedSwitcher(
-                                                      duration:
-                                                          MangrinSpecs.fastAnim,
-                                                      child: Text(
-                                                        filterLabel,
-                                                        key: ValueKey(
-                                                          filterLabel,
-                                                        ),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 11.5,
-                                                          fontWeight:
-                                                              FontWeight.w800,
-                                                          color: colors
-                                                              .onBackground,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 3),
-                                                  Icon(
-                                                    Icons
-                                                        .keyboard_arrow_down_rounded,
-                                                    size: 15,
-                                                    color: colors.primaryInk,
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                                // Secondary layer: + button, scrollable shelves with
+                                // organic vanish edges, and stationary split Filter/Sort pill
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: _StackShelvesBar(
+                                    shelves: shelves,
+                                    selectedShelf: _selectedShelf,
+                                    activeFilterCount: activeFilterCount,
+                                    hasActiveSort: hasActiveSort,
+                                    sortAscending: activeAsc,
+                                    onSelectShelf: (shelf) {
+                                      setState(() => _selectedShelf = shelf);
+                                    },
+                                    onCreateShelf: (name) async {
+                                      await widget.library
+                                          .addCustomCategory(name);
+                                    },
+                                    onRenameShelf: (oldName, newName) async {
+                                      if (_selectedShelf == oldName) {
+                                        setState(
+                                          () => _selectedShelf = newName,
+                                        );
+                                      }
+                                      await widget.library.renameCustomCategory(
+                                        oldName,
+                                        newName,
+                                      );
+                                    },
+                                    onDeleteShelf: _deleteShelfWithUndo,
+                                    onReorderShelves: (order) async {
+                                      await widget.library
+                                          .reorderCustomCategories(order);
+                                    },
+                                    onTapFilter: _openFilterSheet,
+                                    onTapSort: _openSortSheet,
                                   ),
                                 ),
                               ],

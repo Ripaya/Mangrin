@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/services/notification_service.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
+import '../../data/repositories/metadata_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 
 /// Shared bridge placed above `MaterialApp` so pushed routes and notification
@@ -53,6 +54,7 @@ class MangrinShellScope extends InheritedWidget {
     this.prefs,
     this.library,
     this.anilistAuth,
+    this.metadata,
     required super.child,
   });
 
@@ -60,6 +62,7 @@ class MangrinShellScope extends InheritedWidget {
   final AppPreferencesRepository? prefs;
   final LibraryRepository? library;
   final AniListAuthService? anilistAuth;
+  final MetadataRepository? metadata;
 
   static MangrinShellScope? maybeOf(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<MangrinShellScope>();

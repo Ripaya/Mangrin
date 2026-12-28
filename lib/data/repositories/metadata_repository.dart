@@ -493,6 +493,41 @@ class MetadataRepository {
     });
   }
 
+  /// Refreshes metadata for a single title without touching chapters.
+  Future<MediaItem?> refreshMedia(MediaItem media) async {
+    if (media.id.startsWith('anilist:')) {
+      final anilistId = int.tryParse(media.id.substring('anilist:'.length));
+      if (anilistId != null && _anilist is AniListSource) {
+        final refreshed = await _anilist.fetchById(anilistId);
+        if (refreshed != null) {
+          _lastUsedSourceId = _anilist.sourceId;
+          return refreshed;
+        }
+      }
+    }
+
+    final query = media.title.trim();
+    if (query.isEmpty) return null;
+    final candidates = await search(
+      query,
+      formatFilter: media.format,
+      forceRefresh: true,
+    );
+    for (final candidate in candidates) {
+      if (candidate.id == media.id) return candidate;
+      if (media.idMal != null && candidate.idMal == media.idMal) {
+        return candidate;
+      }
+    }
+    final normalized = query.toLowerCase();
+    for (final candidate in candidates) {
+      if (candidate.title.trim().toLowerCase() == normalized) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   Future<List<MediaItem>> _dedupe(
     String key,
     Future<List<MediaItem>> Function() loader,
