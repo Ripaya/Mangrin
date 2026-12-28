@@ -339,28 +339,23 @@ class _StackTabViewState extends State<StackTabView> {
     }
     await widget.library.deleteCustomCategory(shelf);
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('Deleted shelf #$shelf'),
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () async {
-              final restored = List<String>.from(widget.library.allCustomTags);
-              restored.remove(shelf);
-              final insertAt = prevIndex < 0
-                  ? restored.length
-                  : prevIndex.clamp(0, restored.length);
-              restored.insert(insertAt, shelf);
-              await widget.library.reorderCustomCategories(restored);
-              if (affectedIds.isNotEmpty) {
-                await widget.library.bulkChangeCategory(affectedIds, shelf);
-              }
-            },
-          ),
-        ),
-      );
+    showMangrinSnackBar(
+      context,
+      'Deleted shelf #$shelf',
+      actionLabel: 'Undo',
+      onAction: () async {
+        final restored = List<String>.from(widget.library.allCustomTags);
+        restored.remove(shelf);
+        final insertAt = prevIndex < 0
+            ? restored.length
+            : prevIndex.clamp(0, restored.length);
+        restored.insert(insertAt, shelf);
+        await widget.library.reorderCustomCategories(restored);
+        if (affectedIds.isNotEmpty) {
+          await widget.library.bulkChangeCategory(affectedIds, shelf);
+        }
+      },
+    );
   }
 
   void _rebuild(VoidCallback fn) => setState(fn);

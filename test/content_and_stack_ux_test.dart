@@ -224,18 +224,43 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Create new shelf using leftmost + button.
+    // Shelf strip starts immediately beside the + button (not centered).
+    final addRect = tester.getRect(find.byKey(const ValueKey('stack_add_shelf_btn')));
+    final allShelvesRect = tester.getRect(find.text('All Shelves'));
+    expect(allShelvesRect.left - addRect.right, inInclusiveRange(0.0, 22.0));
+
+    // Create new shelf via polished frosted modal sheet (with duplicate validation).
     await tester.tap(find.byKey(const ValueKey('stack_add_shelf_btn')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('New shelf'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('stack_new_shelf_input')),
+      'Action',
+    );
+    await tester.pump();
+    expect(find.text('A shelf named "#Action" already exists.'), findsOneWidget);
+
     await tester.enterText(
       find.byKey(const ValueKey('stack_new_shelf_input')),
       'SciFi',
     );
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('stack_new_shelf_submit')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(library.allCustomTags, ['Pile', 'Action', 'Drama', 'SciFi']);
+    expect(find.byKey(const ValueKey('mangrin_active_top_toast')), findsOneWidget);
+    expect(find.text('Created shelf #SciFi'), findsOneWidget);
+    // Toast is anchored near the top (never behind the bottom nav bar).
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('mangrin_active_top_toast'))).dy,
+      lessThan(120.0),
+    );
+    // Tap to dismiss toast so long-press targets underneath stay clear.
+    await tester.tap(find.byKey(const ValueKey('mangrin_active_top_toast')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     // Long-press and release #Action -> inline Organize, Rename, Delete appear.
     await tester.longPress(find.byKey(const ValueKey('shelf_chip_Action')));

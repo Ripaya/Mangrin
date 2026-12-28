@@ -266,14 +266,11 @@ class _StackShelvesBar extends StatefulWidget {
 
 class _StackShelvesBarState extends State<_StackShelvesBar> {
   final ScrollController _scrollController = ScrollController();
-  final TextEditingController _newShelfCtrl = TextEditingController();
-  final FocusNode _newShelfFocus = FocusNode();
   final TextEditingController _renameCtrl = TextEditingController();
   final FocusNode _renameFocus = FocusNode();
   final Map<String, GlobalKey> _chipKeys = {};
 
   late List<String> _order;
-  bool _creating = false;
   bool _scrolledFromStart = false;
   String? _expandedShelf;
   String? _renamingShelf;
@@ -282,6 +279,15 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
   double _dragStartGlobalX = 0;
   double _dragDeltaX = 0;
   bool _dragMovedPastSlop = false;
+
+  static const List<String> _quickShelfSuggestions = [
+    'Weekly',
+    'Favorites',
+    'Re-read',
+    'Completed',
+    'Peak',
+    'Chill',
+  ];
 
   @override
   void initState() {
@@ -309,8 +315,6 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
   void dispose() {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
-    _newShelfCtrl.dispose();
-    _newShelfFocus.dispose();
     _renameCtrl.dispose();
     _renameFocus.dispose();
     super.dispose();
@@ -327,40 +331,40 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
   GlobalKey _keyFor(String shelf) =>
       _chipKeys.putIfAbsent(shelf, GlobalKey.new);
 
-  void _toggleCreate() {
+  Future<void> _openCreateShelfSheet() async {
     HapticFeedback.selectionClick();
-    setState(() {
-      _creating = !_creating;
-      if (_creating) {
+    if (_expandedShelf != null || _renamingShelf != null) {
+      setState(() {
         _expandedShelf = null;
         _renamingShelf = null;
-        _newShelfCtrl.clear();
-      }
-    });
-    if (_creating) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _newShelfFocus.requestFocus();
       });
-    } else {
-      _newShelfFocus.unfocus();
     }
-  }
+    final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final existingLower =
+        widget.shelves.map((s) => s.trim().toLowerCase()).toSet();
+    final suggestions = _quickShelfSuggestions
+        .where((s) => !existingLower.contains(s.toLowerCase()))
+        .toList(growable: false);
 
-  Future<void> _submitCreate() async {
-    final name = _newShelfCtrl.text.trim();
-    if (name.isEmpty) {
-      setState(() => _creating = false);
-      _newShelfFocus.unfocus();
-      return;
-    }
-    await widget.onCreateShelf(name);
+    final createdName = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => _NewShelfSheet(
+        colors: colors,
+        isDark: isDark,
+        existingNamesLower: existingLower,
+        suggestions: suggestions,
+      ),
+    );
+    if (createdName == null || createdName.trim().isEmpty) return;
+    final clean = createdName.trim();
+    await widget.onCreateShelf(clean);
     if (!mounted) return;
     HapticFeedback.lightImpact();
-    setState(() {
-      _creating = false;
-      _newShelfCtrl.clear();
-    });
-    _newShelfFocus.unfocus();
+    showMangrinSnackBar(context, 'Created shelf #$clean');
   }
 
   void _startRename(String shelf) {
@@ -493,7 +497,7 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
         84.0 +
         (widget.activeFilterCount > 0 ? 18.0 : 0.0) +
         (widget.hasActiveSort ? 14.0 : 0.0);
-    final leftReserve = 42.0;
+    const leftReserve = 40.0;
 
     return SizedBox(
       height: 38,
@@ -501,7 +505,7 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
         builder: (context, constraints) {
           final width = constraints.maxWidth > 0 ? constraints.maxWidth : 320.0;
           final leftFadeStart = (leftReserve - 8).clamp(0.0, width);
-          final leftFadeEnd = (leftReserve + 14).clamp(0.0, width);
+          final leftFadeEnd = (leftReserve + 12).clamp(0.0, width);
           final rightFadeStart =
               (width - rightReserve - 24).clamp(leftFadeEnd, width);
           final rightFadeMid =
@@ -512,237 +516,154 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
           final bg = colors.background;
 
           return Stack(
-            alignment: Alignment.center,
+            alignment: Alignment.centerLeft,
             children: [
-              // Layer 1: Scrolling shelves strip (or inline creator) with
-              // organic edge vanish mask.
+              // Layer 1: Left-aligned horizontal shelves strip directly beside
+              // the + button, with organic edge vanish mask.
               Positioned.fill(
-                child: AnimatedSwitcher(
-                  duration: MangrinSpecs.fastAnim,
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  child: _creating
-                      ? Padding(
-                          key: const ValueKey('stack_new_shelf_row'),
-                          padding: EdgeInsets.only(
-                            left: leftReserve,
-                            right: rightReserve + 6,
-                          ),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: MangrinGlassSurface(
-                              borderRadius: BorderRadius.circular(999),
-                              blurSigma: 10,
-                              tintColor: isDark
-                                  ? colors.surfaceElevated
-                                  : colors.background,
-                              tintOpacity: isDark ? 0.90 : 0.94,
-                              shadows: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(
-                                    alpha: isDark ? 0.30 : 0.10,
-                                  ),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 3),
-                                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ShaderMask(
+                    key: const ValueKey('stack_shelves_mask'),
+                    shaderCallback: (rect) {
+                      final w = rect.width <= 0 ? 1.0 : rect.width;
+                      return LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        stops: _scrolledFromStart
+                            ? [
+                                (leftFadeStart / w).clamp(0.0, 1.0),
+                                (leftFadeEnd / w).clamp(0.0, 1.0),
+                                (rightFadeStart / w).clamp(0.0, 1.0),
+                                (rightFadeMid / w).clamp(0.0, 1.0),
+                                (rightFadeEnd / w).clamp(0.0, 1.0),
+                              ]
+                            : [
+                                0.0,
+                                (rightFadeStart / w).clamp(0.0, 1.0),
+                                (rightFadeMid / w).clamp(0.0, 1.0),
+                                (rightFadeEnd / w).clamp(0.0, 1.0),
                               ],
-                              child: SizedBox(
-                                height: 34,
-                                child: Row(
-                                  children: [
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: TextField(
-                                        key: const ValueKey(
-                                          'stack_new_shelf_input',
-                                        ),
-                                        controller: _newShelfCtrl,
-                                        focusNode: _newShelfFocus,
-                                        textInputAction: TextInputAction.done,
-                                        onSubmitted: (_) => _submitCreate(),
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: colors.onBackground,
-                                        ),
-                                        decoration: InputDecoration(
-                                          hintText: 'New shelf name',
-                                          hintStyle: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: colors.mutedInk,
-                                          ),
-                                          border: InputBorder.none,
-                                          isDense: true,
-                                          contentPadding: EdgeInsets.zero,
-                                        ),
-                                      ),
-                                    ),
-                                    InkWell(
-                                      key: const ValueKey(
-                                        'stack_new_shelf_submit',
-                                      ),
-                                      onTap: _submitCreate,
-                                      borderRadius: BorderRadius.circular(999),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 6,
-                                        ),
-                                        child: Icon(
-                                          Icons.check_rounded,
-                                          size: 16,
-                                          color: colors.primaryInk,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      : ShaderMask(
-                          key: const ValueKey('stack_shelves_mask'),
-                          shaderCallback: (rect) {
-                            final w = rect.width <= 0 ? 1.0 : rect.width;
-                            return LinearGradient(
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                              stops: _scrolledFromStart
-                                  ? [
-                                      (leftFadeStart / w).clamp(0.0, 1.0),
-                                      (leftFadeEnd / w).clamp(0.0, 1.0),
-                                      (rightFadeStart / w).clamp(0.0, 1.0),
-                                      (rightFadeMid / w).clamp(0.0, 1.0),
-                                      (rightFadeEnd / w).clamp(0.0, 1.0),
-                                    ]
-                                  : [
-                                      0.0,
-                                      (rightFadeStart / w).clamp(0.0, 1.0),
-                                      (rightFadeMid / w).clamp(0.0, 1.0),
-                                      (rightFadeEnd / w).clamp(0.0, 1.0),
-                                    ],
-                              colors: _scrolledFromStart
-                                  ? const [
-                                      Colors.transparent,
-                                      Colors.white,
-                                      Colors.white,
-                                      Color(0x55FFFFFF),
-                                      Colors.transparent,
-                                    ]
-                                  : const [
-                                      Colors.white,
-                                      Colors.white,
-                                      Color(0x55FFFFFF),
-                                      Colors.transparent,
-                                    ],
-                            ).createShader(rect);
-                          },
-                          blendMode: BlendMode.dstIn,
-                          child: SingleChildScrollView(
-                            key: const ValueKey('stack_shelves_row'),
-                            controller: _scrollController,
-                            scrollDirection: Axis.horizontal,
-                            physics: _draggingShelf != null
-                                ? const NeverScrollableScrollPhysics()
-                                : const BouncingScrollPhysics(),
-                            padding: EdgeInsets.only(
-                              left: leftReserve,
-                              right: rightReserve + 14,
-                            ),
-                            child: Row(
-                              children: [
-                                MangrinSelectChip(
-                                  label: 'All Shelves',
-                                  selected: widget.selectedShelf == null,
-                                  dense: true,
-                                  onTap: () {
-                                    if (_expandedShelf != null ||
-                                        _renamingShelf != null) {
-                                      setState(() {
-                                        _expandedShelf = null;
-                                        _renamingShelf = null;
-                                      });
-                                    }
-                                    widget.onSelectShelf(null);
-                                  },
-                                ),
-                                for (final shelf in _order) ...[
-                                  const SizedBox(width: 6),
-                                  _buildShelfChip(shelf, colors, isDark),
-                                ],
+                        colors: _scrolledFromStart
+                            ? const [
+                                Colors.transparent,
+                                Colors.white,
+                                Colors.white,
+                                Color(0x55FFFFFF),
+                                Colors.transparent,
+                              ]
+                            : const [
+                                Colors.white,
+                                Colors.white,
+                                Color(0x55FFFFFF),
+                                Colors.transparent,
                               ],
-                            ),
-                          ),
+                      ).createShader(rect);
+                    },
+                    blendMode: BlendMode.dstIn,
+                    child: SizedBox(
+                      width: width,
+                      child: SingleChildScrollView(
+                        key: const ValueKey('stack_shelves_row'),
+                        controller: _scrollController,
+                        scrollDirection: Axis.horizontal,
+                        physics: _draggingShelf != null
+                            ? const NeverScrollableScrollPhysics()
+                            : const BouncingScrollPhysics(),
+                        padding: EdgeInsets.only(
+                          left: leftReserve,
+                          right: rightReserve + 14,
                         ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.start,
+                          children: [
+                            MangrinSelectChip(
+                              label: 'All Shelves',
+                              selected: widget.selectedShelf == null,
+                              dense: true,
+                              onTap: () {
+                                if (_expandedShelf != null ||
+                                    _renamingShelf != null) {
+                                  setState(() {
+                                    _expandedShelf = null;
+                                    _renamingShelf = null;
+                                  });
+                                }
+                                widget.onSelectShelf(null);
+                              },
+                            ),
+                            for (final shelf in _order) ...[
+                              const SizedBox(width: 6),
+                              _buildShelfChip(shelf, colors, isDark),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
 
               // Layer 2: Soft organic dissolve ramps behind stationary left +
               // and right split-pill so shelves visibly vanish behind them.
-              if (!_creating) ...[
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: leftReserve + 14,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                          stops: const [0.0, 0.58, 1.0],
-                          colors: [
-                            bg,
-                            bg.withValues(alpha: 0.72),
-                            bg.withValues(alpha: 0.0),
-                          ],
-                        ),
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: leftReserve + 8,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        stops: const [0.0, 0.72, 1.0],
+                        colors: [
+                          bg,
+                          bg.withValues(alpha: 0.72),
+                          bg.withValues(alpha: 0.0),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: rightReserve + 28,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                          stops: const [0.0, 0.42, 1.0],
-                          colors: [
-                            bg.withValues(alpha: 0.0),
-                            bg.withValues(alpha: 0.78),
-                            bg,
-                          ],
-                        ),
+              ),
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: rightReserve + 28,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        stops: const [0.0, 0.42, 1.0],
+                        colors: [
+                          bg.withValues(alpha: 0.0),
+                          bg.withValues(alpha: 0.78),
+                          bg,
+                        ],
                       ),
                     ),
                   ),
                 ),
-              ],
+              ),
 
               // Layer 3: Stationary leftmost `+` button to create shelves.
               Positioned(
                 left: 0,
                 child: Semantics(
                   button: true,
-                  label: _creating ? 'Cancel new shelf' : 'Create shelf',
+                  label: 'Create shelf',
                   child: MangrinGlassSurface(
                     borderRadius: BorderRadius.circular(999),
                     blurSigma: 10,
-                    tintColor: _creating
-                        ? colors.primaryTint
-                        : (isDark
-                            ? colors.surfaceElevated
-                            : colors.background),
-                    tintOpacity: _creating ? 0.94 : (isDark ? 0.88 : 0.92),
+                    tintColor: isDark
+                        ? colors.surfaceElevated
+                        : colors.background,
+                    tintOpacity: isDark ? 0.88 : 0.92,
                     shadows: [
                       BoxShadow(
                         color: Colors.black.withValues(
@@ -754,22 +675,15 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
                     ],
                     child: InkWell(
                       key: const ValueKey('stack_add_shelf_btn'),
-                      onTap: _toggleCreate,
+                      onTap: _openCreateShelfSheet,
                       customBorder: const CircleBorder(),
                       child: SizedBox(
                         width: 34,
                         height: 34,
-                        child: AnimatedRotation(
-                          turns: _creating ? 0.125 : 0.0,
-                          duration: MangrinSpecs.fastAnim,
-                          curve: Curves.easeOutCubic,
-                          child: Icon(
-                            Icons.add_rounded,
-                            size: 19,
-                            color: _creating
-                                ? colors.primaryInk
-                                : colors.onBackground,
-                          ),
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: 19,
+                          color: colors.onBackground,
                         ),
                       ),
                     ),
@@ -1043,6 +957,242 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
           duration: MangrinSpecs.fastAnim,
           curve: Curves.easeOutCubic,
           child: chipContent,
+        ),
+      ),
+    );
+  }
+}
+
+/// Matte frosted modal sheet for creating a new shelf with live duplicate
+/// validation and 1-tap quick suggestions.
+class _NewShelfSheet extends StatefulWidget {
+  const _NewShelfSheet({
+    required this.colors,
+    required this.isDark,
+    required this.existingNamesLower,
+    required this.suggestions,
+  });
+
+  final MangrinColors colors;
+  final bool isDark;
+  final Set<String> existingNamesLower;
+  final List<String> suggestions;
+
+  @override
+  State<_NewShelfSheet> createState() => _NewShelfSheetState();
+}
+
+class _NewShelfSheetState extends State<_NewShelfSheet> {
+  final TextEditingController _ctrl = TextEditingController();
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  String get _trimmed => _ctrl.text.trim();
+
+  bool get _isDuplicate =>
+      _trimmed.isNotEmpty &&
+      widget.existingNamesLower.contains(_trimmed.toLowerCase());
+
+  bool get _canSubmit => _trimmed.isNotEmpty && !_isDuplicate;
+
+  void _submit() {
+    if (!_canSubmit) return;
+    Navigator.of(context).pop(_trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = widget.colors;
+    final isDark = widget.isDark;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        blurSigma: 12,
+        tintColor: isDark ? colors.surfaceElevated : colors.background,
+        tintOpacity: isDark ? 0.88 : 0.92,
+        rimWidth: 0.0,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.46 : 0.16),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const MangrinSheetHandle(),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: colors.secondaryTint,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.tag_rounded,
+                    size: 18,
+                    color: colors.secondaryInk,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'New shelf',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: colors.onBackground,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Icon(Icons.close_rounded, color: colors.mutedInk),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceControl,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16, right: 6),
+                    child: Text(
+                      '#',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: colors.secondaryInk,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('stack_new_shelf_input'),
+                      controller: _ctrl,
+                      focusNode: _focus,
+                      textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.done,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => _submit(),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: colors.onBackground,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Weekly, Favorites, Re-read…',
+                        hintStyle: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: colors.mutedInk,
+                        ),
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_ctrl.text.isNotEmpty)
+                    IconButton(
+                      onPressed: () {
+                        _ctrl.clear();
+                        setState(() {});
+                      },
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: colors.mutedInk,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            AnimatedSize(
+              duration: MangrinSpecs.fastAnim,
+              curve: Curves.easeOutCubic,
+              child: _isDuplicate
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 8, left: 4),
+                      child: Text(
+                        'A shelf named "#$_trimmed" already exists.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: colors.primaryInk,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            if (widget.suggestions.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final suggestion in widget.suggestions)
+                    MangrinSelectChip(
+                      label: '#$suggestion',
+                      dense: true,
+                      selected: _trimmed.toLowerCase() ==
+                          suggestion.toLowerCase(),
+                      tone: MangrinTone.secondary,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        _ctrl.text = suggestion;
+                        _ctrl.selection = TextSelection.collapsed(
+                          offset: suggestion.length,
+                        );
+                        setState(() {});
+                      },
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: MangrinPillButton(
+                key: const ValueKey('stack_new_shelf_submit'),
+                label: _trimmed.isNotEmpty
+                    ? 'Create #$_trimmed'
+                    : 'Create shelf',
+                icon: Icons.add_rounded,
+                expand: true,
+                onPressed: _canSubmit ? _submit : null,
+              ),
+            ),
+          ],
         ),
       ),
     );
