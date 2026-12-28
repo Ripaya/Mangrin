@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.4.1-beta+25` • App ID: `manga.grin`
+## Current Version: `0.4.2-beta+26` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -121,6 +121,13 @@
   - Rendered cached personalized shelves with `"Why this"` labels and quick dismiss on Home, plus Exploration slider (`0.2×`–`2.0×`), Muted Tags list, and `Reset Taste Profile` in Settings
   - Changed AniList sync inside the shared Stack edit sheet (`ContentTrackingSheet`) to an explicit toggle (OFF by default) with a manual refresh button visible only when toggled ON
   - Added offline-first vector `ServiceBrandIcon` with official marks & brand colors for AniList, MyAnimeList, Kitsu, Google, Google Drive, GitHub, MangaDex, MangaUpdates, WEBTOON, MANGA Plus, Reddit, X, Discord, and Wikipedia across Accounts, AniList Account, You search, Content Sources, Extras, Settings, Mahomi, and Story News
+
+- [x] Official SVG brand icons, AniList delete, Content/Stack UX, two-layer `For You` feed & update checker fixes (`0.4.2-beta+26`):
+  - Upgraded `ServiceBrandIcon` to exact official SVG paths with a pure-Dart path parser, restyled the AniList sync tile to `MangrinSectionCard`, and added AniList entry removal inside the edit sheet plus optional removal checkboxes on single & bulk Stack delete
+  - Content View: collapsed `Sources` by default with animated expand/collapse, added metadata-only pull-to-refresh (`AniListSource.fetchById` / `MetadataRepository.refreshMedia` + votes + reading dates, excluding chapters), and pinned the banner/shader/trailer backdrop stationary on overscroll
+  - Stack: replaced the bottom half-capsule with a split Filter/Sort pill right under the Status capsule, added organic fade/vanish edge ramps, inline `+` shelf creation, long-press animated `Organize` / `Rename` / `Delete` (with undo), and persisted direct drag-and-drop shelf order (including `'Pile'`)
+  - Home: removed legacy `For You` & reason-labeled shelves, added a persisted two-layer horizontal `For <Name>` section directly below Updates & News (favorable upper layer, neutral untried lower layer avoiding disliked tags, unlimited pagination, Settings-layout-aware cards, top-right refresh button), and made `Famous` & `New` more compact
+  - Update & release checks: added Drive `GET Range: bytes=0-0` fallback for `HEAD` rejections, stopped silencing retries on failed checks, fixed false rebuild detection, preserved `metadata` on inner `MangrinShellScope`, and named exact failing targets (`Mangrin app`, `Mahomi`, and manga titles) across notifications and popups
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)
