@@ -370,7 +370,7 @@ void main() {
   });
 
   testWidgets(
-      'Stack tab keeps categories separate from reading status and shows filter half-pill',
+      'Stack tab uses Status as primary capsule and Shelves as secondary strip',
       (WidgetTester tester) async {
     final bundle = await _buildTestBundle(withTrackedItem: true);
     await tester.pumpWidget(bundle.app);
@@ -384,30 +384,43 @@ void main() {
     expect(find.byKey(const ValueKey('stack_wordmark')), findsOneWidget);
     expect(find.text('+ Add'), findsNothing);
     expect(find.text('+1'), findsNothing);
-    // Reading statuses must NOT appear as top category capsule tabs.
-    expect(find.text('#Pile'), findsOneWidget);
-    expect(find.text('Plan'), findsNothing);
-    expect(find.text('Done'), findsNothing);
-    expect(find.text('Hold'), findsNothing);
-    expect(find.text('Dropped'), findsNothing);
+    // Primary capsule bar shows mandatory Status tabs.
+    final statusBar = find.byKey(const ValueKey('stack_status_bar'));
+    expect(statusBar, findsOneWidget);
+    expect(
+      find.descendant(of: statusBar, matching: find.text('Reading')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: statusBar, matching: find.text('Plan to Read')),
+      findsOneWidget,
+    );
+    // Secondary strip shows optional Shelves (#Pile).
+    final shelvesRow = find.byKey(const ValueKey('stack_shelves_row'));
+    expect(shelvesRow, findsOneWidget);
+    expect(
+      find.descendant(of: shelvesRow, matching: find.text('#Pile')),
+      findsOneWidget,
+    );
 
-    // Tap #Pile category capsule -> half-pill shows active sort/filter summary.
+    // Tap #Pile shelf chip -> half-pill shows active filter summary.
     await tester.tap(find.text('#Pile'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('All • Updated'), findsOneWidget);
+    expect(find.text('#Pile • All • Updated'), findsOneWidget);
 
-    // Open Filter & Sort sheet -> Reading Status is its own separate filter section.
-    await tester.tap(find.text('All • Updated'));
+    // Open Filter & Sort sheet -> no duplicate Reading Status section.
+    await tester.tap(find.text('#Pile • All • Updated'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Reading Status'), findsOneWidget);
+    expect(find.text('Filter & Sort'), findsOneWidget);
+    expect(find.text('Reading Status'), findsNothing);
     expect(find.text('Filters (tap: Include / Exclude / Off)'), findsOneWidget);
     expect(find.text('Finished'), findsOneWidget);
     expect(find.text('AniList'), findsOneWidget);
 
     // Close sheet and tap entry to open ContentDetailScreen.
-    Navigator.of(tester.element(find.text('Reading Status'))).pop();
+    Navigator.of(tester.element(find.text('Filter & Sort'))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('#Pile'));
@@ -488,7 +501,7 @@ void main() {
   });
 
   testWidgets(
-      'ContentTrackingSheet shows Local vs AniList state, toggle, custom lists, and expandable payload',
+      'ContentTrackingSheet auto-saves instantly, separates Status/Shelves, hides Details by default, and shows minimal AniList sync when signed in',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final server = MockAniListServer(
@@ -537,49 +550,42 @@ void main() {
                   anilistAuth: auth,
                 ),
               ),
-              child: const Text('Open Tracking'),
+              child: const Text('Open Stack'),
             ),
           ),
         ),
       ),
     );
 
-    await tester.tap(find.text('Open Tracking'));
+    await tester.tap(find.text('Open Stack'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Local Tracking'), findsOneWidget);
-    expect(find.text('On device'), findsOneWidget);
-    expect(find.text('In Stack'), findsOneWidget);
-    expect(find.text('AniList'), findsOneWidget);
-    expect(find.text('Save Locally'), findsOneWidget);
+    // No Save Locally / Save & Sync buttons or verbose payload inspector.
+    expect(find.text('Save Locally'), findsNothing);
+    expect(find.text('Save & Sync to AniList'), findsNothing);
+    expect(find.text('What gets sent to AniList'), findsNothing);
+    expect(find.text('Status'), findsOneWidget);
+    expect(find.text('Shelves'), findsOneWidget);
+    expect(find.text('Details & Progress'), findsOneWidget);
+    expect(find.text('Remove from Stack'), findsOneWidget);
 
-    // Enable AniList tracking toggle -> shows custom lists & Save & Sync button.
-    await tester.ensureVisible(find.byType(Switch).first);
+    // Minimal AniList sync indicator is shown when signed in; tap resyncs in background.
+    expect(find.byKey(const ValueKey('anilist_resync_row')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('anilist_resync_row')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch).first);
-    await tester.pumpAndSettle();
-    expect(find.text('Local + AniList'), findsOneWidget);
-    expect(find.text('Favorites'), findsWidgets);
-    expect(find.text('Peak'), findsOneWidget);
-    expect(find.text('Save & Sync to AniList'), findsOneWidget);
+    expect(server.savePayloads, isNotEmpty);
+    expect(find.text('AniList · Synced'), findsOneWidget);
 
-    // Toggle "Peak" custom list and expand payload inspector.
-    await tester.ensureVisible(find.text('Peak'));
+    // Tapping a Status chip persists immediately with no Save button.
+    await tester.tap(find.text('On Hold'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Peak'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('What gets sent to AniList'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('What gets sent to AniList'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Copy JSON'));
-    await tester.pumpAndSettle();
+    expect(library.entryFor(media.id)?.status, ReadingStatus.onHold);
 
-    expect(find.text('SaveMediaListEntry'), findsOneWidget);
-    expect(find.text('101'), findsOneWidget);
-    expect(find.text('Favorites, Peak'), findsOneWidget);
-    expect(find.text('floored from 4.5'), findsOneWidget);
-    expect(find.text('Copy JSON'), findsOneWidget);
+    // Tapping a Shelf chip persists immediately without affecting Status.
+    await tester.tap(find.text('#Pile'));
+    await tester.pumpAndSettle();
+    expect(library.entryFor(media.id)?.customTags, contains('Pile'));
+    expect(library.entryFor(media.id)?.status, ReadingStatus.onHold);
   });
 
   testWidgets(

@@ -78,10 +78,42 @@ class NotificationService {
   static const String _notifiedUpdatesKey = 'mangrin_notified_updates_v1';
   static const String _notifiedNewsKey = 'mangrin_notified_news_v1';
   static const String _notifiedChaptersKey = 'mangrin_notified_chapters_v1';
+  static const String _lastCheckErrorKey = 'mangrin_last_check_error_at_v1';
+  static const Duration _errorNotifyCooldown = Duration(hours: 6);
 
   static const String updatesChannel = 'mangrin_updates';
   static const String newsChannel = 'mangrin_news';
   static const String chaptersChannel = 'mangrin_chapters';
+
+  /// Dispatches a cooldown-gated notification when an update/chapter check
+  /// fails so users are informed without being spammed on repeated retries.
+  Future<void> notifyUpdateCheckFailed({
+    required String title,
+    required String message,
+    bool force = false,
+  }) async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final key = '$_lastCheckErrorKey:${_stableId('$title::$message')}';
+      if (!force) {
+        final prevMs = sp.getInt(key) ?? 0;
+        if (nowMs - prevMs < _errorNotifyCooldown.inMilliseconds) {
+          return;
+        }
+      }
+      final delivered = await NativePlatformService.instance.showNotification(
+        channelId: updatesChannel,
+        id: _stableId('err:$title'),
+        title: title,
+        body: message,
+        groupKey: 'mangrin_updates_group',
+      );
+      if (delivered) {
+        await sp.setInt(key, nowMs);
+      }
+    } catch (_) {}
+  }
 
   final Set<String> _notifiedUpdateKeys = {};
   final Set<String> _notifiedNewsKeys = {};

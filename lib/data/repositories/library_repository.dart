@@ -210,7 +210,7 @@ class LibraryRepository extends ChangeNotifier {
 
   Future<TrackedEntry> trackMedia(
     MediaItem media, {
-    ReadingStatus status = ReadingStatus.reading,
+    ReadingStatus? status,
     num chaptersRead = 0,
     List<String> customTags = const [],
   }) async {
@@ -221,11 +221,21 @@ class LibraryRepository extends ChangeNotifier {
       final nextChapters = chaptersRead > existing.chaptersRead
           ? chaptersRead.toDouble()
           : existing.chaptersRead;
+      final alreadyStarted =
+          nextChapters > 0 ||
+          existing.readChapterKeys.isNotEmpty ||
+          (existing.lastPageIndex ?? 0) > 0;
+      final resolvedStatus =
+          status ??
+          (alreadyStarted ? ReadingStatus.reading : ReadingStatus.planToRead);
       final autoStart =
           existing.startDate ??
-          ((status == ReadingStatus.reading || nextChapters > 0) ? today : null);
+          ((resolvedStatus == ReadingStatus.reading || nextChapters > 0)
+              ? today
+              : null);
       final autoEnd =
-          existing.endDate ?? (status == ReadingStatus.completed ? today : null);
+          existing.endDate ??
+          (resolvedStatus == ReadingStatus.completed ? today : null);
       final mergedMedia =
           (media.totalChapters == null && existing.media.totalChapters != null)
           ? media.copyWith(
@@ -236,7 +246,7 @@ class LibraryRepository extends ChangeNotifier {
       final promoted = existing.copyWith(
         media: mergedMedia,
         inStack: true,
-        status: status,
+        status: resolvedStatus,
         chaptersRead: nextChapters,
         startDate: autoStart,
         endDate: autoEnd,
@@ -248,14 +258,19 @@ class LibraryRepository extends ChangeNotifier {
       return promoted;
     }
 
+    final resolvedStatus =
+        status ??
+        (chaptersRead > 0 ? ReadingStatus.reading : ReadingStatus.planToRead);
     final entry = TrackedEntry(
       media: media,
-      status: status,
+      status: resolvedStatus,
       chaptersRead: chaptersRead.toDouble(),
       chapterReadWatermark: chaptersRead.toDouble(),
       startDate:
-          (status == ReadingStatus.reading || chaptersRead > 0) ? today : null,
-      endDate: status == ReadingStatus.completed ? today : null,
+          (resolvedStatus == ReadingStatus.reading || chaptersRead > 0)
+          ? today
+          : null,
+      endDate: resolvedStatus == ReadingStatus.completed ? today : null,
       updatedAt: DateTime.now(),
       addedAt: DateTime.now(),
       inStack: true,

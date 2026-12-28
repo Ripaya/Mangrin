@@ -83,13 +83,14 @@ class StoryBundle {
       }
 
       // 2. MAL RSS news items strictly matching this title / MAL ID (expire after 50 hours).
+      // Items without a valid publish timestamp are excluded so stale/undated
+      // entries never masquerade as fresh news.
       final matchedNews = newsFeed.where((n) {
         final pub = n.publishedAt;
-        if (pub != null) {
-          final newsAge = reference.difference(pub);
-          if (newsAge > newsExpiry || newsAge < -const Duration(hours: 12)) {
-            return false;
-          }
+        if (pub == null) return false;
+        final newsAge = reference.difference(pub);
+        if (newsAge > newsExpiry || newsAge < -const Duration(hours: 12)) {
+          return false;
         }
         return matchesNewsItem(media, n);
       }).toList()
@@ -173,7 +174,18 @@ class StoryBundle {
       if (words.isEmpty) continue;
       // Ignore phrases that consist solely of generic stop words.
       if (words.every((w) => _stopWords.contains(w))) continue;
-      if (RegExp(r'\b' + RegExp.escape(phrase) + r'\b').hasMatch(headline)) {
+      final esc = RegExp.escape(phrase);
+      if (words.length == 1 && phrase.length < 6) {
+        // Short single-word titles (e.g. "Hero", "Solo") must appear as an
+        // explicit headline subject rather than inside another series' title.
+        final explicitSubject = RegExp(
+          '(?:^|["\'])$esc(?:["\']|\\s*(?::|manga|anime|light novel|webtoon|manhwa|novel))\\b',
+          caseSensitive: false,
+        );
+        if (explicitSubject.hasMatch(news.title)) return true;
+        continue;
+      }
+      if (RegExp(r'\b' + esc + r'\b').hasMatch(headline)) {
         return true;
       }
     }

@@ -520,3 +520,7 @@ class TrackedEntry {
     );
   }
 }
+
+/// Unified alias representing a saved title in the user's Stack.
+/// Saving a title IS tracking it — one single source of truth on device.
+typedef StackEntry = TrackedEntry;

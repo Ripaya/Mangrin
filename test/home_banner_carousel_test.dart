@@ -182,7 +182,9 @@ void main() {
     }
     expect(tester.takeException(), isNull);
 
-    // Settle onto the active card and verify Show more dialog opens and closes.
+    // Settle onto the active card and verify Show more enlarges the banner in
+    // place over a blurred background (no popup Dialog), exposes Read and Save
+    // in Stack, saves on tap, and opens ContentDetailScreen on body tap.
     final activeShowMore = find.descendant(
       of: carousel,
       matching: find.text('Show more'),
@@ -196,25 +198,62 @@ void main() {
         );
     await tester.tap(find.byWidget(showMoreTarget.widget));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Close'), findsOneWidget);
-    await tester.tap(find.text('Close'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 420));
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Read'), findsOneWidget);
+    expect(find.text('Save in Stack'), findsOneWidget);
+    expect(find.text('Open Title'), findsNothing);
+    expect(find.text('Collapse'), findsNothing);
 
-    // Verify top-right + button opens StackCategorySheet.
-    final addIcons = find.descendant(
+    // Tapping Save in Stack saves instantly and morphs to In Stack.
+    await tester.tap(find.byKey(const ValueKey('expanded_banner_save_stack')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('In Stack'), findsOneWidget);
+
+    // Tapping the expanded banner body opens ContentDetailScreen.
+    await tester.tap(find.byKey(const ValueKey('expanded_banner_body_tap')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+    expect(find.byType(ContentDetailScreen), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Re-open expanded banner and verify close button collapses cleanly.
+    final activeShowMoreAgain = find.descendant(
       of: carousel,
-      matching: find.byIcon(Icons.add_rounded),
+      matching: find.text('Show more'),
     );
-    final visibleAdd = addIcons.evaluate().firstWhere(
+    final showMoreAgainTarget = activeShowMoreAgain.evaluate().firstWhere(
           (element) =>
               tester.getCenter(find.byWidget(element.widget)).dx > 0 &&
               tester.getCenter(find.byWidget(element.widget)).dx <
                   tester.view.physicalSize.width /
                       tester.view.devicePixelRatio,
         );
-    await tester.tap(find.byWidget(visibleAdd.widget));
+    await tester.tap(find.byWidget(showMoreAgainTarget.widget));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+    expect(find.text('Read'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('expanded_banner_close')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('expanded_banner_read')), findsNothing);
+
+    // Verify top-right edit/check button opens StackCategorySheet.
+    final stackIcons = find.descendant(
+      of: carousel,
+      matching: find.byIcon(Icons.check_rounded),
+    );
+    final visibleStackBtn = stackIcons.evaluate().firstWhere(
+          (element) =>
+              tester.getCenter(find.byWidget(element.widget)).dx > 0 &&
+              tester.getCenter(find.byWidget(element.widget)).dx <
+                  tester.view.physicalSize.width /
+                      tester.view.devicePixelRatio,
+        );
+    await tester.tap(find.byWidget(visibleStackBtn.widget));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(StackCategorySheet), findsOneWidget);

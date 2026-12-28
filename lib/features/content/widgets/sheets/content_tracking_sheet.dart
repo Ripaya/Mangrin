@@ -1,57 +1,34 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../core/utils/chapter_utils.dart';
 import '../../../../core/utils/mangrin_snackbar.dart';
 import '../../../../core/utils/network_error_utils.dart';
+import '../../../../data/models/publishing_status.dart';
 import '../../../../data/models/reading_status.dart';
 import '../../../../data/models/tracked_entry.dart';
-import '../../../../data/services/anilist_auth_service.dart';
 import '../../../../data/services/stack_content_cache.dart';
 import '../../../../data/services/tracking_sync_service.dart';
 import '../../../shell/widgets/mangrin_controls.dart';
 import 'content_sheet_shell.dart';
 
-class _TrackingDraft {
-  _TrackingDraft({
-    required this.status,
-    required this.chaptersRead,
-    this.rating,
-    this.startDate,
-    this.endDate,
-  });
+enum _MirrorSyncState { idle, syncing, synced, failed }
 
-  ReadingStatus status;
-  double chaptersRead;
-  double? rating;
-  DateTime? startDate;
-  DateTime? endDate;
-
-  factory _TrackingDraft.fromEntry(TrackedEntry? entry) {
-    if (entry == null) {
-      return _TrackingDraft(
-        status: ReadingStatus.planToRead,
-        chaptersRead: 0,
-      );
-    }
-    return _TrackingDraft(
-      status: entry.status,
-      chaptersRead: entry.chaptersRead,
-      rating: entry.rating,
-      startDate: entry.startDate,
-      endDate: entry.endDate,
-    );
-  }
-}
-
-/// Focused tracking popup shared by both `ContentDetailScreen` and
-/// `ChaptersScreen`. Clearly separates Stack membership, on-device Local
-/// tracking, and opt-in AniList service tracking (with custom lists and an
-/// expandable exact-payload preview).
+/// Unified Stack & Tracking sheet shared by `ContentDetailScreen` and
+/// `ChaptersScreen`.
+///
+/// Rules enforced:
+/// - Single source of truth: saving a title IS tracking it (`StackEntry`).
+/// - Instant auto-save: every tap persists immediately (no "Save Locally" button).
+/// - Strict separation of mandatory single **Status** vs. optional multi-assign
+///   **Shelves** (e.g. `#Pile`).
+/// - Progressive disclosure: manual progress stepper, rating, and dates sit in a
+///   collapsed-by-default **Details & Progress** section.
+/// - Silent background external sync: AniList is hidden completely when signed
+///   out, and renders only a minimal status indicator with tap-to-resync when
+///   signed in.
 class ContentTrackingSheet extends StatefulWidget {
   const ContentTrackingSheet({super.key, required this.menu});
 
@@ -69,53 +46,50 @@ class ContentTrackingSheet extends StatefulWidget {
 }
 
 class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
-  late final _TrackingDraft _draft;
+  final TextEditingController _newShelfCtrl = TextEditingController();
   late final TextEditingController _chapterCtrl;
   final FocusNode _chapterFocus = FocusNode();
 
-  late bool _anilistEnabled;
-  late Set<String> _selectedCustomLists;
-  bool _customListsDirty = false;
-  bool _payloadExpanded = false;
-  TrackerServiceState? _remoteAniList;
-  bool _hydrating = false;
-  String? _hydrateError;
-  bool _saving = false;
-  bool _startDateCleared = false;
-  bool _endDateCleared = false;
+  bool _creatingShelf = false;
+  bool _detailsExpanded = false;
+  bool _removing = false;
+  double? _draggingRating;
   String? _notice;
   bool _noticeIsError = false;
+  _MirrorSyncState _mirrorState = _MirrorSyncState.idle;
+  String? _mirrorError;
+  Timer? _chapterDebounce;
 
   ContentMenuContext get _menu => widget.menu;
-  TrackedEntry? get _state => _menu.library.stateFor(_menu.media.id);
+  StackEntry? get _state => _menu.library.stateFor(_menu.media.id);
   bool get _inStack => _state?.inStack == true;
-  int? get _anilistMediaId => TrackingSyncService.parseAniListMediaId(_menu.media.id);
+  int? get _anilistMediaId =>
+      TrackingSyncService.parseAniListMediaId(_menu.media.id);
   bool get _aniLoggedIn => _menu.anilistAuth?.isLoggedIn == true;
-  bool get _canSyncAniList => _aniLoggedIn && _anilistMediaId != null;
+  bool get _showAniListIndicator => _aniLoggedIn && _anilistMediaId != null;
 
   @override
   void initState() {
     super.initState();
-    final state = _state;
-    _draft = _TrackingDraft.fromEntry(state);
-    _anilistEnabled = state?.anilistTrackingEnabled ?? false;
-    final storedRemote = state?.trackerStates['AniList'];
-    _remoteAniList = storedRemote;
-    _selectedCustomLists = {...(storedRemote?.customLists ?? const <String>[])};
+    final initialChapters = _state?.chaptersRead ?? 0;
     _chapterCtrl = TextEditingController(
-      text: formatChapterNumber(_draft.chaptersRead),
+      text: formatChapterNumber(initialChapters),
     );
-    unawaited(_hydrateFromAniList());
+    if (_state?.anilistTrackingEnabled == true && _showAniListIndicator) {
+      _mirrorState = _MirrorSyncState.synced;
+    }
   }
 
   @override
   void dispose() {
+    _chapterDebounce?.cancel();
     _chapterFocus.dispose();
     _chapterCtrl.dispose();
+    _newShelfCtrl.dispose();
     super.dispose();
   }
 
-  void _noticeMsg(String msg, {bool isError = false}) {
+  void _setNotice(String msg, {bool isError = false}) {
     if (!mounted) return;
     setState(() {
       _notice = msg;
@@ -123,112 +97,215 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
     });
   }
 
-  void _hostSnack(String msg, {bool isError = false}) {
-    if (!mounted) return;
-    showMangrinSnackBar(context, msg, isError: isError);
+  Future<StackEntry> _ensureSaved({ReadingStatus? defaultStatus}) async {
+    final existing = _menu.library.entryFor(_menu.media.id);
+    if (existing != null) return existing;
+    return _menu.library.trackMedia(_menu.media, status: defaultStatus);
   }
 
-  Future<void> _hydrateFromAniList() async {
-    final auth = _menu.anilistAuth;
-    final mediaId = _anilistMediaId;
-    if (auth == null || !auth.isLoggedIn || mediaId == null) return;
-    setState(() {
-      _hydrating = true;
-      _hydrateError = null;
-    });
-    try {
-      // Refresh custom list names once when none are cached yet.
-      if (auth.mangaCustomLists.isEmpty) {
-        try {
-          await auth.fetchViewer();
-        } catch (_) {}
-      }
-      final remote = await auth.fetchMediaListEntry(mediaId);
+  void _syncMirrorInBackground(
+    StackEntry entry, {
+    bool forceEnable = false,
+  }) {
+    if (!_showAniListIndicator) return;
+    if (!forceEnable && !entry.anilistTrackingEnabled) return;
+    if (mounted) {
+      setState(() {
+        _mirrorState = _MirrorSyncState.syncing;
+        _mirrorError = null;
+      });
+    }
+    unawaited(() async {
+      final target = forceEnable && !entry.anilistTrackingEnabled
+          ? entry.copyWith(anilistTrackingEnabled: true)
+          : entry;
+      final res = await TrackingSyncService.saveAndSyncEntry(
+        entry: target,
+        library: _menu.library,
+        prefs: _menu.prefs,
+        anilistAuth: _menu.anilistAuth,
+        syncAniList: true,
+        customListsOverride: null,
+      );
       if (!mounted) return;
       setState(() {
-        _remoteAniList = remote;
-        if (remote != null) {
-          if (!_customListsDirty) {
-            _selectedCustomLists = {...remote.customLists};
-          }
-          if (_anilistEnabled) {
-            if (!_startDateCleared &&
-                remote.startDate != null &&
-                (_draft.startDate == null ||
-                    remote.startDate!.isBefore(_draft.startDate!))) {
-              _draft.startDate = remote.startDate;
-            }
-            if (!_endDateCleared) {
-              _draft.endDate ??= remote.endDate;
-            }
-            _draft.rating ??= remote.rating;
-          }
-        }
-        if (!_chapterFocus.hasFocus) {
-          _chapterCtrl.text = formatChapterNumber(_draft.chaptersRead);
+        if (res.synced && !res.hasError) {
+          _mirrorState = _MirrorSyncState.synced;
+          _mirrorError = null;
+        } else {
+          _mirrorState = _MirrorSyncState.failed;
+          _mirrorError = res.error ?? 'Sync failed';
         }
       });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _hydrateError = friendlyErrorMessage(
-            e,
-            fallback: 'Could not reach AniList.',
-          );
-        });
+    }());
+  }
+
+  Future<void> _persistEdit(
+    StackEntry Function(StackEntry current) transform, {
+    ReadingStatus? initialStatus,
+  }) async {
+    try {
+      final base = await _ensureSaved(defaultStatus: initialStatus);
+      final updated = transform(base);
+      await _menu.library.upsertEntry(updated);
+      if (!_chapterFocus.hasFocus && mounted) {
+        final formatted = formatChapterNumber(updated.chaptersRead);
+        if (_chapterCtrl.text != formatted) {
+          _chapterCtrl.text = formatted;
+        }
       }
-    } finally {
-      if (mounted) setState(() => _hydrating = false);
+      _syncMirrorInBackground(updated);
+    } catch (e) {
+      _setNotice(
+        friendlyErrorMessage(e, fallback: 'Could not update Stack entry.'),
+        isError: true,
+      );
     }
   }
 
-  void _syncChapterInput() {
-    final parsed = parseChapterValue(_chapterCtrl.text);
-    if (parsed == null || parsed < 0) return;
-    var v = parsed.clamp(0.0, 99999.0).toDouble();
+  Future<void> _selectStatus(ReadingStatus status) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    await _persistEdit(
+      initialStatus: status,
+      (cur) => cur.copyWith(
+        status: status,
+        startDate:
+            cur.startDate ?? (status == ReadingStatus.reading ? today : null),
+        endDate:
+            cur.endDate ?? (status == ReadingStatus.completed ? today : null),
+      ),
+    );
+  }
+
+  Future<void> _toggleShelf(String shelf) async {
+    final trimmed = shelf.trim();
+    if (trimmed.isEmpty) return;
+    await _menu.library.addCustomCategory(trimmed);
+    await _persistEdit((cur) {
+      final next = [...cur.customTags];
+      if (!next.remove(trimmed)) {
+        next.add(trimmed);
+      }
+      return cur.copyWith(customTags: next);
+    });
+  }
+
+  Future<void> _createAndAssignShelf() async {
+    final name = _newShelfCtrl.text.trim();
+    if (name.isEmpty) return;
+    _newShelfCtrl.clear();
+    if (mounted) setState(() => _creatingShelf = false);
+    await _menu.library.addCustomCategory(name);
+    await _persistEdit((cur) {
+      if (cur.customTags.contains(name)) return cur;
+      return cur.copyWith(customTags: [...cur.customTags, name]);
+    });
+  }
+
+  Future<void> _commitChapters(double raw) async {
+    var next = raw.clamp(0.0, 99999.0).toDouble();
     final total = _menu.resolveTotalChapters(
       StackContentCache.shared.peek(_menu.media.id),
     );
-    if (total != null && total > 0 && v > total) v = total.toDouble();
-    _draft.chaptersRead = v;
-  }
-
-  void _applyRemoteToDraft() {
-    final remote = _remoteAniList;
-    if (remote == null) return;
-    setState(() {
-      _draft.status = remote.status;
-      _draft.chaptersRead = remote.chaptersRead;
-      _draft.rating = remote.rating;
-      _draft.startDate = remote.startDate;
-      _draft.endDate = remote.endDate;
-      _startDateCleared = false;
-      _endDateCleared = false;
-      _selectedCustomLists = {...remote.customLists};
-      _customListsDirty = true;
-      _chapterCtrl.text = formatChapterNumber(remote.chaptersRead);
-    });
-    _noticeMsg('Pulled current state from AniList');
-  }
-
-  Future<void> _addToStack() async {
-    if (_saving) return;
-    _syncChapterInput();
-    setState(() => _saving = true);
-    try {
-      await _menu.library.trackMedia(
-        _menu.media,
-        status: _draft.status,
-        chaptersRead: _draft.chaptersRead,
-      );
-      _noticeMsg('Added to Stack');
-    } finally {
-      if (mounted) setState(() => _saving = false);
+    if (total != null && total > 0 && next > total) {
+      next = total.toDouble();
     }
+    final formatted = formatChapterNumber(next);
+    if (!_chapterFocus.hasFocus && _chapterCtrl.text != formatted) {
+      _chapterCtrl.text = formatted;
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    await _persistEdit((cur) {
+      var nextStatus = cur.status;
+      if (nextStatus == ReadingStatus.planToRead && next > 0) {
+        nextStatus = ReadingStatus.reading;
+      }
+      final autoComplete = _menu.prefs?.autoCompleteOnFinish ?? true;
+      if (autoComplete &&
+          total != null &&
+          total > 0 &&
+          next >= total &&
+          cur.media.publishingStatus == PublishingStatus.finished) {
+        nextStatus = ReadingStatus.completed;
+      }
+      return cur.copyWith(
+        chaptersRead: next,
+        chapterReadWatermark: next,
+        status: nextStatus,
+        startDate: cur.startDate ?? (next > 0 ? today : null),
+        endDate:
+            cur.endDate ??
+            (nextStatus == ReadingStatus.completed ? today : null),
+      );
+    });
+  }
+
+  void _onChapterTextChanged(String raw) {
+    final parsed = parseChapterValue(raw);
+    if (parsed == null || parsed < 0) return;
+    _chapterDebounce?.cancel();
+    _chapterDebounce = Timer(const Duration(milliseconds: 350), () {
+      unawaited(_commitChapters(parsed));
+    });
+  }
+
+  Future<void> _commitRating(double? next) async {
+    await _persistEdit(
+      (cur) => cur.copyWith(
+        rating: next,
+        clearRating: next == null,
+      ),
+    );
+  }
+
+  Future<void> _pickDate({required bool isStart}) async {
+    final current = _state;
+    var first = isStart
+        ? DateTime(1990)
+        : (current?.startDate ?? DateTime(1990));
+    var last = isStart ? (current?.endDate ?? DateTime(2100)) : DateTime(2100);
+    if (last.isBefore(first)) {
+      first = DateTime(1990);
+      last = DateTime(2100);
+    }
+    var initial =
+        (isStart ? current?.startDate : current?.endDate) ?? DateTime.now();
+    if (initial.isBefore(first)) initial = first;
+    if (initial.isAfter(last)) initial = last;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last,
+    );
+    if (picked == null || !mounted) return;
+    await _persistEdit(
+      (cur) => isStart
+          ? cur.copyWith(startDate: picked)
+          : cur.copyWith(endDate: picked),
+    );
+  }
+
+  Future<void> _clearDate({required bool isStart}) async {
+    await _persistEdit(
+      (cur) => isStart
+          ? cur.copyWith(clearStartDate: true)
+          : cur.copyWith(clearEndDate: true),
+    );
+  }
+
+  Future<void> _resyncAniList() async {
+    if (!_showAniListIndicator || _mirrorState == _MirrorSyncState.syncing) {
+      return;
+    }
+    final entry = await _ensureSaved();
+    _syncMirrorInBackground(entry, forceEnable: true);
   }
 
   Future<void> _removeFromStack() async {
-    if (_saving) return;
+    if (_removing) return;
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -252,156 +329,33 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
         ],
       ),
     );
-    if (choice == null || choice == 'cancel') return;
-    setState(() => _saving = true);
+    if (choice == null || choice == 'cancel' || !mounted) return;
+    setState(() => _removing = true);
     try {
       await _menu.library.removeFromStack(
         _menu.media.id,
         keepControlState: choice == 'keep',
       );
-      _noticeMsg('Removed from Stack');
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _pickDate({required bool isStart}) async {
-    var first = isStart ? DateTime(1990) : (_draft.startDate ?? DateTime(1990));
-    var last = isStart ? (_draft.endDate ?? DateTime(2100)) : DateTime(2100);
-    if (last.isBefore(first)) {
-      first = DateTime(1990);
-      last = DateTime(2100);
-    }
-    var initial = (isStart ? _draft.startDate : _draft.endDate) ?? DateTime.now();
-    if (initial.isBefore(first)) initial = first;
-    if (initial.isAfter(last)) initial = last;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: first,
-      lastDate: last,
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      if (isStart) {
-        _draft.startDate = picked;
-        _startDateCleared = false;
-      } else {
-        _draft.endDate = picked;
-        _endDateCleared = false;
+      if (mounted) {
+        showMangrinSnackBar(context, 'Removed from Stack');
+        Navigator.of(context).pop();
       }
-    });
-  }
-
-  List<String> _allKnownCustomLists() {
-    final auth = _menu.anilistAuth;
-    return <String>{
-      if (auth != null) ...auth.mangaCustomLists,
-      if (_remoteAniList != null) ..._remoteAniList!.customLists,
-      ..._selectedCustomLists,
-    }.toList()
-      ..sort();
-  }
-
-  bool get _shouldSendCustomLists =>
-      _customListsDirty || _remoteAniList != null || _selectedCustomLists.isNotEmpty;
-
-  Map<String, dynamic>? _buildPreviewPayload(TrackedEntry? record) {
-    final auth = _menu.anilistAuth;
-    final mediaId = _anilistMediaId;
-    if (auth == null || mediaId == null) return null;
-    final sortedLists = _shouldSendCustomLists
-        ? (_selectedCustomLists.toList()..sort())
-        : null;
-    return auth.buildSaveMediaListPayload(
-      anilistMediaId: mediaId,
-      status: _draft.status,
-      progress: _draft.chaptersRead,
-      score: _draft.rating,
-      repeat: record?.rereads ?? 0,
-      startedAt: _draft.startDate,
-      completedAt: _draft.endDate,
-      notes: record?.notes ?? '',
-      hiddenFromStatusLists: record?.isHidden ?? false,
-      customLists: sortedLists,
-    );
-  }
-
-  bool _hasRemoteDiff(Map<String, dynamic>? payload) {
-    final remote = _remoteAniList;
-    final auth = _menu.anilistAuth;
-    if (remote == null || auth == null || payload == null) return false;
-    final remotePayload = auth.buildSaveMediaListPayload(
-      anilistMediaId: _anilistMediaId ?? 0,
-      status: remote.status,
-      progress: remote.chaptersRead,
-      score: remote.rating,
-      repeat: remote.rereads,
-      startedAt: remote.startDate,
-      completedAt: remote.endDate,
-      notes: remote.notes,
-      hiddenFromStatusLists: remote.isHidden,
-      customLists: _shouldSendCustomLists ? remote.customLists : null,
-    );
-    return jsonEncode(payload) != jsonEncode(remotePayload);
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    _syncChapterInput();
-    setState(() => _saving = true);
-    try {
-      final record = await _menu.library.ensureState(_menu.media);
-      final explicitProgressEdited =
-          (_draft.chaptersRead - record.chaptersRead).abs() > 1e-6;
-      final enableAniList = _canSyncAniList ? _anilistEnabled : record.anilistTrackingEnabled;
-      final updated = record.copyWith(
-        status: _draft.status,
-        chaptersRead: _draft.chaptersRead,
-        chapterReadWatermark: explicitProgressEdited
-            ? _draft.chaptersRead
-            : record.chapterReadWatermark,
-        rating: _draft.rating,
-        clearRating: _draft.rating == null,
-        startDate: _draft.startDate,
-        clearStartDate: _draft.startDate == null,
-        endDate: _draft.endDate,
-        clearEndDate: _draft.endDate == null,
-        anilistTrackingEnabled: enableAniList,
-      );
-
-      final customListsToSend =
-          (enableAniList && _canSyncAniList && _shouldSendCustomLists)
-          ? (_selectedCustomLists.toList()..sort())
-          : null;
-
-      final res = await TrackingSyncService.saveAndSyncEntry(
-        entry: updated,
-        library: _menu.library,
-        prefs: _menu.prefs,
-        anilistAuth: _menu.anilistAuth,
-        syncAniList: enableAniList && _canSyncAniList,
-        customListsOverride: customListsToSend,
-      );
-
-      if (res.hasError) {
-        _hostSnack(res.error!, isError: true);
-      } else {
-        _hostSnack(
-          enableAniList && _canSyncAniList
-              ? 'Saved & synced to AniList'
-              : 'Saved locally',
-        );
-      }
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      _noticeMsg(
-        friendlyErrorMessage(e, fallback: 'Could not save tracking changes.'),
-        isError: true,
-      );
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) setState(() => _removing = false);
     }
+  }
+
+  String _detailsSummary(StackEntry? state, int? total) {
+    if (state == null) return 'Chapters, rating & dates';
+    final parts = <String>[
+      if (state.chaptersRead > 0)
+        total != null
+            ? 'Ch ${formatChapterNumber(state.chaptersRead)} / $total'
+            : 'Ch ${formatChapterNumber(state.chaptersRead)}',
+      if (state.rating != null) '★ ${state.rating!.toStringAsFixed(1)}',
+      if (state.startDate != null || state.endDate != null) 'Dates',
+    ];
+    return parts.isEmpty ? 'Chapters, rating & dates' : parts.join(' · ');
   }
 
   @override
@@ -422,353 +376,70 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
       builder: (context, _) {
         final state = _state;
         final inStack = _inStack;
-        final canSync = _canSyncAniList;
-        final syncingAni = canSync && _anilistEnabled;
-        final displayRating = _draft.rating == null
+        final activeStatus =
+            state?.status ??
+            ((state != null && state.chaptersRead > 0)
+                ? ReadingStatus.reading
+                : ReadingStatus.planToRead);
+        final shelves = {
+          ..._menu.library.allCustomTags,
+          if (state != null) ...state.customTags,
+        }.toList()
+          ..sort();
+
+        final effectiveChapters = state?.chaptersRead ?? 0;
+        final effectiveRating = _draggingRating ?? state?.rating;
+        final displayRating = effectiveRating == null
             ? 0.0
-            : (auth?.ratingToDisplay(_draft.rating!) ??
-                  _draft.rating!.clamp(0.0, 10.0));
+            : (auth?.ratingToDisplay(effectiveRating) ??
+                  effectiveRating.clamp(0.0, 10.0));
         final sliderValue = displayRating.clamp(0.0, sliderMax).toDouble();
-        final ratingLabel = _draft.rating == null
+        final ratingLabel = effectiveRating == null
             ? 'Unrated'
-            : (auth?.formatRating(_draft.rating) ??
-                  '★ ${_draft.rating!.toStringAsFixed(1)}');
-        final payload = _buildPreviewPayload(state);
-        final hasDiff = _hasRemoteDiff(payload);
-        final allCustomLists = _allKnownCustomLists();
-
-        final headerSubtitle = syncingAni
-            ? 'Local + AniList'
-            : (_anilistEnabled && !_aniLoggedIn
-                  ? 'Local · AniList signed out'
-                  : 'Local only');
-
-        final aniStatusLine = _resolveAniStatusLine(
-          canSync: canSync,
-          hasDiff: hasDiff,
-        );
-        final aniStatusColor = _hydrateError != null && syncingAni
-            ? colors.primaryInk
-            : (syncingAni ? colors.secondaryInk : colors.mutedInk);
+            : (auth?.formatRating(effectiveRating) ??
+                  '★ ${effectiveRating.toStringAsFixed(1)}');
 
         return ContentSheetShell(
-          title: 'Tracking',
-          subtitle: headerSubtitle,
-          subtitleAccent: syncingAni,
+          title: inStack ? 'In Stack' : 'Add to Stack',
+          subtitle: _menu.media.title,
           notice: _notice,
           noticeIsError: _noticeIsError,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Stack membership & title summary
+              // 1. Mandatory single Status
               MangrinSectionCard(
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: inStack
-                                ? colors.secondaryTint
-                                : colors.surfaceControl,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            inStack
-                                ? Icons.layers_rounded
-                                : Icons.layers_outlined,
-                            size: 18,
-                            color: inStack
-                                ? colors.secondaryInk
-                                : colors.mutedInk,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                inStack ? 'In Stack' : 'Not in Stack',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: colors.onBackground,
-                                ),
-                              ),
-                              Text(
-                                _menu.media.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.mutedInk,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        inStack
-                            ? MangrinPillButton(
-                                label: 'Remove',
-                                icon: Icons.layers_clear_rounded,
-                                size: MangrinButtonSize.compact,
-                                tone: MangrinTone.destructive,
-                                outlined: true,
-                                onPressed: _saving ? null : _removeFromStack,
-                              )
-                            : MangrinPillButton(
-                                label: 'Add',
-                                icon: Icons.add_rounded,
-                                size: MangrinButtonSize.compact,
-                                tone: MangrinTone.secondary,
-                                onPressed: _saving ? null : _addToStack,
-                              ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        MangrinBadge(label: _menu.media.format.label),
-                        MangrinBadge(label: _menu.media.publishingStatus.label),
-                        MangrinBadge(
-                          label: total != null ? '$total ch' : 'Ongoing',
-                        ),
-                        if (inStack && state != null)
-                          for (final tag in state.customTags.take(4))
-                            MangrinBadge(
-                              label: '#$tag',
-                              tone: MangrinTone.secondary,
-                            ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // 2. Local on-device tracking
-              MangrinSectionCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.phone_android_rounded,
-                          size: 18,
-                          color: colors.onBackground,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Local Tracking',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: colors.onBackground,
-                            ),
-                          ),
-                        ),
-                        const MangrinBadge(
-                          label: 'On device',
-                          tone: MangrinTone.secondary,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
                     Text(
-                      'Reading Status',
+                      'Status',
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                         color: colors.mutedInk,
                       ),
                     ),
-                    const SizedBox(height: 7),
+                    const SizedBox(height: 9),
                     Wrap(
                       spacing: 7,
                       runSpacing: 7,
                       children: ReadingStatus.values.map((s) {
                         return MangrinSelectChip(
                           label: s.label,
-                          selected: _draft.status == s,
+                          selected: inStack && activeStatus == s,
                           dense: true,
-                          onTap: () => setState(() {
-                            _draft.status = s;
-                            final now = DateTime.now();
-                            final today = DateTime(now.year, now.month, now.day);
-                            if (s == ReadingStatus.reading &&
-                                _draft.startDate == null &&
-                                !_startDateCleared) {
-                              _draft.startDate = today;
-                            } else if (s == ReadingStatus.completed &&
-                                _draft.endDate == null &&
-                                !_endDateCleared) {
-                              _draft.endDate = today;
-                            }
-                          }),
+                          onTap: () => unawaited(_selectStatus(s)),
                         );
                       }).toList(),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            total != null ? 'Chapters ($total)' : 'Chapters',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: colors.mutedInk,
-                            ),
-                          ),
-                        ),
-                        IconButton.filledTonal(
-                          onPressed: () {
-                            final next = (_draft.chaptersRead - 1)
-                                .clamp(0.0, 99999.0)
-                                .toDouble();
-                            setState(() {
-                              _draft.chaptersRead = next;
-                              _chapterCtrl.text = formatChapterNumber(next);
-                            });
-                          },
-                          icon: const Icon(Icons.remove_rounded, size: 18),
-                        ),
-                        const SizedBox(width: 6),
-                        SizedBox(
-                          width: 78,
-                          child: TextField(
-                            controller: _chapterCtrl,
-                            focusNode: _chapterFocus,
-                            textAlign: TextAlign.center,
-                            decoration: const InputDecoration(
-                              isDense: true,
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 9,
-                              ),
-                            ),
-                            keyboardType:
-                                const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            onChanged: (v) {
-                              final parsed = parseChapterValue(v);
-                              if (parsed == null || parsed < 0) return;
-                              setState(() {
-                                _draft.chaptersRead = parsed
-                                    .clamp(0.0, 99999.0)
-                                    .toDouble();
-                              });
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        IconButton.filledTonal(
-                          onPressed: () {
-                            var next = (_draft.chaptersRead + 1)
-                                .clamp(0.0, 99999.0)
-                                .toDouble();
-                            if (total != null && total > 0 && next > total) {
-                              next = total.toDouble();
-                            }
-                            setState(() {
-                              _draft.chaptersRead = next;
-                              _chapterCtrl.text = formatChapterNumber(next);
-                            });
-                          },
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Rating',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: colors.mutedInk,
-                          ),
-                        ),
-                        Text(
-                          ratingLabel,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: colors.onBackground,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Slider(
-                      value: sliderValue,
-                      min: 0,
-                      max: sliderMax,
-                      divisions: sliderDivisions,
-                      activeColor: colors.primary,
-                      onChanged: (v) => setState(() {
-                        _draft.rating = v <= 0
-                            ? null
-                            : (auth?.ratingFromDisplay(v) ?? v)
-                                  .clamp(0.0, 10.0)
-                                  .toDouble();
-                      }),
-                    ),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _DateFieldRow(
-                            icon: Icons.event_rounded,
-                            label: _draft.startDate == null
-                                ? 'Start'
-                                : formatReadingDate(_draft.startDate!),
-                            onPick: () => _pickDate(isStart: true),
-                            onClear: _draft.startDate == null
-                                ? null
-                                : () => setState(() {
-                                    _draft.startDate = null;
-                                    _startDateCleared = true;
-                                  }),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _DateFieldRow(
-                            icon: Icons.event_available_rounded,
-                            label: _draft.endDate == null
-                                ? 'Finish'
-                                : formatReadingDate(_draft.endDate!),
-                            onPick: () => _pickDate(isStart: false),
-                            onClear: _draft.endDate == null
-                                ? null
-                                : () => setState(() {
-                                    _draft.endDate = null;
-                                    _endDateCleared = true;
-                                  }),
-                          ),
-                        ),
-                      ],
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
 
-              // 3. AniList external tracking service
+              // 2. Optional multi-assign Shelves
               MangrinSectionCard(
                 padding: const EdgeInsets.all(14),
                 child: Column(
@@ -776,272 +447,428 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: syncingAni
-                                ? colors.primaryTint
-                                : colors.surfaceControl,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 18,
-                            color: syncingAni
-                                ? colors.primaryInk
-                                : colors.mutedInk,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    'AniList',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                      color: colors.onBackground,
-                                    ),
-                                  ),
-                                  if (_hydrating) ...[
-                                    const SizedBox(width: 8),
-                                    const SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 1.8,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              Text(
-                                aniStatusLine,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: aniStatusColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Switch.adaptive(
-                          value: syncingAni,
-                          onChanged: canSync
-                              ? (v) => setState(() => _anilistEnabled = v)
-                              : null,
-                        ),
-                      ],
-                    ),
-                    if (!_aniLoggedIn) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceControl,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Text(
-                          'Sign in from You → Accounts → AniList to sync.',
-                          style: TextStyle(
-                            fontSize: 11.8,
-                            fontWeight: FontWeight.w700,
-                            color: colors.mutedInk,
-                          ),
-                        ),
-                      ),
-                    ] else if (_anilistMediaId == null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        'No AniList entry is linked to this title.',
-                        style: TextStyle(
-                          fontSize: 11.8,
-                          fontWeight: FontWeight.w700,
-                          color: colors.mutedInk,
-                        ),
-                      ),
-                    ] else ...[
-                      if (syncingAni) ...[
-                        const SizedBox(height: 12),
                         Text(
-                          'Custom Lists',
+                          'Shelves',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w800,
                             color: colors.mutedInk,
                           ),
                         ),
-                        const SizedBox(height: 7),
-                        if (allCustomLists.isEmpty)
-                          Text(
-                            'No custom lists on AniList',
-                            style: TextStyle(
-                              fontSize: 11.8,
-                              fontWeight: FontWeight.w700,
-                              color: colors.mutedInk,
-                            ),
-                          )
-                        else
-                          Wrap(
-                            spacing: 7,
-                            runSpacing: 7,
-                            children: allCustomLists.map((listName) {
-                              final selected = _selectedCustomLists.contains(
-                                listName,
-                              );
-                              return MangrinSelectChip(
-                                label: listName,
-                                selected: selected,
-                                tone: MangrinTone.secondary,
-                                dense: true,
-                                onTap: () => setState(() {
-                                  if (!_selectedCustomLists.add(listName)) {
-                                    _selectedCustomLists.remove(listName);
-                                  }
-                                  _customListsDirty = true;
-                                }),
-                              );
-                            }).toList(),
-                          ),
-                      ],
-                      const SizedBox(height: 10),
-                      // Expandable "What is sent to AniList" preview
-                      Material(
-                        color: colors.surfaceControl,
-                        borderRadius: BorderRadius.circular(14),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => setState(
-                            () => _payloadExpanded = !_payloadExpanded,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.data_object_rounded,
-                                  size: 16,
-                                  color: syncingAni
-                                      ? colors.primaryInk
-                                      : colors.mutedInk,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    syncingAni
-                                        ? 'What gets sent to AniList'
-                                        : 'AniList sync details',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: colors.onBackground,
-                                    ),
-                                  ),
-                                ),
-                                AnimatedRotation(
-                                  turns: _payloadExpanded ? 0.5 : 0.0,
-                                  duration: MangrinSpecs.fastAnim,
-                                  child: Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 19,
-                                    color: colors.mutedInk,
-                                  ),
-                                ),
-                              ],
-                            ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Optional',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: colors.mutedInk.withValues(alpha: 0.72),
                           ),
                         ),
-                      ),
-                      AnimatedCrossFade(
-                        firstChild: const SizedBox.shrink(),
-                        secondChild: payload == null
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(top: 10),
-                                child: _AniListPayloadPanel(
-                                  payload: payload,
-                                  localChapters: _draft.chaptersRead,
-                                  remote: _remoteAniList,
-                                  auth: auth!,
-                                  syncEnabled: syncingAni,
-                                  hasDiff: hasDiff,
-                                  onPullRemote: _remoteAniList != null && hasDiff
-                                      ? _applyRemoteToDraft
-                                      : null,
-                                  onCopyJson: () async {
-                                    await Clipboard.setData(
-                                      ClipboardData(
-                                        text: const JsonEncoder.withIndent('  ')
-                                            .convert(payload),
-                                      ),
-                                    );
-                                    _noticeMsg('Copied AniList payload JSON');
-                                  },
-                                ),
+                      ],
+                    ),
+                    const SizedBox(height: 9),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: [
+                        for (final shelf in shelves)
+                          MangrinSelectChip(
+                            label: '#$shelf',
+                            selected: state?.customTags.contains(shelf) ?? false,
+                            tone: MangrinTone.secondary,
+                            dense: true,
+                            onTap: () => unawaited(_toggleShelf(shelf)),
+                          ),
+                        MangrinSelectChip(
+                          label: '+ New shelf',
+                          selected: _creatingShelf,
+                          dense: true,
+                          onTap: () => setState(
+                            () => _creatingShelf = !_creatingShelf,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_creatingShelf) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _newShelfCtrl,
+                              autofocus: true,
+                              onSubmitted: (_) =>
+                                  unawaited(_createAndAssignShelf()),
+                              decoration: const InputDecoration(
+                                hintText: 'Shelf name',
+                                isDense: true,
                               ),
-                        crossFadeState: _payloadExpanded
-                            ? CrossFadeState.showSecond
-                            : CrossFadeState.showFirst,
-                        duration: const Duration(milliseconds: 220),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          MangrinPillButton(
+                            label: 'Add',
+                            size: MangrinButtonSize.compact,
+                            tone: MangrinTone.secondary,
+                            onPressed: () =>
+                                unawaited(_createAndAssignShelf()),
+                          ),
+                        ],
                       ),
                     ],
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
-              // 4. Primary Save Button
-              MangrinPillButton(
-                label: syncingAni ? 'Save & Sync to AniList' : 'Save Locally',
-                icon: syncingAni
-                    ? Icons.cloud_upload_rounded
-                    : Icons.check_rounded,
-                expand: true,
-                loading: _saving,
-                onPressed: _saving ? null : _save,
+              // 3. Progressive disclosure: Details & Progress (collapsed by default)
+              MangrinSectionCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
+                      onTap: () => setState(
+                        () => _detailsExpanded = !_detailsExpanded,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 13,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              size: 18,
+                              color: colors.onBackground,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Details & Progress',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.onBackground,
+                                    ),
+                                  ),
+                                  Text(
+                                    _detailsSummary(state, total),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.2,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.mutedInk,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            AnimatedRotation(
+                              turns: _detailsExpanded ? 0.5 : 0.0,
+                              duration: MangrinSpecs.fastAnim,
+                              child: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: colors.mutedInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    AnimatedCrossFade(
+                      firstChild: const SizedBox.shrink(),
+                      secondChild: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    total != null
+                                        ? 'Chapters ($total)'
+                                        : 'Chapters',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.mutedInk,
+                                    ),
+                                  ),
+                                ),
+                                IconButton.filledTonal(
+                                  onPressed: () {
+                                    final next = (effectiveChapters - 1)
+                                        .clamp(0.0, 99999.0)
+                                        .toDouble();
+                                    unawaited(_commitChapters(next));
+                                  },
+                                  icon: const Icon(
+                                    Icons.remove_rounded,
+                                    size: 18,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                SizedBox(
+                                  width: 78,
+                                  child: TextField(
+                                    controller: _chapterCtrl,
+                                    focusNode: _chapterFocus,
+                                    textAlign: TextAlign.center,
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 9,
+                                      ),
+                                    ),
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    onChanged: _onChapterTextChanged,
+                                    onSubmitted: (v) {
+                                      final parsed = parseChapterValue(v);
+                                      if (parsed != null && parsed >= 0) {
+                                        unawaited(_commitChapters(parsed));
+                                      }
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                IconButton.filledTonal(
+                                  onPressed: () {
+                                    unawaited(
+                                      _commitChapters(effectiveChapters + 1),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.add_rounded, size: 18),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Rating',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.mutedInk,
+                                  ),
+                                ),
+                                Text(
+                                  ratingLabel,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.onBackground,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Slider(
+                              value: sliderValue,
+                              min: 0,
+                              max: sliderMax,
+                              divisions: sliderDivisions,
+                              activeColor: colors.primary,
+                              onChanged: (v) => setState(() {
+                                _draggingRating = v <= 0
+                                    ? null
+                                    : (auth?.ratingFromDisplay(v) ?? v)
+                                          .clamp(0.0, 10.0)
+                                          .toDouble();
+                              }),
+                              onChangeEnd: (v) {
+                                final committed = v <= 0
+                                    ? null
+                                    : (auth?.ratingFromDisplay(v) ?? v)
+                                          .clamp(0.0, 10.0)
+                                          .toDouble();
+                                setState(() => _draggingRating = null);
+                                unawaited(_commitRating(committed));
+                              },
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _DateFieldRow(
+                                    icon: Icons.event_rounded,
+                                    label: state?.startDate == null
+                                        ? 'Start'
+                                        : formatReadingDate(state!.startDate!),
+                                    onPick: () =>
+                                        unawaited(_pickDate(isStart: true)),
+                                    onClear: state?.startDate == null
+                                        ? null
+                                        : () => unawaited(
+                                            _clearDate(isStart: true),
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _DateFieldRow(
+                                    icon: Icons.event_available_rounded,
+                                    label: state?.endDate == null
+                                        ? 'Finish'
+                                        : formatReadingDate(state!.endDate!),
+                                    onPick: () =>
+                                        unawaited(_pickDate(isStart: false)),
+                                    onClear: state?.endDate == null
+                                        ? null
+                                        : () => unawaited(
+                                            _clearDate(isStart: false),
+                                          ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      crossFadeState: _detailsExpanded
+                          ? CrossFadeState.showSecond
+                          : CrossFadeState.showFirst,
+                      duration: MangrinSpecs.fastAnim,
+                    ),
+                  ],
+                ),
               ),
+
+              // 4. Minimal background sync status (ONLY when signed in to AniList)
+              if (_showAniListIndicator) ...[
+                const SizedBox(height: 12),
+                _MinimalAniListSyncRow(
+                  state: _mirrorState,
+                  linked: state?.anilistTrackingEnabled == true,
+                  error: _mirrorError,
+                  onTap: () => unawaited(_resyncAniList()),
+                ),
+              ],
+
+              // 5. Remove from Stack
+              if (inStack) ...[
+                const SizedBox(height: 14),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: _removing
+                        ? null
+                        : () => unawaited(_removeFromStack()),
+                    icon: Icon(
+                      Icons.layers_clear_rounded,
+                      size: 17,
+                      color: colors.primaryInk,
+                    ),
+                    label: Text(
+                      'Remove from Stack',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: colors.primaryInk,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );
       },
     );
   }
+}
 
-  String _resolveAniStatusLine({
-    required bool canSync,
-    required bool hasDiff,
-  }) {
-    if (!_aniLoggedIn) return 'Not signed in';
-    if (_anilistMediaId == null) return 'Unavailable for this title';
-    if (_hydrating) return 'Checking AniList…';
-    if (_hydrateError != null) {
-      return _anilistEnabled ? 'Could not reach AniList' : 'Off · Local only';
-    }
-    final remote = _remoteAniList;
-    if (!_anilistEnabled) {
-      if (remote != null) {
-        return 'Off · On AniList: Ch ${formatChapterNumber(remote.chaptersRead)}';
-      }
-      return 'Off · Local only';
-    }
-    if (remote == null) return 'On · Creates entry on save';
-    if (hasDiff) return 'On · Updates on save';
-    return 'On · Synced · Ch ${formatChapterNumber(remote.chaptersRead)}';
+class _MinimalAniListSyncRow extends StatelessWidget {
+  const _MinimalAniListSyncRow({
+    required this.state,
+    required this.linked,
+    required this.onTap,
+    this.error,
+  });
+
+  final _MirrorSyncState state;
+  final bool linked;
+  final String? error;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    final (label, icon, accent) = switch (state) {
+      _MirrorSyncState.syncing => (
+        'AniList · Syncing…',
+        Icons.sync_rounded,
+        colors.mutedInk,
+      ),
+      _MirrorSyncState.synced => (
+        'AniList · Synced',
+        Icons.cloud_done_rounded,
+        colors.secondaryInk,
+      ),
+      _MirrorSyncState.failed => (
+        'AniList · Tap to retry',
+        Icons.sync_problem_rounded,
+        colors.primaryInk,
+      ),
+      _MirrorSyncState.idle => (
+        linked ? 'AniList · Ready' : 'AniList · Tap to sync',
+        Icons.cloud_sync_rounded,
+        colors.mutedInk,
+      ),
+    };
+
+    return Material(
+      color: colors.surfaceControl,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('anilist_resync_row'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              if (state == _MirrorSyncState.syncing)
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent,
+                  ),
+                )
+              else
+                Icon(icon, size: 16, color: accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  error != null && state == _MirrorSyncState.failed
+                      ? '$label ($error)'
+                      : label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: accent,
+                  ),
+                ),
+              ),
+              Icon(Icons.refresh_rounded, size: 16, color: colors.mutedInk),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -1092,262 +919,6 @@ class _DateFieldRow extends StatelessWidget {
             onPressed: onClear,
           ),
       ],
-    );
-  }
-}
-
-class _AniListPayloadPanel extends StatelessWidget {
-  const _AniListPayloadPanel({
-    required this.payload,
-    required this.localChapters,
-    required this.remote,
-    required this.auth,
-    required this.syncEnabled,
-    required this.hasDiff,
-    this.onPullRemote,
-    required this.onCopyJson,
-  });
-
-  final Map<String, dynamic> payload;
-  final double localChapters;
-  final TrackerServiceState? remote;
-  final AniListAuthService auth;
-  final bool syncEnabled;
-  final bool hasDiff;
-  final VoidCallback? onPullRemote;
-  final VoidCallback onCopyJson;
-
-  String _formatFuzzy(dynamic value) {
-    if (value is! Map) return 'Not sent';
-    final y = value['year'];
-    final m = value['month']?.toString().padLeft(2, '0');
-    final d = value['day']?.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = MangrinColors.of(context);
-    final progressInt = payload['progress'];
-    final hasDecimalFloor = (localChapters - localChapters.floorToDouble()).abs() > 1e-6;
-    final remotePayload = remote != null
-        ? auth.buildSaveMediaListPayload(
-            anilistMediaId: payload['mediaId'] as int,
-            status: remote!.status,
-            progress: remote!.chaptersRead,
-            score: remote!.rating,
-            repeat: remote!.rereads,
-            startedAt: remote!.startDate,
-            completedAt: remote!.endDate,
-            notes: remote!.notes,
-            hiddenFromStatusLists: remote!.isHidden,
-            customLists: payload.containsKey('customLists')
-                ? remote!.customLists
-                : null,
-          )
-        : null;
-
-    Widget fieldRow(
-      String key,
-      String value, {
-      String? note,
-      bool changed = false,
-    }) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 112,
-              child: Text(
-                key,
-                style: TextStyle(
-                  fontSize: 11.2,
-                  fontWeight: FontWeight.w800,
-                  color: colors.mutedInk,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    value,
-                    style: TextStyle(
-                      fontSize: 11.6,
-                      fontWeight: FontWeight.w800,
-                      color: changed
-                          ? colors.secondaryInk
-                          : colors.onBackground,
-                    ),
-                  ),
-                  if (note != null && note.isNotEmpty)
-                    Text(
-                      note,
-                      style: TextStyle(
-                        fontSize: 10.6,
-                        fontWeight: FontWeight.w700,
-                        color: colors.mutedInk,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    String? diffNote(String key, String Function(dynamic) fmt) {
-      if (remotePayload == null) return null;
-      final cur = jsonEncode(payload[key]);
-      final old = jsonEncode(remotePayload[key]);
-      if (cur == old) return null;
-      return 'on AniList: ${fmt(remotePayload[key])}';
-    }
-
-    bool isChanged(String key) {
-      if (remotePayload == null) return false;
-      return jsonEncode(payload[key]) != jsonEncode(remotePayload[key]);
-    }
-
-    final customLists = payload['customLists'] as List<dynamic>?;
-    final customListsText = customLists == null
-        ? 'Unchanged'
-        : (customLists.isEmpty ? '[] (none)' : customLists.join(', '));
-    final notesText = (payload['notes'] as String? ?? '').trim();
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.background.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              MangrinBadge(
-                label: 'SaveMediaListEntry',
-                tone: syncEnabled ? MangrinTone.primary : MangrinTone.neutral,
-              ),
-              const Spacer(),
-              if (!syncEnabled)
-                Text(
-                  'Preview only',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: colors.mutedInk,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          fieldRow('mediaId', '${payload['mediaId']}'),
-          fieldRow(
-            'status',
-            '${payload['status']}',
-            changed: isChanged('status'),
-            note: diffNote('status', (v) => '${v ?? 'None'}'),
-          ),
-          fieldRow(
-            'progress',
-            '$progressInt',
-            changed: isChanged('progress'),
-            note: [
-              if (hasDecimalFloor)
-                'floored from ${formatChapterNumber(localChapters)}',
-              ?diffNote('progress', (v) => '${v ?? 0}'),
-            ].join(' · '),
-          ),
-          fieldRow(
-            'scoreRaw',
-            payload.containsKey('scoreRaw')
-                ? '${payload['scoreRaw']}'
-                : 'Not sent',
-            changed: isChanged('scoreRaw'),
-            note: diffNote('scoreRaw', (v) => v == null ? 'Not set' : '$v'),
-          ),
-          fieldRow(
-            'repeat',
-            '${payload['repeat']}',
-            changed: isChanged('repeat'),
-            note: diffNote('repeat', (v) => '${v ?? 0}'),
-          ),
-          fieldRow(
-            'startedAt',
-            payload.containsKey('startedAt')
-                ? _formatFuzzy(payload['startedAt'])
-                : 'Not sent',
-            changed: isChanged('startedAt'),
-            note: diffNote('startedAt', _formatFuzzy),
-          ),
-          fieldRow(
-            'completedAt',
-            payload.containsKey('completedAt')
-                ? _formatFuzzy(payload['completedAt'])
-                : 'Not sent',
-            changed: isChanged('completedAt'),
-            note: diffNote('completedAt', _formatFuzzy),
-          ),
-          fieldRow(
-            'customLists',
-            customListsText,
-            changed: payload.containsKey('customLists') &&
-                isChanged('customLists'),
-            note: payload.containsKey('customLists')
-                ? diffNote(
-                    'customLists',
-                    (v) => v is List && v.isNotEmpty ? v.join(', ') : 'None',
-                  )
-                : null,
-          ),
-          fieldRow(
-            'hidden',
-            '${payload['hiddenFromStatusLists']}',
-            changed: isChanged('hiddenFromStatusLists'),
-            note: diffNote('hiddenFromStatusLists', (v) => '${v ?? false}'),
-          ),
-          fieldRow(
-            'notes',
-            notesText.isEmpty ? 'Empty' : notesText,
-            changed: isChanged('notes'),
-            note: diffNote(
-              'notes',
-              (v) => (v as String? ?? '').trim().isEmpty ? 'Empty' : '$v',
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              if (onPullRemote != null)
-                TextButton.icon(
-                  onPressed: onPullRemote,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  icon: const Icon(Icons.cloud_download_rounded, size: 16),
-                  label: const Text('Pull remote'),
-                ),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: onCopyJson,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
-                icon: const Icon(Icons.copy_rounded, size: 15),
-                label: const Text('Copy JSON'),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }

@@ -125,19 +125,30 @@ extension _SettingsSectionsX on _SettingsScreenState {
             ),
             (
               category: 'Appearance',
-              title: 'Trailers',
+              title: 'Trailers Beta',
               card: _SettingCard(
                 colors: colors,
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        'Show trailers',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: colors.onBackground,
-                        ),
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'Show trailers',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: colors.onBackground,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const MangrinBadge(
+                            label: 'BETA',
+                            tone: MangrinTone.secondary,
+                          ),
+                        ],
                       ),
                     ),
                     Switch(

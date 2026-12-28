@@ -117,6 +117,16 @@ class ReadingSessionLauncher {
         incognito: prefs?.incognitoMode ?? false,
       ),
     );
+    if (openedEp != null) {
+      unawaited(
+        TrackingSyncService.markReadingStarted(
+          mediaId: media.id,
+          library: library,
+          prefs: prefs,
+          anilistAuth: anilistAuth,
+        ),
+      );
+    }
     unawaited(
       PersonalizationService.shared.recordRead(
         media,

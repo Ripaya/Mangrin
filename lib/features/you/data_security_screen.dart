@@ -19,7 +19,9 @@ import '../../data/services/stack_content_cache.dart';
 import '../../data/services/voting/nostr_vote_service.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
+import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/mangrin_motion.dart';
 
 /// Data & Security screen with morphed "Data & Security" header, expandable
 /// search/filter/sort, binary `.mgb` Backup/Restore, and lock controls.
@@ -346,34 +348,49 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter;
 
-          final rows = <({String category, String title, Widget tile})>[
+          final allRows = <({String category, String title, Widget tile})>[
             (
               category: 'Data',
               title: 'Backup Data',
-              tile: _ActionTile(
+              tile: _ActionRow(
                 colors: colors,
                 icon: Icons.upload_file_rounded,
                 title: 'Backup Data',
+                subtitle: 'Export .mgb archive',
                 onTap: _backupData,
               ),
             ),
             (
               category: 'Data',
               title: 'Restore Data',
-              tile: _ActionTile(
+              tile: _ActionRow(
                 colors: colors,
                 icon: Icons.download_rounded,
                 title: 'Restore Data',
+                subtitle: 'Import .mgb archive',
                 onTap: _restoreData,
+              ),
+            ),
+            (
+              category: 'Data',
+              title: 'Delete All Data',
+              tile: _ActionRow(
+                colors: colors,
+                icon: Icons.delete_forever_rounded,
+                title: 'Delete All Data',
+                subtitle: 'Erase Stack, settings & saved keys',
+                destructive: true,
+                onTap: _deleteAllData,
               ),
             ),
             (
               category: 'Security',
               title: 'Use password to Unlock',
-              tile: _SwitchTile(
+              tile: _SwitchRow(
                 colors: colors,
                 icon: Icons.lock_outline_rounded,
                 title: 'Use password to Unlock',
+                subtitle: 'Require device lock on launch',
                 value: widget.prefs.usePasswordToUnlock,
                 onChanged: _togglePasswordLock,
               ),
@@ -381,30 +398,23 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
             (
               category: 'Security',
               title: 'Use biometrics to Unlock',
-              tile: _SwitchTile(
+              tile: _SwitchRow(
                 colors: colors,
                 icon: Icons.fingerprint_rounded,
                 title: 'Use biometrics to Unlock',
+                subtitle: widget.prefs.usePasswordToUnlock
+                    ? 'Unlock faster with fingerprint or face'
+                    : 'Enable password unlock first',
                 value: widget.prefs.useBiometricsToUnlock,
                 enabled: widget.prefs.usePasswordToUnlock,
                 onChanged: _toggleBiometricsLock,
-              ),
-            ),
-            (
-              category: 'Data',
-              title: 'Delete All Data',
-              tile: _ActionTile(
-                colors: colors,
-                icon: Icons.delete_forever_rounded,
-                title: 'Delete All Data',
-                onTap: _deleteAllData,
               ),
             ),
             for (final perm in MangrinPermissionType.values)
               (
                 category: 'Permissions',
                 title: perm.label,
-                tile: _SwitchTile(
+                tile: _SwitchRow(
                   colors: colors,
                   icon: switch (perm) {
                     MangrinPermissionType.notifications =>
@@ -414,6 +424,14 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
                     MangrinPermissionType.storage => Icons.folder_open_rounded,
                   },
                   title: perm.label,
+                  subtitle: switch (perm) {
+                    MangrinPermissionType.notifications =>
+                      'Chapter releases & update alerts',
+                    MangrinPermissionType.installPackages =>
+                      'Install app updates & extensions',
+                    MangrinPermissionType.storage =>
+                      'Offline chapters & backups',
+                  },
                   value: _permissions.isGranted(perm),
                   onChanged: (enable) {
                     if (!enable && _permissions.isGranted(perm)) {
@@ -430,15 +448,18 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
             (
               category: 'Permissions',
               title: 'Unrestricted Battery Usage',
-              tile: _SwitchTile(
+              tile: _SwitchRow(
                 colors: colors,
                 icon: Icons.battery_charging_full_rounded,
                 title: 'Unrestricted Battery Usage',
+                subtitle: 'Keep background checks reliable',
                 value: _ignoringBatteryOpt,
                 onChanged: _toggleBatteryOpt,
               ),
             ),
-          ].where((r) {
+          ];
+
+          final filtered = allRows.where((r) {
             if (filter != null && filter != 'All' && r.category != filter) {
               return false;
             }
@@ -447,8 +468,20 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
                 r.category.toLowerCase().contains(q);
           }).toList();
 
-          if (_searchController.activeSort == 'A–Z') {
-            rows.sort((a, b) => a.title.compareTo(b.title));
+          const sectionOrder = ['Data', 'Security', 'Permissions'];
+          final sections = <({String category, List<Widget> tiles})>[];
+          for (final category in sectionOrder) {
+            final group = filtered
+                .where((r) => r.category == category)
+                .toList();
+            if (group.isEmpty) continue;
+            if (_searchController.activeSort == 'A–Z') {
+              group.sort((a, b) => a.title.compareTo(b.title));
+            }
+            sections.add((
+              category: category,
+              tiles: [for (final r in group) r.tile],
+            ));
           }
 
           return CustomScrollView(
@@ -464,11 +497,11 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   20,
-                  12,
+                  10,
                   20,
                   40 + MediaQuery.paddingOf(context).bottom,
                 ),
-                sliver: rows.isEmpty
+                sliver: sections.isEmpty
                     ? SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 48),
@@ -484,10 +517,53 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
                           ),
                         ),
                       )
-                    : SliverList.separated(
-                        itemCount: rows.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 12),
-                        itemBuilder: (context, i) => rows[i].tile,
+                    : SliverList.builder(
+                        itemCount: sections.length,
+                        itemBuilder: (context, i) {
+                          final section = sections[i];
+                          return Padding(
+                            padding: EdgeInsets.only(top: i == 0 ? 4 : 20),
+                            child: MangrinEntrance(
+                              delayIndex: i,
+                              offset: const Offset(0, 14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  MangrinSectionHeader(
+                                    title: section.category,
+                                    padding: const EdgeInsets.only(
+                                      left: 4,
+                                      bottom: 8,
+                                    ),
+                                  ),
+                                  MangrinSectionCard(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        for (var j = 0;
+                                            j < section.tiles.length;
+                                            j++) ...[
+                                          if (j > 0)
+                                            Divider(
+                                              height: 1,
+                                              thickness: 0.7,
+                                              indent: 66,
+                                              endIndent: 16,
+                                              color: colors.borderSubtle
+                                                  .withValues(alpha: 0.45),
+                                            ),
+                                          section.tiles[j],
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
                       ),
               ),
             ],
@@ -498,114 +574,167 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
   }
 }
 
-class _ActionTile extends StatelessWidget {
-  const _ActionTile({
+class _SectionIconBadge extends StatelessWidget {
+  const _SectionIconBadge({
     required this.colors,
     required this.icon,
-    required this.title,
-    required this.onTap,
+    this.destructive = false,
   });
 
   final MangrinColors colors;
   final IconData icon;
-  final String title;
-  final VoidCallback onTap;
+  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return DecoratedBox(
+    return Container(
+      width: 38,
+      height: 38,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        color: destructive ? colors.primaryTint : colors.surfaceControl,
+        borderRadius: BorderRadius.circular(12),
       ),
-      child: Material(
-        color: colors.surfaceElevated,
-        borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          child: Row(
-            children: [
-              Icon(icon, color: colors.primary, size: 22),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: colors.onBackground,
-                  ),
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, color: colors.mutedInk),
-            ],
-          ),
-        ),
-      ),
+      child: Icon(
+        icon,
+        color: destructive ? colors.primaryInk : colors.primary,
+        size: 20,
       ),
     );
   }
 }
 
-class _SwitchTile extends StatelessWidget {
-  const _SwitchTile({
+class _ActionRow extends StatelessWidget {
+  const _ActionRow({
+    required this.colors,
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+    this.destructive = false,
+  });
+
+  final MangrinColors colors;
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              _SectionIconBadge(
+                colors: colors,
+                icon: icon,
+                destructive: destructive,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: destructive
+                            ? colors.primaryInk
+                            : colors.onBackground,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 1.5),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(
+                          fontSize: 12.2,
+                          fontWeight: FontWeight.w600,
+                          color: colors.mutedInk,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: destructive ? colors.primaryInk : colors.mutedInk,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SwitchRow extends StatelessWidget {
+  const _SwitchRow({
     required this.colors,
     required this.icon,
     required this.title,
     required this.value,
     required this.onChanged,
+    this.subtitle,
     this.enabled = true,
   });
 
   final MangrinColors colors;
   final IconData icon;
   final String title;
+  final String? subtitle;
   final bool value;
   final ValueChanged<bool> onChanged;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Opacity(
-      opacity: enabled ? 1.0 : 0.45,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: colors.surfaceElevated,
-          borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
+    return AnimatedOpacity(
+      opacity: enabled ? 1.0 : 0.48,
+      duration: MangrinSpecs.fastAnim,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
           children: [
-            Icon(icon, color: colors.primary, size: 22),
+            _SectionIconBadge(colors: colors, icon: icon),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: colors.onBackground,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: colors.onBackground,
+                    ),
+                  ),
+                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 1.5),
+                    Text(
+                      subtitle!,
+                      style: TextStyle(
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w600,
+                        color: colors.mutedInk,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
+            const SizedBox(width: 8),
             Switch(
               value: value,
               onChanged: enabled ? onChanged : null,

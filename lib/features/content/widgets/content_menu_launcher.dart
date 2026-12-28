@@ -319,7 +319,6 @@ class _ExpandingCapsuleMenuOverlayState
 
   List<_CapsuleEntrySpec> _buildSpecs(MangrinColors colors) {
     final record = widget.menu.library.stateFor(widget.menu.media.id);
-    final inStack = record?.inStack == true;
     final rawSourceId = MahomiService.sourceIdFromExtension(
       record?.sourceExtensionId,
     );
@@ -328,15 +327,6 @@ class _ExpandingCapsuleMenuOverlayState
               ? MahomiService.shared.sourceDisplayName(rawSourceId)
               : 'Auto · ${MahomiService.shared.sourceDisplayName(rawSourceId)}')
         : 'Auto';
-    final trackingSubtitle = [
-      if (inStack)
-        record!.chaptersRead > 0
-            ? '${record.status.label} · Ch ${formatChapterNumber(record.chaptersRead)}'
-            : record.status.label
-      else
-        'Not in Stack',
-      if (record?.anilistTrackingEnabled == true) 'AniList',
-    ].join(' · ');
     final offlineCount = countOfflineChapters(
       record?.downloadedChapterKeys ?? const {},
     );
@@ -370,12 +360,10 @@ class _ExpandingCapsuleMenuOverlayState
       if (failedQueueTasks > 0) '$failedQueueTasks failed',
       if (offlineCount == 0 && totalBadge == 0) 'Offline & presets',
     ].join(' · ');
-    final extrasCount = record?.customTags.length ?? 0;
     final extrasSubtitle = [
-      if (record != null && record.rereads > 0) '${record.rereads} re-reads',
-      if (extrasCount > 0)
-        '$extrasCount ${extrasCount == 1 ? 'category' : 'categories'}',
       if (record?.notes.trim().isNotEmpty == true) 'Notes',
+      if (record != null && record.rereads > 0) '${record.rereads} re-reads',
+      if (record?.isHidden == true) 'Hidden',
     ].join(' · ');
 
     return [
@@ -388,14 +376,6 @@ class _ExpandingCapsuleMenuOverlayState
         open: ContentSourceSheet.show,
       ),
       _CapsuleEntrySpec(
-        icon: Icons.sync_rounded,
-        label: 'Tracking',
-        subtitle: trackingSubtitle,
-        accent: colors.secondaryInk,
-        accentTint: colors.secondaryTint,
-        open: ContentTrackingSheet.show,
-      ),
-      _CapsuleEntrySpec(
         icon: Icons.download_rounded,
         label: 'Downloads',
         subtitle: downloadsSubtitle,
@@ -405,11 +385,11 @@ class _ExpandingCapsuleMenuOverlayState
         open: ContentDownloadsSheet.show,
       ),
       _CapsuleEntrySpec(
-        icon: Icons.tune_rounded,
+        icon: Icons.sticky_note_2_outlined,
         label: 'Extras',
         subtitle: extrasSubtitle.isNotEmpty
             ? extrasSubtitle
-            : 'Notes · Categories',
+            : 'Notes · Re-reads',
         accent: colors.onBackground,
         accentTint: colors.surfaceControl,
         open: ContentExtrasSheet.show,

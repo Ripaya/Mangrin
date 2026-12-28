@@ -39,9 +39,10 @@ class MediaUpdateEvent {
     final timestamp = now ?? DateTime.now();
     final events = <MediaUpdateEvent>[];
 
-    // 1. Publishing status transitions (e.g. Hiatus -> Releasing, Releasing -> Finished).
-    if (previous.publishingStatus != latest.publishingStatus &&
-        latest.publishingStatus != PublishingStatus.unknown) {
+    // 1. Publishing status transitions (ignore hydration from unknown status).
+    if (previous.publishingStatus != PublishingStatus.unknown &&
+        latest.publishingStatus != PublishingStatus.unknown &&
+        previous.publishingStatus != latest.publishingStatus) {
       final msg = switch (latest.publishingStatus) {
         PublishingStatus.finished => 'Series Completed on AniList',
         PublishingStatus.hiatus => 'Series placed on Hiatus',
@@ -63,29 +64,23 @@ class MediaUpdateEvent {
       }
     }
 
-    // 2. Total chapter count increased or newly confirmed.
+    // 2. Total chapter count increased (only when both counts are real so
+    // hydrating a previously-null count never creates a fake update).
     final prevChapters = previous.totalChapters;
     final nextChapters = latest.totalChapters;
-    if (nextChapters != null && nextChapters > 0) {
-      if (prevChapters == null) {
-        events.add(
-          MediaUpdateEvent(
-            mediaId: latest.id,
-            message: 'Total chapters confirmed: $nextChapters Chapters',
-            detectedAt: timestamp,
-          ),
-        );
-      } else if (nextChapters > prevChapters) {
-        final delta = nextChapters - prevChapters;
-        events.add(
-          MediaUpdateEvent(
-            mediaId: latest.id,
-            message:
-                'New chapter update: $prevChapters → $nextChapters (+$delta)',
-            detectedAt: timestamp,
-          ),
-        );
-      }
+    if (prevChapters != null &&
+        prevChapters > 0 &&
+        nextChapters != null &&
+        nextChapters > prevChapters) {
+      final delta = nextChapters - prevChapters;
+      events.add(
+        MediaUpdateEvent(
+          mediaId: latest.id,
+          message:
+              'New chapter update: $prevChapters → $nextChapters (+$delta)',
+          detectedAt: timestamp,
+        ),
+      );
     }
 
     // 3. Format update.
@@ -100,8 +95,16 @@ class MediaUpdateEvent {
       );
     }
 
-    // 4. Official English/primary title update.
-    if (previous.title != latest.title && latest.title.trim().isNotEmpty) {
+    // 4. Meaningful English/primary title update (ignore case/punctuation drift).
+    final prevNorm = previous.title
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    final nextNorm = latest.title
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    if (prevNorm.isNotEmpty && nextNorm.isNotEmpty && prevNorm != nextNorm) {
       events.add(
         MediaUpdateEvent(
           mediaId: latest.id,

@@ -522,14 +522,15 @@ class ChapterReleaseService extends ChangeNotifier {
 
     if (previous == null || previous.fingerprint != fingerprint) {
       final known = entry.latestChapterNumber;
-      // A title opened before already has a known latest chapter. Use it so the
-      // very first check can still alert, instead of silently seeding at a
-      // newer source value. On a source/match change, seed silently at the
-      // higher of the two to avoid false alerts.
+      // On a first check where the reader already recorded a known chapter,
+      // alert past it — guarding against absurd parse glitches (e.g. a year
+      // parsed as a chapter number). On source/match fingerprint changes, seed
+      // silently at the higher value to avoid false alerts.
       if (previous == null &&
           latest != null &&
           known != null &&
-          latest > known + 1e-9) {
+          latest > known + 1e-9 &&
+          !((latest - known) > 500 && chapterCount <= 25)) {
         final newNumbers = numbers.where((n) => n > known + 1e-9).length;
         return (
           baseline: _EntryBaseline(
@@ -571,8 +572,7 @@ class ChapterReleaseService extends ChangeNotifier {
     if (latest != null) {
       if (previous.latestNumber == null) {
         if (chapterCount > previous.chapterCount) {
-          // Previously unparseable/empty chapters; new entries arrived and are
-          // now numeric (e.g. first chapter of a Plan to Read title).
+          // Previously empty/unparseable baseline; real new chapter(s) arrived.
           alert = ChapterReleaseAlert(
             entryId: entry.id,
             title: entry.media.title,
@@ -585,8 +585,7 @@ class ChapterReleaseService extends ChangeNotifier {
           nextLatest = latest;
           nextCount = chapterCount;
         } else if (chapterCount == previous.chapterCount) {
-          // Labels became parseable without adding chapters; adopt numeric
-          // baseline silently.
+          // Labels became parseable without adding chapters; adopt silently.
           nextLatest = latest;
           nextCount = chapterCount;
         } else {
@@ -595,18 +594,25 @@ class ChapterReleaseService extends ChangeNotifier {
           nextCount = previous.chapterCount;
         }
       } else if (latest > previous.latestNumber! + 1e-9) {
-        final newNumbers =
-            numbers.where((n) => n > previous.latestNumber! + 1e-9).length;
-        alert = ChapterReleaseAlert(
-          entryId: entry.id,
-          title: entry.media.title,
-          newChapterCount: newNumbers > 0 ? newNumbers : 1,
-          latestChapterNumber: latest,
-          totalChapterCount: chapterCount,
-          sourceName: result.source.name,
-          language: result.language,
-        );
-        nextLatest = latest;
+        final jump = latest - previous.latestNumber!;
+        final countDelta = chapterCount - previous.chapterCount;
+        // Reject absurd single-check parse glitches (e.g. "Special 2026" parsed
+        // as chapter 2026 when only 1 item was added).
+        final looksLikeParseGlitch = jump > 500 && countDelta <= 25;
+        if (!looksLikeParseGlitch) {
+          final newNumbers =
+              numbers.where((n) => n > previous.latestNumber! + 1e-9).length;
+          alert = ChapterReleaseAlert(
+            entryId: entry.id,
+            title: entry.media.title,
+            newChapterCount: newNumbers > 0 ? newNumbers : 1,
+            latestChapterNumber: latest,
+            totalChapterCount: chapterCount,
+            sourceName: result.source.name,
+            language: result.language,
+          );
+          nextLatest = latest;
+        }
       }
       if (previous.latestNumber != null &&
           previous.latestNumber! > latest + 1e-9) {
@@ -626,9 +632,11 @@ class ChapterReleaseService extends ChangeNotifier {
       }
       if (previous.latestNumber == null) {
         // Preserve the high-water mark so temporary source truncation doesn't
-        // cause duplicate or missed non-numeric chapter alerts.
+        // cause duplicate or false non-numeric chapter alerts.
         nextCount =
-            chapterCount > previous.chapterCount ? chapterCount : previous.chapterCount;
+            chapterCount > previous.chapterCount
+                ? chapterCount
+                : previous.chapterCount;
       } else {
         nextCount = chapterCount;
       }

@@ -7,11 +7,13 @@ import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../core/utils/mangrin_snackbar.dart';
 import '../../../../core/utils/network_error_utils.dart';
 import '../../../../data/services/tracking_sync_service.dart';
-import '../../../shell/widgets/mangrin_controls.dart';
 import 'content_sheet_shell.dart';
 
-/// Focused popup sheet for re-reads, notes, custom categories, hide toggle,
-/// per-series reader override reset, and external AniList link.
+/// Focused popup sheet for secondary tools: personal notes, re-reads, hide
+/// toggle, per-series reader override reset, and external metadata link.
+///
+/// Shelf/category assignment lives inside `ContentTrackingSheet` so all Stack
+/// organization stays in one place.
 class ContentExtrasSheet extends StatefulWidget {
   const ContentExtrasSheet({super.key, required this.menu});
 
@@ -31,10 +33,8 @@ class ContentExtrasSheet extends StatefulWidget {
 class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
   late int _rereads;
   late bool _isHidden;
-  late List<String> _customTags;
   late final TextEditingController _notesCtrl;
-  final _newCategoryCtrl = TextEditingController();
-  bool _saving = false;
+  bool _savingNotes = false;
   String? _notice;
   bool _noticeIsError = false;
 
@@ -46,64 +46,58 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
     final record = _menu.library.stateFor(_menu.media.id);
     _rereads = record?.rereads ?? 0;
     _isHidden = record?.isHidden ?? false;
-    _customTags = [...(record?.customTags ?? const [])];
     _notesCtrl = TextEditingController(text: record?.notes ?? '');
   }
 
   @override
   void dispose() {
     _notesCtrl.dispose();
-    _newCategoryCtrl.dispose();
     super.dispose();
   }
 
-  void _snack(String msg, {bool isError = false}) {
-    if (!mounted) return;
-    showMangrinSnackBar(context, msg, isError: isError);
-  }
-
-  Future<void> _addCategory(String raw) async {
-    final name = raw.trim();
-    if (name.isEmpty) return;
-    await _menu.library.addCustomCategory(name);
-    if (!mounted) return;
-    setState(() {
-      if (!_customTags.contains(name)) _customTags.add(name);
-    });
-    _newCategoryCtrl.clear();
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    setState(() => _saving = true);
+  Future<void> _persistExtras({
+    int? rereads,
+    bool? isHidden,
+    String? notes,
+    bool showFeedback = false,
+  }) async {
     try {
       final record = await _menu.library.ensureState(_menu.media);
       final updated = record.copyWith(
-        rereads: _rereads,
-        notes: _notesCtrl.text.trim(),
-        isHidden: _isHidden,
-        customTags: _customTags,
+        rereads: rereads ?? _rereads,
+        notes: notes ?? _notesCtrl.text.trim(),
+        isHidden: isHidden ?? _isHidden,
       );
       if (!updated.inStack) {
         await _menu.library.upsertControlState(updated);
-        _snack('Saved extras');
       } else {
-        final res = await TrackingSyncService.saveAndSyncEntry(
+        await TrackingSyncService.saveAndSyncEntry(
           entry: updated,
           library: _menu.library,
           prefs: _menu.prefs,
           anilistAuth: _menu.anilistAuth,
         );
-        _snack(res.hasError ? res.error! : 'Saved', isError: res.hasError);
       }
-      if (mounted) Navigator.of(context).pop();
+      if (showFeedback && mounted) {
+        showMangrinSnackBar(context, 'Notes saved');
+      }
     } catch (e) {
-      _snack(
-        friendlyErrorMessage(e, fallback: 'Could not save extras.'),
-        isError: true,
-      );
+      if (mounted) {
+        setState(() {
+          _notice = friendlyErrorMessage(e, fallback: 'Could not save extras.');
+          _noticeIsError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _saveNotes() async {
+    if (_savingNotes) return;
+    setState(() => _savingNotes = true);
+    try {
+      await _persistExtras(notes: _notesCtrl.text.trim(), showFeedback: true);
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) setState(() => _savingNotes = false);
     }
   }
 
@@ -114,20 +108,56 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
       listenable: _menu.library,
       builder: (context, _) {
         final record = _menu.library.stateFor(_menu.media.id);
-        final allCategories = {
-          ..._menu.library.allCustomTags,
-          ..._customTags,
-        }.toList()..sort();
         final hasReaderOverride = record?.perSeriesReaderSettings != null;
 
         return ContentSheetShell(
-          title: 'Extras',
+          title: 'Notes & Extras',
           subtitle: _menu.media.title,
           notice: _notice,
           noticeIsError: _noticeIsError,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              TextField(
+                controller: _notesCtrl,
+                minLines: 3,
+                maxLines: 6,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => unawaited(_saveNotes()),
+                decoration: const InputDecoration(
+                  hintText: 'Personal notes, thoughts, reminders...',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton(
+                  onPressed: _savingNotes ? null : () => unawaited(_saveNotes()),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.onPrimary,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                  ),
+                  child: _savingNotes
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.onPrimary,
+                          ),
+                        )
+                      : const Text(
+                          'Save Notes',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -150,7 +180,11 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                     IconButton.filledTonal(
                       onPressed: _rereads <= 0
                           ? null
-                          : () => setState(() => _rereads--),
+                          : () {
+                              final next = _rereads - 1;
+                              setState(() => _rereads = next);
+                              unawaited(_persistExtras(rereads: next));
+                            },
                       icon: const Icon(Icons.remove_rounded, size: 18),
                     ),
                     SizedBox(
@@ -165,73 +199,15 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                       ),
                     ),
                     IconButton.filledTonal(
-                      onPressed: () => setState(() => _rereads++),
+                      onPressed: () {
+                        final next = _rereads + 1;
+                        setState(() => _rereads = next);
+                        unawaited(_persistExtras(rereads: next));
+                      },
                       icon: const Icon(Icons.add_rounded, size: 18),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _notesCtrl,
-                minLines: 2,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  hintText: 'Personal notes, thoughts, reminders...',
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Categories',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: colors.mutedInk,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: allCategories.map((cat) {
-                  final active = _customTags.contains(cat);
-                  return MangrinSelectChip(
-                    label: '#$cat',
-                    selected: active,
-                    tone: MangrinTone.secondary,
-                    dense: true,
-                    onTap: () => setState(() {
-                      if (active) {
-                        _customTags.remove(cat);
-                      } else {
-                        _customTags.add(cat);
-                      }
-                    }),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _newCategoryCtrl,
-                      onSubmitted: _addCategory,
-                      decoration: const InputDecoration(
-                        hintText: 'New category',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: () => _addCategory(_newCategoryCtrl.text),
-                    style: OutlinedButton.styleFrom(
-                      shape: const StadiumBorder(),
-                    ),
-                    child: const Text('Add'),
-                  ),
-                ],
               ),
               const SizedBox(height: 8),
               SwitchListTile.adaptive(
@@ -242,7 +218,10 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                   style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                 ),
                 value: _isHidden,
-                onChanged: (v) => setState(() => _isHidden = v),
+                onChanged: (v) {
+                  setState(() => _isHidden = v);
+                  unawaited(_persistExtras(isHidden: v));
+                },
               ),
               if (hasReaderOverride)
                 ListTile(
@@ -303,35 +282,6 @@ class _ContentExtrasSheetState extends State<ContentExtrasSheet> {
                     }
                   },
                 ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _saving ? null : _save,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.primary,
-                    foregroundColor: colors.onPrimary,
-                    shape: const StadiumBorder(),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                  ),
-                  child: _saving
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: colors.mutedInk,
-                          ),
-                        )
-                      : Text(
-                          (record?.anilistTrackingEnabled == true &&
-                                  _menu.anilistAuth?.isLoggedIn == true)
-                              ? 'Save & Sync'
-                              : 'Save Extras',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                ),
-              ),
             ],
           ),
         );

@@ -464,23 +464,53 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
           child: TapRegion(
             groupId: searchController,
             onTapOutside: (_) => searchController.closeIfIdle(),
-            child: CustomPaint(
-              painter: InvertedCapsulePainter(
-                color: headerSurface,
-                curveRadius: curveRadius,
-              ),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  24,
-                  topInset + 14,
-                  22,
-                  curveRadius + 14,
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: InvertedCapsulePainter(
+                  color: headerSurface,
+                  curveRadius: curveRadius,
                 ),
-                child: Opacity(
-                  opacity: contentOpacity,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    topInset + 14,
+                    22,
+                    curveRadius + 14,
+                  ),
+                  child: contentOpacity >= 0.995
+                      ? _buildHeaderContent(
+                          context,
+                          colors: colors,
+                          headerContrast: headerContrast,
+                          underlineTone: underlineTone,
+                        )
+                      : Opacity(
+                          opacity: contentOpacity,
+                          child: _buildHeaderContent(
+                            context,
+                            colors: colors,
+                            headerContrast: headerContrast,
+                            underlineTone: underlineTone,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeaderContent(
+    BuildContext context, {
+    required MangrinColors colors,
+    required Color headerContrast,
+    required Color underlineTone,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -646,14 +676,7 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
                         ),
                       ],
                     ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+                  );
   }
 
   @override

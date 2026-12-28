@@ -321,6 +321,45 @@ class TrackingSyncService {
     return result;
   }
 
+  /// Promotes a saved title from `Plan to Read` to `Reading` as soon as the
+  /// user starts reading a chapter (setting `startDate` when unset).
+  ///
+  /// Unsaved titles (`inStack == false`) are never added to Stack here; they
+  /// continue to record progress quietly in `HistoryService`.
+  static Future<TrackingSyncResult> markReadingStarted({
+    required String mediaId,
+    required LibraryRepository library,
+    required AppPreferencesRepository? prefs,
+    required AniListAuthService? anilistAuth,
+  }) {
+    if (prefs?.incognitoMode == true) {
+      return Future.value(const TrackingSyncResult());
+    }
+    return _runSerialized(mediaId, () async {
+      final existing = library.entryFor(mediaId);
+      if (existing == null || existing.status != ReadingStatus.planToRead) {
+        return const TrackingSyncResult();
+      }
+      final updated = existing.copyWith(
+        status: ReadingStatus.reading,
+        startDate: existing.startDate ?? _todayDate(),
+        lastReadAt: DateTime.now(),
+      );
+      await library.upsertEntry(updated);
+      if (!updated.anilistTrackingEnabled || anilistAuth?.isLoggedIn != true) {
+        return const TrackingSyncResult();
+      }
+      return _saveAndSyncEntryLocked(
+        entry: updated,
+        library: library,
+        prefs: prefs,
+        anilistAuth: anilistAuth,
+        syncAniList: true,
+        customListsOverride: null,
+      );
+    });
+  }
+
   /// Records finished-chapter reading progress locally and syncs to AniList
   /// only when the entry has `anilistTrackingEnabled == true`.
   ///
@@ -396,16 +435,25 @@ class TrackingSyncService {
           (progressed ||
               promotesStatus ||
               existing.status == ReadingStatus.reading);
+      final canAutoComplete =
+          existing.inStack &&
+          (prefs?.autoCompleteOnFinish ?? true) &&
+          existing.status != ReadingStatus.completed &&
+          existing.media.totalChapters != null &&
+          existing.media.totalChapters! > 0 &&
+          effectiveProgress + 1e-9 >= existing.media.totalChapters! &&
+          existing.media.publishingStatus == PublishingStatus.finished;
 
       if (!progressed &&
           !marksNewReadKey &&
           !promotesStatus &&
           !watermarkChanged &&
-          !setsStartDate) {
+          !setsStartDate &&
+          !canAutoComplete) {
         return const TrackingSyncResult();
       }
 
-      final updated = existing.copyWith(
+      var updated = existing.copyWith(
         chaptersRead: effectiveProgress,
         chapterReadWatermark: nextWatermark,
         status: promotesStatus ? ReadingStatus.reading : existing.status,
@@ -414,9 +462,14 @@ class TrackingSyncService {
         unreadChapterKeys: unreadKeys,
         lastReadAt: DateTime.now(),
       );
+      // Apply auto-complete to saved local-only titles too (not just AniList).
+      if (updated.inStack) {
+        updated = _applyAutoComplete(updated, prefs);
+      }
+      final statusChanged = updated.status != existing.status;
 
       // Keep local-only entries and non-progress key changes completely offline.
-      if (!updated.anilistTrackingEnabled || (!progressed && !promotesStatus)) {
+      if (!updated.anilistTrackingEnabled || (!progressed && !statusChanged)) {
         if (updated.inStack) {
           await library.upsertEntry(updated);
         } else {

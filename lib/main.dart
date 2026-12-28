@@ -9,6 +9,7 @@ import 'core/navigation/trailer_route_observer.dart';
 import 'core/services/native_platform_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/theme/mangrin_theme.dart';
+import 'core/utils/mangrin_snackbar.dart';
 import 'data/repositories/app_preferences_repository.dart';
 import 'data/repositories/library_repository.dart';
 import 'data/repositories/metadata_repository.dart';
@@ -52,19 +53,33 @@ Future<void> main() async {
       // (both Mangrin APK and Mahomi bundle) before checking new chapters.
       unawaited(
         () async {
+          var checkedUpdates = false;
           try {
             await MahomiService.shared.ensureBundleLoaded();
             if (prefs.autoUpdatesEnabled) {
+              checkedUpdates = true;
               await AppUpdateService.shared.checkAll(
                 prefs: prefs,
                 respectInterval: true,
               );
             }
           } catch (_) {}
-          await ChapterReleaseService.shared.maybeRunDueCheck(
+          final chapterRes = await ChapterReleaseService.shared.maybeRunDueCheck(
             library: library,
             prefs: prefs,
           );
+          final errMsg =
+              (checkedUpdates
+                  ? (AppUpdateService.shared.appCheckError ??
+                        AppUpdateService.shared.mahomiCheckError)
+                  : null) ??
+              (chapterRes.hasError ? chapterRes.error : null);
+          if (errMsg != null && errMsg.isNotEmpty) {
+            await NotificationService.shared.notifyUpdateCheckFailed(
+              title: 'Update check failed',
+              message: errMsg,
+            );
+          }
         }(),
       );
       // Foreground periodic checks while the app stays open.
@@ -202,6 +217,33 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<void> _notifyCheckFailures({
+    required ChapterReleaseCheckResult chapterResult,
+    required bool checkedUpdates,
+  }) async {
+    final messages = <String>[];
+    if (checkedUpdates) {
+      final appErr = AppUpdateService.shared.appCheckError;
+      final mahomiErr = AppUpdateService.shared.mahomiCheckError;
+      if (appErr != null && appErr.isNotEmpty) messages.add(appErr);
+      if (mahomiErr != null && mahomiErr.isNotEmpty) messages.add(mahomiErr);
+    }
+    if (chapterResult.hasError) {
+      messages.add(chapterResult.error!);
+    }
+    if (messages.isEmpty) return;
+
+    final combined = messages.first;
+    final ctx = _navigatorKey.currentContext;
+    if (mounted && ctx != null && ctx.mounted) {
+      showMangrinSnackBar(ctx, combined, isError: true);
+    }
+    await NotificationService.shared.notifyUpdateCheckFailed(
+      title: 'Update check failed',
+      message: combined,
+    );
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused && widget.prefs.isLockEnabled) {
@@ -209,18 +251,24 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       unawaited(
         () async {
+          var checkedUpdates = false;
           try {
             await MahomiService.shared.ensureBundleLoaded();
             if (widget.prefs.autoUpdatesEnabled) {
+              checkedUpdates = true;
               await AppUpdateService.shared.checkAll(
                 prefs: widget.prefs,
                 respectInterval: true,
               );
             }
           } catch (_) {}
-          await ChapterReleaseService.shared.maybeRunDueCheck(
+          final chapterRes = await ChapterReleaseService.shared.maybeRunDueCheck(
             library: widget.library,
             prefs: widget.prefs,
+          );
+          await _notifyCheckFailures(
+            chapterResult: chapterRes,
+            checkedUpdates: checkedUpdates,
           );
         }(),
       );

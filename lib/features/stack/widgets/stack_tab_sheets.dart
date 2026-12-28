@@ -64,7 +64,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                                 onPressed: () {
                                   _rebuild(() {
                                     _halfPillFormat = null;
-                                    _statusFilters.clear();
+                                    _selectedShelf = null;
                                     for (final k in _triFilters.keys) {
                                       _triFilters[k] = TriFilterState.off;
                                     }
@@ -114,44 +114,6 @@ extension _StackTabSheetsX on _StackTabViewState {
                                   );
                                 },
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          Text(
-                            'Reading Status',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                              color: colors.mutedInk,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              _OptionChip(
-                                label: 'All',
-                                selected: _statusFilters.isEmpty,
-                                onTap: () {
-                                  _rebuild(_statusFilters.clear);
-                                  setModalState(() {});
-                                },
-                              ),
-                              for (final s in ReadingStatus.values)
-                                MangrinSelectChip(
-                                  label: s.label,
-                                  selected: _statusFilters.contains(s),
-                                  tone: MangrinTone.primary,
-                                  onTap: () {
-                                    _rebuild(() {
-                                      if (!_statusFilters.add(s)) {
-                                        _statusFilters.remove(s);
-                                      }
-                                    });
-                                    setModalState(() {});
-                                  },
-                                ),
                             ],
                           ),
                           const SizedBox(height: 14),
@@ -416,7 +378,7 @@ extension _StackTabSheetsX on _StackTabViewState {
               const MangrinSheetHandle(),
               const SizedBox(height: 12),
               Text(
-                'Move to Category',
+                'Add to Shelf',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
@@ -428,7 +390,7 @@ extension _StackTabSheetsX on _StackTabViewState {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 20),
                   child: Text(
-                    'No custom categories yet',
+                    'No shelves yet',
                     style: TextStyle(
                       color: colors.mutedInk,
                       fontWeight: FontWeight.w600,
@@ -485,7 +447,7 @@ extension _StackTabSheetsX on _StackTabViewState {
               const MangrinSheetHandle(),
               const SizedBox(height: 12),
               Text(
-                'Set Reading Status',
+                'Set Status',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,

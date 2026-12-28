@@ -24,7 +24,6 @@ import 'widgets/downloads_queue_sheet.dart';
 part 'widgets/stack_tab_sheets.dart';
 part 'widgets/stack_tab_chips.dart';
 
-
 /// Tri-state filter state shared across Stack library filters.
 enum TriFilterState {
   off,
@@ -38,19 +37,27 @@ enum TriFilterState {
       };
 }
 
-/// Stack tab with morphed "Stack" header, fixed secondary-color category capsule,
-/// tri-state filter / directional sort sheet, per-category display overrides,
-/// downloaded-only & incognito indicators, cover badges, pull-to-refresh,
-/// and long-press multi-select bulk actions.
+/// Stack tab organized primarily by **Status** (top capsule bar), with
+/// optional **Shelves** (`#Pile`, custom folders) as a clean secondary filter
+/// strip directly beneath, plus the half-pill Filter & Sort drawer and
+/// long-press multi-select bulk actions.
 class StackTabView extends StatefulWidget {
   const StackTabView({
     super.key,
     required this.library,
     required this.prefs,
+    this.onBrowseHome,
+    this.onBindBackHandler,
   });
 
   final LibraryRepository library;
   final AppPreferencesRepository prefs;
+  final VoidCallback? onBrowseHome;
+
+  /// Optional callback allowing a parent shell's single [PopScope] to consume
+  /// selection-mode dismissal before switching tabs, avoiding dual-PopScope
+  /// dispatch on the same route.
+  final void Function(bool Function()? handler)? onBindBackHandler;
 
   @override
   State<StackTabView> createState() => _StackTabViewState();
@@ -61,8 +68,8 @@ class _StackTabViewState extends State<StackTabView> {
   final _capsuleScrollController = ScrollController();
   late final HeaderSearchController _searchController;
 
-  final Set<ReadingStatus> _statusFilters = {};
-  String? _selectedCustomCategory;
+  ReadingStatus? _selectedStatus;
+  String? _selectedShelf;
   MediaFormat? _halfPillFormat;
   String _halfPillSort = 'Updated';
   bool _sortAscending = false;
@@ -95,7 +102,8 @@ class _StackTabViewState extends State<StackTabView> {
   ];
 
   String get _currentCategoryKey {
-    if (_selectedCustomCategory != null) return 'cat:$_selectedCustomCategory';
+    if (_selectedShelf != null) return 'shelf:$_selectedShelf';
+    if (_selectedStatus != null) return 'status:${_selectedStatus!.name}';
     return 'all';
   }
 
@@ -166,21 +174,45 @@ class _StackTabViewState extends State<StackTabView> {
     }
   }
 
+  bool _consumeBackPress() {
+    if (!_selectionMode) return false;
+    setState(() => _selectedIds.clear());
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.onBindBackHandler?.call(_consumeBackPress);
     _searchController = HeaderSearchController(
       filterOptions: [
         'All',
         ...MediaFormat.values.map((f) => f.label),
       ],
-      sortOptions: const ['Default', 'Updated', 'Last Read', 'Title', 'Rating', 'Unread'],
+      sortOptions: const [
+        'Default',
+        'Updated',
+        'Last Read',
+        'Title',
+        'Rating',
+        'Unread',
+      ],
     );
     _scrollController.addListener(_onScroll);
   }
 
   @override
+  void didUpdateWidget(covariant StackTabView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onBindBackHandler != widget.onBindBackHandler) {
+      oldWidget.onBindBackHandler?.call(null);
+      widget.onBindBackHandler?.call(_consumeBackPress);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.onBindBackHandler?.call(null);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _capsuleScrollController.dispose();
@@ -202,8 +234,6 @@ class _StackTabViewState extends State<StackTabView> {
       setState(() => _halfPillVisible = true);
     }
   }
-
-  bool get _isInsideCategory => _selectedCustomCategory != null;
 
   int get _activeTriFilterCount =>
       _triFilters.values.where((v) => v != TriFilterState.off).length;
@@ -248,11 +278,10 @@ class _StackTabViewState extends State<StackTabView> {
       if (dlOnly && e.downloadedChapterKeys.isEmpty) return false;
 
       if (!searchMode) {
-        if (_statusFilters.isNotEmpty && !_statusFilters.contains(e.status)) {
+        if (_selectedStatus != null && e.status != _selectedStatus) {
           return false;
         }
-        if (_selectedCustomCategory != null &&
-            !e.customTags.contains(_selectedCustomCategory)) {
+        if (_selectedShelf != null && !e.customTags.contains(_selectedShelf)) {
           return false;
         }
         for (final entry in _triFilters.entries) {
@@ -312,7 +341,6 @@ class _StackTabViewState extends State<StackTabView> {
     }
   }
 
-
   void _rebuild(VoidCallback fn) => setState(fn);
 
   @override
@@ -329,11 +357,13 @@ class _StackTabViewState extends State<StackTabView> {
       ]),
       builder: (context, _) {
         final searchMode = _searchController.isActive;
+        final visibleStack =
+            widget.library.entries.where((e) => !e.isHidden).toList();
         final items = _applyFiltersAndSort(
-          widget.library.entries.where((e) => !e.isHidden).toList(),
+          visibleStack,
           searchMode: searchMode,
         );
-        final categories = widget.library.allCustomTags;
+        final shelves = widget.library.allCustomTags;
         final activeSort = _effectiveSort();
         final activeAsc = _effectiveAscending();
         final activeLayout = _effectiveLayout();
@@ -341,19 +371,21 @@ class _StackTabViewState extends State<StackTabView> {
             ? widget.prefs.landscapeGridColumns
             : widget.prefs.gridColumns;
 
-        void stepCategory(int delta) {
-          final slots = <String?>[null, ...categories];
-          var currentIdx = slots.indexOf(_selectedCustomCategory);
+        const statusSlots = <ReadingStatus?>[null, ...ReadingStatus.values];
+        void stepStatus(int delta) {
+          var currentIdx = statusSlots.indexOf(_selectedStatus);
           if (currentIdx < 0) currentIdx = 0;
-          final nextIdx = (currentIdx + delta).clamp(0, slots.length - 1);
+          final nextIdx =
+              (currentIdx + delta).clamp(0, statusSlots.length - 1);
           if (nextIdx == currentIdx) return;
           setState(() {
-            _selectedCustomCategory = slots[nextIdx];
+            _selectedStatus = statusSlots[nextIdx];
           });
           if (_capsuleScrollController.hasClients) {
             final max = _capsuleScrollController.position.maxScrollExtent;
-            final ratio =
-                slots.length <= 1 ? 0.0 : nextIdx / (slots.length - 1);
+            final ratio = statusSlots.length <= 1
+                ? 0.0
+                : nextIdx / (statusSlots.length - 1);
             _capsuleScrollController.animateTo(
               (max * ratio).clamp(0.0, max),
               duration: MangrinSpecs.normalAnim,
@@ -365,8 +397,7 @@ class _StackTabViewState extends State<StackTabView> {
         final filterLabel = [
           if (widget.prefs.downloadedOnlyMode) 'Offline',
           if (widget.prefs.incognitoMode) 'Incognito',
-          if (_statusFilters.length == 1) _statusFilters.first.shortLabel,
-          if (_statusFilters.length > 1) '${_statusFilters.length} statuses',
+          if (_selectedShelf != null) '#$_selectedShelf',
           _halfPillFormat?.label ?? 'All',
           if (_activeTriFilterCount > 0) '$_activeTriFilterCount filters',
           activeAsc ? '$activeSort ↑' : activeSort,
@@ -376,6 +407,412 @@ class _StackTabViewState extends State<StackTabView> {
         final allVisibleSelected =
             items.isNotEmpty &&
             items.every((e) => _selectedIds.contains(e.id));
+
+        final content = Stack(
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragEnd: searchMode || _selectionMode
+                    ? null
+                    : (details) {
+                        final vx = details.primaryVelocity ?? 0;
+                        if (vx < -280) {
+                          stepStatus(1);
+                        } else if (vx > 280) {
+                          stepStatus(-1);
+                        }
+                      },
+                child: RefreshIndicator(
+                  color: colors.primary,
+                  onRefresh: _refreshStack,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
+                    slivers: [
+                      MangrinSliverHeader(
+                        searchController: _searchController,
+                        primaryPrefix: 'Sta',
+                        contrastSuffix: 'ck',
+                        underlineFromPrefix: 'St',
+                        wordmarkKey: const ValueKey('stack_wordmark'),
+                      ),
+                      if (!searchMode)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 8, 20, 6),
+                            child: Column(
+                              children: [
+                                // Primary layer: mandatory Reading Status capsule
+                                Container(
+                                  height: 46,
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.secondary,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: ListView(
+                                    key: const ValueKey('stack_status_bar'),
+                                    controller: _capsuleScrollController,
+                                    scrollDirection: Axis.horizontal,
+                                    physics: const BouncingScrollPhysics(),
+                                    children: [
+                                      _CategoryCapsuleChip(
+                                        label: 'All',
+                                        selected: _selectedStatus == null,
+                                        onTap: () {
+                                          if (_selectedStatus != null) {
+                                            HapticFeedback.selectionClick();
+                                          }
+                                          setState(() => _selectedStatus = null);
+                                        },
+                                      ),
+                                      for (final status in ReadingStatus.values)
+                                        _CategoryCapsuleChip(
+                                          label: status.label,
+                                          selected: _selectedStatus == status,
+                                          onTap: () {
+                                            HapticFeedback.selectionClick();
+                                            setState(() {
+                                              _selectedStatus =
+                                                  _selectedStatus == status
+                                                  ? null
+                                                  : status;
+                                            });
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                ),
+
+                                // Secondary layer: optional Shelves filter strip
+                                if (visibleStack.isNotEmpty ||
+                                    shelves.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: SizedBox(
+                                      height: 34,
+                                      child: ListView(
+                                        key: const ValueKey('stack_shelves_row'),
+                                        scrollDirection: Axis.horizontal,
+                                        physics: const BouncingScrollPhysics(),
+                                        children: [
+                                          MangrinSelectChip(
+                                            label: 'All Shelves',
+                                            selected: _selectedShelf == null,
+                                            dense: true,
+                                            onTap: () => setState(
+                                              () => _selectedShelf = null,
+                                            ),
+                                          ),
+                                          for (final shelf in shelves) ...[
+                                            const SizedBox(width: 6),
+                                            MangrinSelectChip(
+                                              label: '#$shelf',
+                                              selected: _selectedShelf == shelf,
+                                              tone: MangrinTone.secondary,
+                                              dense: true,
+                                              onTap: () {
+                                                HapticFeedback.selectionClick();
+                                                setState(() {
+                                                  _selectedShelf =
+                                                      _selectedShelf == shelf
+                                                      ? null
+                                                      : shelf;
+                                                });
+                                              },
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+
+                                // Filter & Sort half-pill
+                                ClipRect(
+                                  child: AnimatedAlign(
+                                    alignment: Alignment.topCenter,
+                                    heightFactor: _halfPillVisible ? 1.0 : 0.0,
+                                    duration: const Duration(milliseconds: 160),
+                                    curve: Curves.easeOutCubic,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Container(
+                                        height: 30,
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 290,
+                                        ),
+                                        clipBehavior: Clip.antiAlias,
+                                        decoration: BoxDecoration(
+                                          color: colors.surfaceElevated,
+                                          borderRadius:
+                                              const BorderRadius.vertical(
+                                                bottom: Radius.circular(18),
+                                              ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withValues(
+                                                alpha: 0.12,
+                                              ),
+                                              blurRadius: 10,
+                                              offset: const Offset(0, 4),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Material(
+                                          type: MaterialType.transparency,
+                                          child: InkWell(
+                                            onTap: _openHalfPillDropdown,
+                                            borderRadius:
+                                                const BorderRadius.vertical(
+                                                  bottom: Radius.circular(18),
+                                                ),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                  ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(
+                                                    Icons.tune_rounded,
+                                                    size: 13,
+                                                    color: colors.onBackground,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Flexible(
+                                                    child: AnimatedSwitcher(
+                                                      duration:
+                                                          MangrinSpecs.fastAnim,
+                                                      child: Text(
+                                                        filterLabel,
+                                                        key: ValueKey(
+                                                          filterLabel,
+                                                        ),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: colors
+                                                              .onBackground,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 3),
+                                                  Icon(
+                                                    Icons
+                                                        .keyboard_arrow_down_rounded,
+                                                    size: 15,
+                                                    color: colors.primaryInk,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (items.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                28,
+                                24,
+                                28,
+                                110,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 68,
+                                    height: 68,
+                                    decoration: BoxDecoration(
+                                      color: colors.secondaryTint,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      Icons.bookmark_add_outlined,
+                                      size: 32,
+                                      color: colors.secondaryInk,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    widget.library.entries.isEmpty
+                                        ? 'Your Stack is empty'
+                                        : 'No titles match these filters',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.onBackground,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    widget.library.entries.isEmpty
+                                        ? 'Tap Save on any title to track its status and chapters automatically. Shelves are optional.'
+                                        : 'Try switching status, shelf, or clearing active filters.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      height: 1.4,
+                                      fontWeight: FontWeight.w600,
+                                      color: colors.mutedInk,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  if (widget.library.entries.isEmpty &&
+                                      widget.onBrowseHome != null)
+                                    MangrinPillButton(
+                                      label: 'Browse Home',
+                                      icon: Icons.explore_rounded,
+                                      onPressed: widget.onBrowseHome,
+                                    )
+                                  else if (widget.library.entries.isNotEmpty &&
+                                      (_activeTriFilterCount > 0 ||
+                                          _halfPillFormat != null ||
+                                          _selectedStatus != null ||
+                                          _selectedShelf != null ||
+                                          searchMode))
+                                    TextButton(
+                                      onPressed: () {
+                                        setState(() {
+                                          _halfPillFormat = null;
+                                          _selectedStatus = null;
+                                          _selectedShelf = null;
+                                          for (final k in _triFilters.keys) {
+                                            _triFilters[k] = TriFilterState.off;
+                                          }
+                                        });
+                                        if (searchMode) {
+                                          _searchController.clearAll();
+                                        }
+                                      },
+                                      child: Text(
+                                        'Clear filters',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: colors.primaryInk,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            18,
+                            8,
+                            18,
+                            (_selectionMode ? 228 : 112) + bottomPad,
+                          ),
+                          sliver: TrackedCollectionView(
+                            entries: items,
+                            layout: activeLayout,
+                            gridColumns: cols,
+                            selectedIds: _selectedIds,
+                            showUnreadBadges: widget.prefs.showUnreadBadges,
+                            showDownloadedBadges:
+                                widget.prefs.showDownloadedBadges,
+                            showLanguageBadges: widget.prefs.showLanguageBadges,
+                            onLongPressEntry: (entry) => setState(() {
+                              if (!_selectedIds.add(entry.id)) {
+                                _selectedIds.remove(entry.id);
+                              }
+                            }),
+                            onTapEntry: (entry) {
+                              if (_selectionMode) {
+                                setState(() {
+                                  if (!_selectedIds.add(entry.id)) {
+                                    _selectedIds.remove(entry.id);
+                                  }
+                                });
+                              } else {
+                                ContentDetailScreen.open(
+                                  context,
+                                  media: entry.media,
+                                  library: widget.library,
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Multi-select frosted action toolbar floating above nav bar
+              MangrinSelectionToolbar(
+                visible: _selectionMode,
+                selectedCount: _selectedIds.length,
+                bottomOffset: bottomPad + 86,
+                allSelected: allVisibleSelected,
+                onSelectAll: () => setState(() {
+                  if (allVisibleSelected) {
+                    _selectedIds.clear();
+                  } else {
+                    _selectedIds.addAll(items.map((e) => e.id));
+                  }
+                }),
+                onInvertSelection: () => setState(() {
+                  final next = <String>{};
+                  for (final e in items) {
+                    if (!_selectedIds.contains(e.id)) next.add(e.id);
+                  }
+                  _selectedIds
+                    ..clear()
+                    ..addAll(next);
+                }),
+                onClose: () => setState(() => _selectedIds.clear()),
+                actions: [
+                  MangrinSelectionAction(
+                    icon: Icons.label_outline_rounded,
+                    label: 'Shelf',
+                    onTap: _bulkMoveCategory,
+                  ),
+                  MangrinSelectionAction(
+                    icon: Icons.flag_outlined,
+                    label: 'Status',
+                    tone: MangrinTone.secondary,
+                    onTap: _bulkSetStatus,
+                  ),
+                  MangrinSelectionAction(
+                    icon: Icons.delete_outline_rounded,
+                    label: 'Remove',
+                    tone: MangrinTone.destructive,
+                    onTap: _bulkRemove,
+                  ),
+                ],
+              ),
+            ],
+          );
+        if (widget.onBindBackHandler != null) return content;
         return PopScope(
           canPop: !_selectionMode,
           onPopInvokedWithResult: (didPop, _) {
@@ -383,329 +820,9 @@ class _StackTabViewState extends State<StackTabView> {
               setState(() => _selectedIds.clear());
             }
           },
-          child: Stack(
-          children: [
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onHorizontalDragEnd: searchMode || _selectionMode
-                  ? null
-                  : (details) {
-                      final vx = details.primaryVelocity ?? 0;
-                      if (vx < -280) {
-                        stepCategory(1);
-                      } else if (vx > 280) {
-                        stepCategory(-1);
-                      }
-                    },
-              child: RefreshIndicator(
-                color: colors.primary,
-                onRefresh: _refreshStack,
-                child: CustomScrollView(
-                  controller: _scrollController,
-                  physics: const AlwaysScrollableScrollPhysics(
-                    parent: BouncingScrollPhysics(),
-                  ),
-                  slivers: [
-                    MangrinSliverHeader(
-                      searchController: _searchController,
-                      primaryPrefix: 'Sta',
-                      contrastSuffix: 'ck',
-                      underlineFromPrefix: 'St',
-                      wordmarkKey: const ValueKey('stack_wordmark'),
-                    ),
-                    if (!searchMode)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                          child: Column(
-                            children: [
-                              Container(
-                                height: 46,
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: colors.secondary,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: ListView(
-                                  controller: _capsuleScrollController,
-                                  scrollDirection: Axis.horizontal,
-                                  physics: const BouncingScrollPhysics(),
-                                  children: [
-                                    _CategoryCapsuleChip(
-                                      label: 'All',
-                                      selected: !_isInsideCategory,
-                                      onTap: () {
-                                        if (_isInsideCategory) {
-                                          HapticFeedback.selectionClick();
-                                        }
-                                        setState(() {
-                                          _selectedCustomCategory = null;
-                                        });
-                                      },
-                                    ),
-                                    for (final cat in categories)
-                                      _CategoryCapsuleChip(
-                                        label: '#$cat',
-                                        selected:
-                                            _selectedCustomCategory == cat,
-                                        onTap: () {
-                                          HapticFeedback.selectionClick();
-                                          setState(() {
-                                            _selectedCustomCategory =
-                                                _selectedCustomCategory == cat
-                                                    ? null
-                                                    : cat;
-                                          });
-                                        },
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              ClipRect(
-                                child: AnimatedAlign(
-                                  alignment: Alignment.topCenter,
-                                  heightFactor: _halfPillVisible ? 1.0 : 0.0,
-                                  duration: const Duration(milliseconds: 160),
-                                  curve: Curves.easeOutCubic,
-                                  child: Container(
-                                    height: 30,
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 290,
-                                    ),
-                                    clipBehavior: Clip.antiAlias,
-                                    decoration: BoxDecoration(
-                                      color: colors.surfaceElevated,
-                                      borderRadius: const BorderRadius.vertical(
-                                        bottom: Radius.circular(18),
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.12),
-                                          blurRadius: 10,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Material(
-                                      type: MaterialType.transparency,
-                                      child: InkWell(
-                                        onTap: _openHalfPillDropdown,
-                                        borderRadius:
-                                            const BorderRadius.vertical(
-                                          bottom: Radius.circular(18),
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              Icon(
-                                                Icons.tune_rounded,
-                                                size: 13,
-                                                color: colors.onBackground,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Flexible(
-                                                child: AnimatedSwitcher(
-                                                  duration:
-                                                      MangrinSpecs.fastAnim,
-                                                  child: Text(
-                                                    filterLabel,
-                                                    key: ValueKey(filterLabel),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      color:
-                                                          colors.onBackground,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 3),
-                                              Icon(
-                                                Icons
-                                                    .keyboard_arrow_down_rounded,
-                                                size: 15,
-                                                color: colors.primaryInk,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (items.isEmpty)
-                      SliverFillRemaining(
-                        hasScrollBody: false,
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(24, 24, 24, 110),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.layers_outlined,
-                                  size: 44,
-                                  color: colors.mutedInk,
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  widget.library.entries.isEmpty
-                                      ? 'Your Stack is empty'
-                                      : 'No titles match these filters',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: colors.onBackground,
-                                  ),
-                                ),
-                                if (widget.library.entries.isNotEmpty &&
-                                    (_activeTriFilterCount > 0 ||
-                                        _halfPillFormat != null ||
-                                        _statusFilters.isNotEmpty ||
-                                        _selectedCustomCategory != null ||
-                                        searchMode)) ...[
-                                  const SizedBox(height: 10),
-                                  TextButton(
-                                    onPressed: () {
-                                      setState(() {
-                                        _halfPillFormat = null;
-                                        _statusFilters.clear();
-                                        _selectedCustomCategory = null;
-                                        for (final k in _triFilters.keys) {
-                                          _triFilters[k] = TriFilterState.off;
-                                        }
-                                      });
-                                      if (searchMode) {
-                                        _searchController.clearAll();
-                                      }
-                                    },
-                                    child: Text(
-                                      'Clear filters',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        color: colors.primaryInk,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      )
-                    else
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(
-                          18,
-                          8,
-                          18,
-                          (_selectionMode ? 228 : 112) + bottomPad,
-                        ),
-                        sliver: TrackedCollectionView(
-                          entries: items,
-                          layout: activeLayout,
-                          gridColumns: cols,
-                          selectedIds: _selectedIds,
-                          showUnreadBadges: widget.prefs.showUnreadBadges,
-                          showDownloadedBadges:
-                              widget.prefs.showDownloadedBadges,
-                          showLanguageBadges: widget.prefs.showLanguageBadges,
-                          onLongPressEntry: (entry) => setState(() {
-                            if (!_selectedIds.add(entry.id)) {
-                              _selectedIds.remove(entry.id);
-                            }
-                          }),
-                          onTapEntry: (entry) {
-                            if (_selectionMode) {
-                              setState(() {
-                                if (!_selectedIds.add(entry.id)) {
-                                  _selectedIds.remove(entry.id);
-                                }
-                              });
-                            } else {
-                              ContentDetailScreen.open(
-                                context,
-                                media: entry.media,
-                                library: widget.library,
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Multi-select frosted action toolbar floating above nav bar
-            MangrinSelectionToolbar(
-              visible: _selectionMode,
-              selectedCount: _selectedIds.length,
-              bottomOffset: bottomPad + 86,
-              allSelected: allVisibleSelected,
-              onSelectAll: () => setState(() {
-                if (allVisibleSelected) {
-                  _selectedIds.clear();
-                } else {
-                  _selectedIds.addAll(items.map((e) => e.id));
-                }
-              }),
-              onInvertSelection: () => setState(() {
-                final next = <String>{};
-                for (final e in items) {
-                  if (!_selectedIds.contains(e.id)) next.add(e.id);
-                }
-                _selectedIds
-                  ..clear()
-                  ..addAll(next);
-              }),
-              onClose: () => setState(() => _selectedIds.clear()),
-              actions: [
-                MangrinSelectionAction(
-                  icon: Icons.label_outline_rounded,
-                  label: 'Category',
-                  onTap: _bulkMoveCategory,
-                ),
-                MangrinSelectionAction(
-                  icon: Icons.flag_outlined,
-                  label: 'Status',
-                  tone: MangrinTone.secondary,
-                  onTap: _bulkSetStatus,
-                ),
-                MangrinSelectionAction(
-                  icon: Icons.delete_outline_rounded,
-                  label: 'Remove',
-                  tone: MangrinTone.destructive,
-                  onTap: _bulkRemove,
-                ),
-              ],
-            ),
-          ],
-        ),
+          child: content,
         );
       },
     );
   }
 }
-

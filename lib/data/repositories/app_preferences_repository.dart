@@ -51,7 +51,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   AppBackgroundMode _backgroundMode = AppBackgroundMode.staticColor;
   String _backgroundHexColor = '#98938B';
   String? _customBackgroundImagePath;
-  bool _showTrailers = true;
+  bool _showTrailers = false;
   bool _batteryOptPrompted = false;
 
   // Chapter-release notification preferences and last check summary.

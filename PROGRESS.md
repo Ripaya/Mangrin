@@ -1,6 +1,6 @@
 # PROGRESS.md — Project Plan & Status
 
-## Current Version: `0.3.9-alpha+23` • App ID: `manga.grin`
+## Current Version: `0.4.0-beta+24` • App ID: `manga.grin`
 
 ### Milestone 1: Foundation & Working Data Core (`0.0.1-alpha`)
 - [x] Define multi-file management structure (`AGENTS.md`, `IDEA.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `BRANDING.md`)
@@ -108,6 +108,13 @@
   - Redesigned `ContentTrackingSheet` (shared in Content View & Chapter View menus) to clearly separate Stack membership + title info, Local on-device tracking, and AniList tracking with toggle switch, custom list chips, and an expandable live `SaveMediaListEntry` payload inspector (exact variables from `buildSaveMediaListPayload`, remote diffs, floored decimal note, Pull remote, Copy JSON)
   - Added shared borderless matte frosted two-tier `MangrinSelectionToolbar` (`mangrin_selection_toolbar.dart`) across Stack, Chapters, and History screens plus frosted reader page long-press menu
   - Fixed `HistoryScreen` multi-select "Add to Stack" calling `ensureState` (`inStack: false`) instead of `trackMedia`, fixed `ChaptersScreen._markChaptersUnread` leaving stale `chaptersRead` when unreading highest chapter, and cleaned up stale You deep-search `Conflict Priority` entry
+
+- [x] Expanded banner refinement, Data & Security grouping, root Back navigation & beta bump (`0.4.0-beta+24`):
+  - Refined in-place expanded banner overlay (`HomeBannerCarousel`): tapping anywhere on the expanded body (image, title, pills, or synopsis) opens Content View while preserving scroll; replaced `Open Title` with `Read` and `Collapse` with live `Save in Stack` ↔ `In Stack` button (instant auto-save + spring morph)
+  - Reorganized `DataSecurityScreen` into grouped `Data`, `Security`, and `Permissions` `MangrinSectionCard` blocks with clear subtitles, icon badges, destructive tint on `Delete All Data`, and staggered `MangrinEntrance` animations
+  - Removed the lone header back button from `RankingsScreen` to match all other subscreens
+  - Added single-`PopScope` root navigation in `MangrinShell` (coordinated cleanly with `StackTabView` selection dismissal): Back from `Stack`/`You` returns to `Home`; active Home search clears first; double-back within 2s on `Home` exits via `SystemNavigator.pop()`
+  - Polished tab transition motion (`AnimatedScale` + `AnimatedSlide` using `MangrinCurves.expressive`) and generated Play Store promotional assets in `store_assets/` (excluded from APK bundle)
 
 ### Future: Milestone 3 (`0.1.0+` — Mangrin Personalization Service & Accounts)
 - [ ] Introduce custom Mangrin metadata & personalization backend adapter (`MangrinCustomSource`)

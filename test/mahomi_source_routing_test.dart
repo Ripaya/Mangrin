@@ -302,7 +302,7 @@ void main() {
 
     expect(find.byTooltip('Close menu'), findsOneWidget);
     expect(find.text('Source'), findsOneWidget);
-    expect(find.text('Tracking'), findsOneWidget);
+    expect(find.text('Tracking'), findsNothing);
     expect(find.text('Downloads'), findsOneWidget);
     expect(find.text('Extras'), findsOneWidget);
 

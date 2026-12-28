@@ -216,37 +216,6 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     contrastSuffix: 'ings',
                     underlineFromPrefix: 'Ran',
                     wordmarkKey: const ValueKey('rankings_wordmark'),
-                    trailingActions: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.14),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Material(
-                          color: colors.background.withValues(alpha: 0.94),
-                          shape: const CircleBorder(),
-                          child: InkWell(
-                            onTap: () => Navigator.of(context).maybePop(),
-                            customBorder: const CircleBorder(),
-                            child: SizedBox(
-                              width: MangrinSpecs.circleButtonSize,
-                              height: MangrinSpecs.circleButtonSize,
-                              child: Icon(
-                                Icons.arrow_back_rounded,
-                                size: 22,
-                                color: colors.onBackground,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                   if (top3.isNotEmpty)
                     SliverToBoxAdapter(

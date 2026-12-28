@@ -276,12 +276,11 @@ class _HomeTabViewState extends State<HomeTabView> {
     final now = DateTime.now();
     for (final item in newsFeed) {
       final pub = item.publishedAt;
-      if (pub != null) {
-        final age = now.difference(pub);
-        if (age > StoryBundle.newsExpiry ||
-            age < -const Duration(hours: 12)) {
-          continue;
-        }
+      if (pub == null) continue;
+      final age = now.difference(pub);
+      if (age > StoryBundle.newsExpiry ||
+          age < -const Duration(hours: 12)) {
+        continue;
       }
       for (final entry in stack) {
         if (StoryBundle.matchesNewsItem(entry.media, item)) {

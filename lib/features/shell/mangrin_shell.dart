@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
+import '../../core/utils/mangrin_snackbar.dart';
 import '../../data/models/news_item.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
@@ -25,6 +27,7 @@ import 'mangrin_shell_scope.dart';
 import 'widgets/header_search_controller.dart';
 import 'widgets/mangrin_background.dart';
 import 'widgets/mangrin_floating_nav_bar.dart';
+import 'widgets/mangrin_motion.dart';
 
 /// Root 3-tab shell (`Home`, `Stack`, `You`) keeping all tab state alive via
 /// `IndexedStack` for instant switching and effortless data handling.
@@ -55,6 +58,8 @@ class MangrinShell extends StatefulWidget {
 class _MangrinShellState extends State<MangrinShell> {
   MangrinTab _currentTab = MangrinTab.home;
   bool _navVisible = true;
+  DateTime? _lastBackPress;
+  bool Function()? _stackBackHandler;
   int _lastHandledUpdateRevision = 0;
   String? _promptedUpdateSignature;
   bool _updateSheetOpen = false;
@@ -316,13 +321,48 @@ class _MangrinShellState extends State<MangrinShell> {
     return false;
   }
 
+  void _handleRootBack() {
+    if (_currentTab == MangrinTab.stack &&
+        (_stackBackHandler?.call() ?? false)) {
+      _lastBackPress = null;
+      return;
+    }
+    if (_currentTab == MangrinTab.home && _homeSearchController.isActive) {
+      _homeSearchController.clearAll();
+      _lastBackPress = null;
+      return;
+    }
+    if (_currentTab != MangrinTab.home) {
+      setState(() {
+        _currentTab = MangrinTab.home;
+        _navVisible = true;
+      });
+      _lastBackPress = null;
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackPress != null &&
+        now.difference(_lastBackPress!) < const Duration(seconds: 2)) {
+      _lastBackPress = null;
+      unawaited(SystemNavigator.pop());
+      return;
+    }
+    _lastBackPress = now;
+    showMangrinSnackBar(context, 'Press back again to exit');
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final showNav = _navVisible && !keyboardOpen;
 
-    return MangrinShellScope(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleRootBack();
+      },
+      child: MangrinShellScope(
       onOpenHomeFilter: _openHomeWithFilter,
       prefs: widget.prefs,
       library: widget.library,
@@ -360,6 +400,14 @@ class _MangrinShellState extends State<MangrinShell> {
                           child: StackTabView(
                             library: widget.library,
                             prefs: widget.prefs,
+                            onBindBackHandler: (handler) {
+                              _stackBackHandler = handler;
+                            },
+                            onBrowseHome: () => setState(() {
+                              _currentTab = MangrinTab.home;
+                              _navVisible = true;
+                              _lastBackPress = null;
+                            }),
                           ),
                         ),
                         _SmoothTabSlot(
@@ -396,6 +444,7 @@ class _MangrinShellState extends State<MangrinShell> {
                                   setState(() {
                                     _currentTab = tab;
                                     _navVisible = true;
+                                    _lastBackPress = null;
                                   });
                                 },
                               ),
@@ -411,11 +460,12 @@ class _MangrinShellState extends State<MangrinShell> {
           );
         },
       ),
+      ),
     );
   }
 }
 
-class _SmoothTabSlot extends StatelessWidget {
+class _SmoothTabSlot extends StatefulWidget {
   const _SmoothTabSlot({
     required this.active,
     required this.child,
@@ -425,22 +475,51 @@ class _SmoothTabSlot extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_SmoothTabSlot> createState() => _SmoothTabSlotState();
+}
+
+class _SmoothTabSlotState extends State<_SmoothTabSlot> {
+  late bool _visible = widget.active;
+
+  @override
+  void didUpdateWidget(covariant _SmoothTabSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !_visible) {
+      _visible = true;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return AnimatedOpacity(
-      opacity: active ? 1.0 : 0.0,
-      duration: MangrinSpecs.fastAnim,
-      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-      child: AnimatedSlide(
-        offset: active ? Offset.zero : const Offset(0, 0.012),
-        duration: MangrinSpecs.fastAnim,
-        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-        child: AnimatedScale(
-          scale: active ? 1.0 : 0.985,
-          duration: MangrinSpecs.fastAnim,
-          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-          child: TickerMode(
-            enabled: active,
-            child: child,
+    final active = widget.active;
+    return Offstage(
+      offstage: !active && !_visible,
+      child: IgnorePointer(
+        ignoring: !active,
+        child: RepaintBoundary(
+          child: AnimatedOpacity(
+            opacity: active ? 1.0 : 0.0,
+            duration: MangrinSpecs.fastAnim,
+            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+            onEnd: () {
+              if (!widget.active && _visible && mounted) {
+                setState(() => _visible = false);
+              }
+            },
+            child: AnimatedSlide(
+              offset: active ? Offset.zero : const Offset(0, 0.012),
+              duration: MangrinSpecs.fastAnim,
+              curve: MangrinCurves.expressive,
+              child: AnimatedScale(
+                scale: active ? 1.0 : 0.986,
+                duration: MangrinSpecs.fastAnim,
+                curve: MangrinCurves.expressive,
+                child: TickerMode(
+                  enabled: active,
+                  child: widget.child,
+                ),
+              ),
+            ),
           ),
         ),
       ),

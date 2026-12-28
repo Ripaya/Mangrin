@@ -796,11 +796,25 @@ class AppUpdateService extends ChangeNotifier {
         return;
       }
 
-      // Fallback when Range manifest inspection wasn't available: compare
-      // Drive's update timestamp (+ size) against the installed APK timestamp.
-      final timestampLooksNewer = remoteMod != null &&
-          (installedTime == null ||
-              remoteMod.isAfter(installedTime.add(const Duration(minutes: 2))));
+      // Fallback when Range manifest inspection wasn't available: avoid
+      // hallucinating updates from tiny Drive upload/clock skews.
+      final cachedVersionAlreadyInstalled =
+          prefs.lastDriveApkVersionCode != null &&
+          prefs.lastDriveApkVersionCode! <= installed.versionCode &&
+          remoteSize != null &&
+          remoteSize == prefs.lastDriveApkSizeBytes;
+      final sizeDiffersFromCached =
+          remoteSize != null &&
+          prefs.lastDriveApkSizeBytes != null &&
+          remoteSize != prefs.lastDriveApkSizeBytes;
+      final timestampLooksNewer =
+          !cachedVersionAlreadyInstalled &&
+          remoteMod != null &&
+          installedTime != null &&
+          remoteMod.isAfter(installedTime.add(const Duration(hours: 1))) &&
+          (prefs.lastDriveApkSizeBytes == null ||
+              remoteSize == null ||
+              sizeDiffersFromCached);
       if (timestampLooksNewer) {
         final key =
             'drive:${remoteMod.millisecondsSinceEpoch}:${remoteSize ?? 0}';

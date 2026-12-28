@@ -105,7 +105,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _backgroundMode = AppBackgroundMode.staticColor;
     _backgroundHexColor = '#98938B';
     _customBackgroundImagePath = null;
-    _showTrailers = true;
+    _showTrailers = false;
     _batteryOptPrompted = false;
     _chapterNotificationsEnabled = true;
     _chapterNotificationStatuses = {ReadingStatus.reading.name};
@@ -336,7 +336,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     final rawBgPath = str(json['customBackgroundImagePath'])?.trim();
     _customBackgroundImagePath =
         (rawBgPath != null && rawBgPath.isNotEmpty) ? rawBgPath : null;
-    _showTrailers = boolean(json['showTrailers']) ?? true;
+    _showTrailers = boolean(json['showTrailers']) ?? false;
     _batteryOptPrompted = boolean(json['batteryOptPrompted']) ?? false;
     _chapterNotificationsEnabled =
         boolean(json['chapterNotificationsEnabled']) ?? true;
