@@ -19,3 +19,7 @@ Minimal, offline-first reading tracker and update companion for manga, manhwa, w
 ## Disclaimer
 
 Mangrin hosts no content. Metadata comes from AniList, news from MyAnimeList RSS, and reading content through user-configured Mahomi sources.
+
+## License
+
+Licensed under the [GNU Affero General Public License v3.0](LICENSE).
