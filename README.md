@@ -1,8 +1,8 @@
 # Mangrin
 
-![Mangrin](store_assets/feature_graphic.jpg)
+[![Latest release](https://img.shields.io/github/v/release/Ripaya/Mangrin?include_prereleases&label=version)](https://github.com/Ripaya/Mangrin/releases/latest)
 
-Minimal, offline-first reading tracker and update companion for manga, manhwa, webtoons, and comics. Built with Flutter for Android — `0.4.0-beta+24`.
+Minimal, offline-first reading tracker and update companion for manga, manhwa, webtoons, and comics. Built with Flutter for Android.
 
 ## Features
 
