@@ -22,6 +22,7 @@ class ExpandableMediaSection extends StatefulWidget {
     required this.layout,
     this.initialCount = 4,
     this.gridColumns = 3,
+    this.compact = false,
   });
 
   final String title;
@@ -30,6 +31,10 @@ class ExpandableMediaSection extends StatefulWidget {
   final ContentViewLayout layout;
   final int initialCount;
   final int gridColumns;
+
+  /// Shows fewer initial items (one crisp row for grids, fewer rows for list/cards)
+  /// without shrinking individual item dimensions.
+  final bool compact;
 
   @override
   State<ExpandableMediaSection> createState() => _ExpandableMediaSectionState();
@@ -94,6 +99,14 @@ class _ExpandableMediaSectionState extends State<ExpandableMediaSection>
 
   int get _effectiveInitialCount {
     final cols = widget.gridColumns.clamp(2, 4);
+    if (widget.compact) {
+      return switch (widget.layout) {
+        ContentViewLayout.cards => 2,
+        ContentViewLayout.list => 3,
+        ContentViewLayout.grid || ContentViewLayout.coverOnlyGrid => cols,
+        ContentViewLayout.compactGrid => (cols + 1).clamp(3, 5),
+      };
+    }
     return switch (widget.layout) {
       ContentViewLayout.cards => 3,
       ContentViewLayout.list => widget.initialCount.clamp(4, 6),

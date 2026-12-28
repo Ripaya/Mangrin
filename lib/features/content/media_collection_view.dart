@@ -107,6 +107,62 @@ class MediaCollectionView extends StatelessWidget {
   }
 }
 
+/// Renders a single [MediaItem] inside a horizontal carousel/strip using the
+/// exact card geometry and visual style matching [layout] from Settings.
+class HorizontalMediaCard extends StatelessWidget {
+  const HorizontalMediaCard({
+    super.key,
+    required this.item,
+    required this.layout,
+    required this.onTap,
+  });
+
+  final MediaItem item;
+  final ContentViewLayout layout;
+  final VoidCallback onTap;
+
+  static double widthFor(ContentViewLayout layout) => switch (layout) {
+        ContentViewLayout.list => 282.0,
+        ContentViewLayout.cards => 296.0,
+        ContentViewLayout.grid => 132.0,
+        ContentViewLayout.compactGrid => 104.0,
+        ContentViewLayout.coverOnlyGrid => 122.0,
+      };
+
+  static double heightFor(ContentViewLayout layout) => switch (layout) {
+        ContentViewLayout.list => 88.0,
+        ContentViewLayout.cards => 164.0,
+        ContentViewLayout.grid => 194.0,
+        ContentViewLayout.compactGrid => 152.0,
+        ContentViewLayout.coverOnlyGrid => 180.0,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final width = widthFor(layout);
+    final height = heightFor(layout);
+    return SizedBox(
+      width: width,
+      height: height,
+      child: switch (layout) {
+        ContentViewLayout.list => _MediaListRow(item: item, onTap: onTap),
+        ContentViewLayout.cards => _MediaEditorialCard(item: item, onTap: onTap),
+        ContentViewLayout.grid => _MediaGridTile(item: item, onTap: onTap),
+        ContentViewLayout.compactGrid => _MediaGridTile(
+            item: item,
+            compact: true,
+            onTap: onTap,
+          ),
+        ContentViewLayout.coverOnlyGrid => _MediaGridTile(
+            item: item,
+            coverOnly: true,
+            onTap: onTap,
+          ),
+      },
+    );
+  }
+}
+
 /// Same `List` / `Cards` / `Grid` / `Compact Grid` / `Cover Grid` renderer
 /// for tracked `Stack` entries, supporting multi-select and cover badges.
 class TrackedCollectionView extends StatelessWidget {

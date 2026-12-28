@@ -19,7 +19,7 @@ import 'package:mangrin/data/services/request_engine.dart';
 import 'package:mangrin/data/sources/anilist_source.dart';
 import 'package:mangrin/data/sources/mal_rss_source.dart';
 import 'package:mangrin/features/home/home_tab_view.dart';
-import 'package:mangrin/features/home/widgets/expandable_media_section.dart';
+import 'package:mangrin/features/home/widgets/for_you_feed_section.dart';
 import 'package:mangrin/features/home/widgets/home_banner_carousel.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -218,13 +218,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 120));
 
-    // Layout: For You sits directly below the squircle strip and replaces Best.
+    // Layout: Two-layer For You section sits directly below the squircle strip and replaces legacy Best/shelves.
     expect(find.text('For You'), findsOneWidget);
     expect(find.text('Best'), findsNothing);
+    expect(find.byKey(const ValueKey('home_pers_shelves')), findsNothing);
     final storiesBottom =
         tester.getBottomLeft(find.byKey(const ValueKey('home_stories'))).dy;
     final forYouTop =
-        tester.getTopLeft(find.byKey(const ValueKey('home_for_you'))).dy;
+        tester.getTopLeft(find.byKey(const ValueKey('home_for_you_feed'))).dy;
     final rankingsTop =
         tester.getTopLeft(find.byKey(const ValueKey('home_rankings'))).dy;
     expect(forYouTop, greaterThanOrEqualTo(storiesBottom));
@@ -239,13 +240,22 @@ void main() {
       containsAll(['Romance', 'Slice of Life']),
     );
 
-    // Verify For You prioritizes targeted + matching romance titles and omits tracked title.
-    final forYouWidget = tester.widget<ExpandableMediaSection>(
-      find.byKey(const ValueKey('home_for_you')),
+    // Verify upper layer prioritizes targeted + matching romance titles and omits tracked title.
+    final forYouWidget = tester.widget<ForYouFeedSection>(
+      find.byKey(const ValueKey('home_for_you_feed')),
     );
-    expect(forYouWidget.items.map((e) => e.id), isNot(contains('anilist:4')));
-    expect(forYouWidget.items.first.id, 'anilist:10');
-    expect(forYouWidget.items[1].id, 'anilist:3');
+    expect(
+      forYouWidget.upperItems.map((e) => e.id),
+      isNot(contains('anilist:4')),
+    );
+    expect(
+      forYouWidget.upperItems.map((e) => e.id).take(2).toSet(),
+      {'anilist:10', 'anilist:3'},
+    );
+    expect(
+      forYouWidget.lowerItems.map((e) => e.id),
+      isNot(contains('anilist:4')),
+    );
 
     // Verify banner carousel is also personalized and excludes tracked title.
     final carouselWidget = tester.widget<HomeBannerCarousel>(

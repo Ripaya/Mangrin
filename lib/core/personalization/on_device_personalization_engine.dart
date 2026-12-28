@@ -70,6 +70,7 @@ class OnDevicePersonalizationEngine extends ChangeNotifier {
   final Set<String> _sessionBingeLogged = {};
 
   int _eventSeq = 0;
+  int _tasteResetEpoch = 0;
   bool _recomputing = false;
   bool _recomputePending = false;
   bool _refreshingCandidates = false;
@@ -82,6 +83,7 @@ class OnDevicePersonalizationEngine extends ChangeNotifier {
   List<RankedFeedShelf> get rankedShelves => List.unmodifiable(_rankedShelves);
   List<String> get mutedTags => _modelState.mutedTags;
   double get explorationScale => _modelState.explorationScale;
+  int get tasteResetEpoch => _tasteResetEpoch;
   bool get isLoaded => _loaded;
   bool get isRefreshing => _refreshingCandidates;
 
@@ -666,6 +668,7 @@ class OnDevicePersonalizationEngine extends ChangeNotifier {
       rulebook: _rulebook,
       updatedAtMs: _clock().millisecondsSinceEpoch,
     );
+    _tasteResetEpoch++;
     _rankedShelves = const [];
     // Clear impression counts so fresh cold-start shelves aren't fatigued.
     _candidates = {

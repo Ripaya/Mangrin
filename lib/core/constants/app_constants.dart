@@ -57,6 +57,7 @@ class AppConstants {
   static const String persModelStateStorageKey = 'mangrin_pers_user_model_state_v1';
   static const String persRankedCacheStorageKey = 'mangrin_pers_ranked_feed_cache_v1';
   static const String persMetaStorageKey = 'mangrin_pers_meta_v1';
+  static const String forYouFeedCacheKey = 'mangrin_for_you_feed_cache_v1';
   static const String trailerCacheStorageKey = 'mangrin_trailer_cache_v2';
   static const String chapterReleaseStateStorageKey =
       'mangrin_chapter_release_state_v1';

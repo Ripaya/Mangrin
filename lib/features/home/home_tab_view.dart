@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/personalization/for_you_feed_controller.dart';
 import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
@@ -13,23 +14,25 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
+import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/personalization_service.dart';
 import '../../data/services/update_events_service.dart';
 import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
+import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 import 'widgets/expandable_media_section.dart';
+import 'widgets/for_you_feed_section.dart';
 import 'widgets/home_banner_carousel.dart';
-import 'widgets/personalized_shelves_section.dart';
 import 'widgets/rankings_strip.dart';
 import 'widgets/story_updates_strip.dart';
 import 'widgets/story_viewer_screen.dart';
 
 /// Home tab with disk-cached feeds, expandable Universal Search header,
 /// recommendation carousel, `Updates & News` squircle strip, personalized
-/// `For You` feed, `Top 10` strip, and layout-aware `Famous` and `New` lists.
+/// two-layer `For You` section, `Top 10` strip, and compact `Famous` and `New` lists.
 class HomeTabView extends StatefulWidget {
   const HomeTabView({
     super.key,
@@ -37,19 +40,23 @@ class HomeTabView extends StatefulWidget {
     required this.metadata,
     required this.newsRepository,
     this.prefs,
+    this.anilistAuth,
     this.externalSearchController,
     this.personalization,
     this.personalizationEngine,
+    this.forYouController,
     this.history,
   });
 
   final LibraryRepository library;
   final AppPreferencesRepository? prefs;
+  final AniListAuthService? anilistAuth;
   final MetadataRepository metadata;
   final NewsRepository newsRepository;
   final HeaderSearchController? externalSearchController;
   final PersonalizationService? personalization;
   final OnDevicePersonalizationEngine? personalizationEngine;
+  final ForYouFeedController? forYouController;
   final HistoryService? history;
 
   @override
@@ -68,7 +75,6 @@ class _HomeTabViewState extends State<HomeTabView> {
   List<MediaItem> _top50 = const [];
   List<MediaItem> _famous = const [];
   List<MediaItem> _personalizedPool = const [];
-  List<MediaItem> _forYou = const [];
   List<MediaItem> _newItems = const [];
   List<NewsItem> _newsFeed = const [];
   int _refreshCycle = 0;
@@ -80,6 +86,8 @@ class _HomeTabViewState extends State<HomeTabView> {
   Timer? _profileRefreshDebounce;
   Timer? _idleCandidateRefreshTimer;
   final UpdateEventsService _updateEvents = UpdateEventsService.shared;
+  late final ForYouFeedController _forYouFeed =
+      widget.forYouController ?? ForYouFeedController();
 
   PersonalizationService get _personalization =>
       widget.personalization ?? PersonalizationService.shared;
@@ -126,19 +134,10 @@ class _HomeTabViewState extends State<HomeTabView> {
       newItems: newItems,
     );
     if (candidates.isEmpty) {
-      _forYou = const [];
       if (updateCarousel) _carouselItems = const [];
       return;
     }
     final enabled = _personalizationEnabled;
-    _forYou = _personalization.selectForYou(
-      candidates: candidates,
-      library: widget.library,
-      history: _history,
-      enabled: enabled,
-      limit: 20,
-      rotationSeed: _refreshCycle,
-    );
     if (updateCarousel) {
       _carouselItems = _personalization.selectBannerItems(
         candidates: candidates,
@@ -339,8 +338,19 @@ class _HomeTabViewState extends State<HomeTabView> {
     widget.library.addListener(_onTasteInputsChanged);
     _personalization.addListener(_onTasteInputsChanged);
     _history.addListener(_onTasteInputsChanged);
+    _engine.addListener(_onEngineChanged);
     widget.prefs?.addListener(_onPrefsChanged);
     _bootstrapAndLoad();
+  }
+
+  void _onEngineChanged() {
+    if (!mounted) return;
+    _forYouFeed.syncEngineState(
+      _engine,
+      library: widget.library,
+      localSeedPool: _mergedCandidatePool(),
+      enabled: _personalizationEnabled,
+    );
   }
 
   @override
@@ -360,6 +370,12 @@ class _HomeTabViewState extends State<HomeTabView> {
       oldHist.removeListener(_onTasteInputsChanged);
       _history.addListener(_onTasteInputsChanged);
     }
+    final oldEngine =
+        oldWidget.personalizationEngine ?? OnDevicePersonalizationEngine.shared;
+    if (oldEngine != _engine) {
+      oldEngine.removeListener(_onEngineChanged);
+      _engine.addListener(_onEngineChanged);
+    }
     if (oldWidget.prefs != widget.prefs) {
       oldWidget.prefs?.removeListener(_onPrefsChanged);
       widget.prefs?.addListener(_onPrefsChanged);
@@ -376,8 +392,12 @@ class _HomeTabViewState extends State<HomeTabView> {
     widget.library.removeListener(_onTasteInputsChanged);
     _personalization.removeListener(_onTasteInputsChanged);
     _history.removeListener(_onTasteInputsChanged);
+    _engine.removeListener(_onEngineChanged);
     widget.prefs?.removeListener(_onPrefsChanged);
     _scrollController.dispose();
+    if (widget.forYouController == null) {
+      _forYouFeed.dispose();
+    }
     if (widget.externalSearchController == null) {
       _searchController.dispose();
     }
@@ -593,6 +613,7 @@ class _HomeTabViewState extends State<HomeTabView> {
       _updateEvents.load(),
       _personalization.load(),
       _engine.load(),
+      _forYouFeed.load(),
       widget.metadata.loadDiskCache(),
       widget.newsRepository.loadDiskCache(),
     ]);
@@ -662,6 +683,13 @@ class _HomeTabViewState extends State<HomeTabView> {
         );
         if (hasCachedMedia) _loading = false;
       });
+      unawaited(
+        _forYouFeed.seedIfEmpty(
+          engine: _engine,
+          library: widget.library,
+          localSeedPool: _mergedCandidatePool(),
+        ),
+      );
     }
 
     if (!mounted) return;
@@ -672,7 +700,7 @@ class _HomeTabViewState extends State<HomeTabView> {
       _carouselItems.isNotEmpty ||
       _top50.isNotEmpty ||
       _famous.isNotEmpty ||
-      _forYou.isNotEmpty ||
+      _forYouFeed.hasItems ||
       _newItems.isNotEmpty;
 
   String _formatLoadError(Object? error) {
@@ -827,8 +855,29 @@ class _HomeTabViewState extends State<HomeTabView> {
     _collectMetadataDiffs([..._famous, ..._personalizedPool, ..._newItems]);
     // Seed local candidate pool immediately and schedule cooldown-aware idle
     // discovery so startup stays 60fps and never opens eager sockets.
+    final localCandidates = _mergedCandidatePool();
+    if (localCandidates.isNotEmpty) {
+      if (forceRefresh) {
+        unawaited(
+          _forYouFeed.refresh(
+            engine: _engine,
+            library: widget.library,
+            localSeedPool: localCandidates,
+            metadata: widget.metadata,
+            fetchRemote: false,
+          ),
+        );
+      } else {
+        unawaited(
+          _forYouFeed.seedIfEmpty(
+            engine: _engine,
+            library: widget.library,
+            localSeedPool: localCandidates,
+          ),
+        );
+      }
+    }
     if (_personalizationEnabled && !(widget.prefs?.incognitoMode ?? false)) {
-      final localCandidates = _mergedCandidatePool();
       if (localCandidates.isNotEmpty) {
         unawaited(
           _engine.upsertCandidatesFromMedia(
@@ -867,6 +916,8 @@ class _HomeTabViewState extends State<HomeTabView> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
+    final anilistAuth =
+        widget.anilistAuth ?? MangrinShellScope.maybeOf(context)?.anilistAuth;
 
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -874,7 +925,9 @@ class _HomeTabViewState extends State<HomeTabView> {
         widget.library,
         _updateEvents,
         _engine,
+        _forYouFeed,
         ?widget.prefs,
+        ?anilistAuth,
       ]),
       builder: (context, _) {
         final searchMode = _searchController.isActive;
@@ -883,6 +936,10 @@ class _HomeTabViewState extends State<HomeTabView> {
         final enableNews = widget.prefs?.enableMalNews ?? true;
         final expireUpdates = widget.prefs?.autoExpireUpdates ?? true;
         final navBottomPad = 96 + MediaQuery.paddingOf(context).bottom;
+        final forYouTitle = resolveForYouSectionTitle(
+          prefs: widget.prefs,
+          anilistAuth: anilistAuth,
+        );
 
         return RefreshIndicator(
           color: colors.primary,
@@ -1024,18 +1081,55 @@ class _HomeTabViewState extends State<HomeTabView> {
                         prefs: widget.prefs,
                       ),
                     ),
-                    if (_forYou.isNotEmpty) ...[
+                    if (_forYouFeed.hasItems) ...[
                       const SizedBox(
                         key: ValueKey('home_for_you_gap'),
                         height: 22,
                       ),
-                      ExpandableMediaSection(
-                        key: const ValueKey('home_for_you'),
-                        title: 'For You',
-                        items: _forYou,
-                        library: widget.library,
+                      ForYouFeedSection(
+                        key: const ValueKey('home_for_you_feed'),
+                        title: forYouTitle,
+                        upperItems: _forYouFeed.upperItems,
+                        lowerItems: _forYouFeed.lowerItems,
                         layout: layout,
-                        gridColumns: gridColumns,
+                        library: widget.library,
+                        refreshing: _forYouFeed.isRefreshing,
+                        loadingMoreUpper: _forYouFeed.isLoadingMoreUpper,
+                        loadingMoreLower: _forYouFeed.isLoadingMoreLower,
+                        refreshSeed: _forYouFeed.refreshSeed,
+                        onRefresh: () => unawaited(
+                          _forYouFeed.refresh(
+                            engine: _engine,
+                            library: widget.library,
+                            localSeedPool: _mergedCandidatePool(),
+                            metadata: widget.metadata,
+                            fetchRemote: true,
+                          ),
+                        ),
+                        onLoadMoreUpper: () => unawaited(
+                          _forYouFeed.loadMoreUpper(
+                            engine: _engine,
+                            library: widget.library,
+                            localSeedPool: _mergedCandidatePool(),
+                            metadata: widget.metadata,
+                          ),
+                        ),
+                        onLoadMoreLower: () => unawaited(
+                          _forYouFeed.loadMoreLower(
+                            engine: _engine,
+                            library: widget.library,
+                            localSeedPool: _mergedCandidatePool(),
+                            metadata: widget.metadata,
+                          ),
+                        ),
+                        onTapItem: (item) => unawaited(
+                          _engine.recordDetailTap(
+                            item,
+                            enabled: _personalizationEnabled,
+                            incognito: widget.prefs?.incognitoMode ?? false,
+                            library: widget.library,
+                          ),
+                        ),
                       ),
                     ],
                     if (_top50.isNotEmpty) ...[
@@ -1047,25 +1141,10 @@ class _HomeTabViewState extends State<HomeTabView> {
                         prefs: widget.prefs,
                       ),
                     ],
-                    if (_personalizationEnabled &&
-                        _engine.rankedShelves.isNotEmpty) ...[
-                      const SizedBox(
-                        key: ValueKey('home_pers_shelves_gap'),
-                        height: 22,
-                      ),
-                      PersonalizedShelvesSection(
-                        key: const ValueKey('home_pers_shelves'),
-                        shelves: _engine.rankedShelves,
-                        library: widget.library,
-                        engine: _engine,
-                        enabled: _personalizationEnabled,
-                        incognito: widget.prefs?.incognitoMode ?? false,
-                      ),
-                    ],
                     if (_famous.isNotEmpty) ...[
                       const SizedBox(
                         key: ValueKey('home_famous_gap'),
-                        height: 24,
+                        height: 22,
                       ),
                       ExpandableMediaSection(
                         key: const ValueKey('home_famous'),
@@ -1074,10 +1153,11 @@ class _HomeTabViewState extends State<HomeTabView> {
                         library: widget.library,
                         layout: layout,
                         gridColumns: gridColumns,
+                        compact: true,
                       ),
                     ],
                     if (_newItems.isNotEmpty) ...[
-                      const SizedBox(key: ValueKey('home_new_gap'), height: 18),
+                      const SizedBox(key: ValueKey('home_new_gap'), height: 16),
                       ExpandableMediaSection(
                         key: const ValueKey('home_new'),
                         title: 'New',
@@ -1085,6 +1165,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                         library: widget.library,
                         layout: layout,
                         gridColumns: gridColumns,
+                        compact: true,
                       ),
                     ],
                     SizedBox(

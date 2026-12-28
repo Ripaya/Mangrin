@@ -149,13 +149,16 @@ class MetadataRepository {
 
   Future<List<MediaItem>> fetchSorted({
     required List<String> sort,
+    int page = 1,
     int perPage = 24,
     MediaFormat? formatFilter,
     bool forceRefresh = false,
   }) async {
     await loadDiskCache();
+    final safePage = page < 1 ? 1 : page;
+    final pageSuffix = safePage == 1 ? '' : ':p$safePage';
     final key =
-        'sorted:${sort.join(',')}:${formatFilter?.name ?? 'all'}:$perPage';
+        'sorted:${sort.join(',')}:${formatFilter?.name ?? 'all'}:$perPage$pageSuffix';
     if (!forceRefresh && _cache.containsKey(key)) {
       return _cache[key]!;
     }
@@ -164,12 +167,65 @@ class MetadataRepository {
         call: (source) => source.fetchSorted(
           sort: sort,
           formatFilter: formatFilter,
+          page: safePage,
           perPage: perPage,
         ),
       );
       if (items.isNotEmpty) {
         _cache[key] = items;
-        await _saveDiskCache();
+        if (safePage == 1) {
+          await _saveDiskCache();
+        }
+      }
+      return items;
+    });
+  }
+
+  /// Fetches a paginated genre-scoped discovery slice routed through the
+  /// metadata repository abstraction (AniList filtered when available, falling
+  /// back to sorted paging otherwise).
+  Future<List<MediaItem>> fetchByGenres({
+    required List<String> genres,
+    List<String> sort = const ['POPULARITY_DESC', 'SCORE_DESC'],
+    MediaFormat? formatFilter,
+    int page = 1,
+    int perPage = 24,
+    bool forceRefresh = false,
+  }) async {
+    await loadDiskCache();
+    final safePage = page < 1 ? 1 : page;
+    final cleanGenres = genres
+        .map((g) => g.trim())
+        .where((g) => g.isNotEmpty)
+        .toList(growable: false);
+    if (cleanGenres.isEmpty) {
+      return fetchSorted(
+        sort: sort,
+        page: safePage,
+        perPage: perPage,
+        formatFilter: formatFilter,
+        forceRefresh: forceRefresh,
+      );
+    }
+    final key =
+        'genrePage:${formatFilter?.name ?? 'all'}:${sort.join(',')}:${cleanGenres.join(',')}:p$safePage:$perPage';
+    if (!forceRefresh && _cache.containsKey(key)) {
+      return _cache[key]!;
+    }
+    return _dedupe(key, () async {
+      final items = await _fetchWithFallback(
+        canUse: (source) => source is AniListSource,
+        call: (source) => (source as AniListSource).searchFiltered(
+          '',
+          formatFilter: formatFilter,
+          genres: cleanGenres,
+          sort: sort,
+          page: safePage,
+          perPage: perPage,
+        ),
+      );
+      if (items.isNotEmpty) {
+        _cache[key] = items;
       }
       return items;
     });

@@ -937,3 +937,404 @@ PersonalizationComputeOutput computePersonalizationSnapshot(
     effectiveWeights: effectiveWeights,
   );
 }
+
+/// Input payload for generating the two-layer `"For <Name>"` horizontal feeds:
+/// - [upper]: favorable titles aligned with what the user reads & likes.
+/// - [lower]: neutral, untried titles testing new genres while avoiding tags
+///   the user has signaled they dislike.
+class TwoLayerRecommendationInput {
+  const TwoLayerRecommendationInput({
+    required this.rulebook,
+    required this.candidates,
+    required this.libraryRecords,
+    required this.modelState,
+    required this.nowMs,
+    this.excludedIds = const {},
+    this.excludedTitleKeys = const {},
+    this.upperLimit = 14,
+    this.lowerLimit = 14,
+    this.refreshSeed = 0,
+  });
+
+  final PersonalizationRulebook rulebook;
+  final List<CandidateItem> candidates;
+  final List<LibraryProfileRecord> libraryRecords;
+  final UserModelState modelState;
+  final int nowMs;
+  final Set<String> excludedIds;
+  final Set<String> excludedTitleKeys;
+  final int upperLimit;
+  final int lowerLimit;
+  final int refreshSeed;
+}
+
+/// Output produced by [computeTwoLayerRecommendations].
+class TwoLayerRecommendationOutput {
+  const TwoLayerRecommendationOutput({
+    required this.upper,
+    required this.lower,
+    required this.dislikedTags,
+    required this.positiveTopTags,
+  });
+
+  final List<RankedFeedItem> upper;
+  final List<RankedFeedItem> lower;
+  final Set<String> dislikedTags;
+  final List<String> positiveTopTags;
+}
+
+/// Normalizes a title into a collision-resistant deduplication key across
+/// metadata providers (e.g. `anilist:1` vs `mal:1`).
+String normalizeRecommendationTitleKey(String raw) {
+  return raw
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim();
+}
+
+/// Computes a smooth neutrality score in `[0.0, 1.0]` for the lower discovery
+/// layer given raw positive similarity [positiveCosineSim] in `[0.0, 1.0]`.
+///
+/// Peaks on untried/low-familiarity content (`0.0..0.22`) and tapers down for
+/// highly familiar picks so the lower layer genuinely explores beyond the
+/// user's usual lane without overlapping the upper layer.
+double discoveryNeutralityScore(double positiveCosineSim) {
+  final sim = positiveCosineSim.clamp(0.0, 1.0);
+  if (sim <= 0.22) {
+    return (1.0 - 0.18 * sim).clamp(0.0, 1.0);
+  }
+  return (1.0 - 0.0396 - (sim - 0.22) * 1.38).clamp(0.0, 1.0);
+}
+
+double _deterministicJitter(String titleId, int seed) {
+  if (seed == 0) return 0.0;
+  var hash = 2166136261 ^ seed;
+  for (var i = 0; i < titleId.length; i++) {
+    hash ^= titleId.codeUnitAt(i);
+    hash = (hash * 16777619) & 0x7fffffff;
+  }
+  return ((hash % 1000) / 1000.0) - 0.5;
+}
+
+/// Pure two-layer recommendation generator used by `ForYouFeedController`
+/// (and safe for `Isolate.run`).
+TwoLayerRecommendationOutput computeTwoLayerRecommendations(
+  TwoLayerRecommendationInput input,
+) {
+  final idfCache = computeDynamicIdf(
+    candidates: input.candidates,
+    libraryRecords: input.libraryRecords,
+  );
+  final docIds = <String>{
+    for (final c in input.candidates) c.titleId,
+    for (final l in input.libraryRecords) l.titleId,
+  };
+  final corpusSize = docIds.length;
+
+  final shortVec = input.modelState.shortTermTags;
+  final longVec = input.modelState.longTermTags;
+
+  // Build positive-only and disliked tag maps blending event vectors with
+  // library status/ratings so even fresh libraries steer both layers cleanly.
+  final positiveShort = <String, double>{
+    for (final e in shortVec.entries)
+      if (e.value > 0.0) e.key: e.value,
+  };
+  final positiveLong = <String, double>{
+    for (final e in longVec.entries)
+      if (e.value > 0.0) e.key: e.value,
+  };
+  final dislikedTags = <String>{
+    for (final e in shortVec.entries)
+      if (e.value < -0.20) e.key,
+    for (final e in longVec.entries)
+      if (e.value < -0.20) e.key,
+  };
+  final strongDislikedTags = <String>{
+    for (final e in shortVec.entries)
+      if (e.value <= -0.55) e.key,
+    for (final e in longVec.entries)
+      if (e.value <= -0.55) e.key,
+  };
+
+  for (final rec in input.libraryRecords) {
+    final normTags = rec.tags
+        .map(normalizePersonalizationTag)
+        .where((t) => t.isNotEmpty)
+        .toSet();
+    if (normTags.isEmpty) continue;
+    final isLowRated = rec.rating != null && rec.rating! < 5.0;
+    if (rec.positive && !isLowRated) {
+      final weight = rec.rating != null && rec.rating! >= 8.0 ? 0.9 : 0.45;
+      for (final t in normTags) {
+        final boost = weight * idfLookup(t, idfCache, corpusSize);
+        positiveLong[t] = (positiveLong[t] ?? 0.0) + boost;
+        if (!shortVec.containsKey(t) || shortVec[t]! >= 0) {
+          positiveShort[t] = (positiveShort[t] ?? 0.0) + boost * 0.45;
+        }
+      }
+    } else if (!rec.positive || isLowRated) {
+      for (final t in normTags) {
+        // Only treat a tag as disliked if the user doesn't strongly favor it elsewhere.
+        final posStrength = positiveLong[t] ?? 0.0;
+        if (posStrength < 0.8) {
+          dislikedTags.add(t);
+          if (isLowRated) strongDislikedTags.add(t);
+        }
+      }
+    }
+  }
+
+  final mutedSet = input.modelState.mutedTags
+      .map(normalizePersonalizationTag)
+      .where((t) => t.isNotEmpty)
+      .toSet();
+  dislikedTags.addAll(mutedSet);
+  strongDislikedTags.addAll(mutedSet);
+
+  // Merge positive vectors for lower-layer familiarity check.
+  final combinedPositive = <String, double>{...positiveLong};
+  for (final e in positiveShort.entries) {
+    combinedPositive[e.key] = (combinedPositive[e.key] ?? 0.0) + e.value * 0.8;
+  }
+
+  final positiveTopEntries = combinedPositive.entries
+      .where((e) => e.value > 0.0 && !mutedSet.contains(e.key))
+      .toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  final positiveTopTags = positiveTopEntries
+      .take(6)
+      .map((e) => e.key)
+      .toList(growable: false);
+
+  final historyStats = _UserHistoryStats.fromRecords(input.libraryRecords);
+  final priors = input.rulebook.coldStartDefaults.priorVector;
+  final effectiveWeights = blendPriorAndLearnedWeights(
+    defaultPriors: priors,
+    learnedWeights: input.modelState.weights,
+    totalEvents: input.modelState.totalEvents,
+    whenEventsBelow: input.rulebook.coldStartDefaults.whenEventsBelow,
+  );
+  final explorationScale = input.modelState.explorationScale.clamp(0.2, 2.0);
+  final fatigueStep = input.rulebook.decayAndLearning.impressionFatigueStep;
+  final maxFatigue = input.rulebook.decayAndLearning.maxFatigueImpressions;
+
+  final libraryIds = <String>{
+    for (final l in input.libraryRecords)
+      if (l.inStack) l.titleId,
+  };
+  final libraryTitleKeys = <String>{
+    for (final l in input.libraryRecords)
+      if (l.inStack) normalizeRecommendationTitleKey(l.title),
+  };
+
+  final seenCandidateIds = <String>{};
+  final seenCandidateTitles = <String>{};
+  final eligible = <CandidateItem>[];
+  final tagVectors = <String, Map<String, double>>{};
+
+  for (final cand in input.candidates) {
+    if (cand.dismissed) continue;
+    if (cand.titleId.isEmpty || cand.title.trim().isEmpty) continue;
+    if (libraryIds.contains(cand.titleId)) continue;
+    if (input.excludedIds.contains(cand.titleId)) continue;
+    final titleKey = normalizeRecommendationTitleKey(cand.title);
+    if (titleKey.isNotEmpty &&
+        (libraryTitleKeys.contains(titleKey) ||
+            input.excludedTitleKeys.contains(titleKey))) {
+      continue;
+    }
+    final normTags = cand.normalizedTags;
+    if (mutedSet.isNotEmpty && normTags.any(mutedSet.contains)) continue;
+    if (!seenCandidateIds.add(cand.titleId)) continue;
+    if (titleKey.isNotEmpty && !seenCandidateTitles.add(titleKey)) continue;
+
+    eligible.add(cand);
+    tagVectors[cand.titleId] =
+        buildCandidateTagVector(normTags, idfCache, corpusSize);
+  }
+
+  double dislikedRatioFor(List<String> normTags) {
+    if (normTags.isEmpty || dislikedTags.isEmpty) return 0.0;
+    var hits = 0;
+    for (final t in normTags) {
+      if (dislikedTags.contains(t)) hits++;
+    }
+    return hits / normTags.length;
+  }
+
+  bool hasStrongDislike(List<String> normTags) {
+    if (normTags.isEmpty || strongDislikedTags.isEmpty) return false;
+    return normTags.any(strongDislikedTags.contains);
+  }
+
+  RankedFeedItem toRankedItem(CandidateItem cand, double score) =>
+      RankedFeedItem(
+        titleId: cand.titleId,
+        source: cand.source,
+        title: cand.title,
+        score: score,
+        reason: '',
+        dominantFeature: '',
+        coverUrl: cand.coverUrl,
+        tags: cand.tags,
+        author: cand.author,
+        status: cand.status,
+        chapterCount: cand.chapterCount,
+        seedTitle: cand.seedTitle,
+        nostrUpvotes: cand.nostrUpvotes,
+        nostrDownvotes: cand.nostrDownvotes,
+        idMal: cand.idMal,
+        bannerUrl: cand.bannerUrl,
+        averageScore: cand.averageScore,
+        formatName: cand.formatName,
+        synopsis: cand.synopsis,
+        siteUrl: cand.siteUrl,
+      );
+
+  // ── Upper Layer: favorable picks matching what the user reads & likes ──
+  final upperScored = <ScoredMmrCandidate>[];
+  for (final cand in eligible) {
+    final normTags = cand.normalizedTags;
+    final dRatio = dislikedRatioFor(normTags);
+    if (dRatio >= 0.5 && hasStrongDislike(normTags)) continue;
+
+    final itemVec = tagVectors[cand.titleId] ?? const <String, double>{};
+    final x = buildFeatureVector(
+      candidate: cand,
+      itemTagVector: itemVec,
+      shortTermTags: positiveShort.isNotEmpty ? positiveShort : shortVec,
+      longTermTags: positiveLong.isNotEmpty ? positiveLong : longVec,
+      positiveAuthors: historyStats.positiveAuthors,
+      userMedianChapters: historyStats.medianChapters,
+      ongoingRatio: historyStats.ongoingRatio,
+      completedRatio: historyStats.completedRatio,
+      hasStatusHistory: historyStats.hasStatusHistory,
+      tagExposureCounts: input.modelState.tagExposureCounts,
+      explorationScale: explorationScale,
+      nowMs: input.nowMs,
+    );
+    final favorableX = <double>[
+      x[0] * 1.20, // long_term_sim
+      x[1] * 1.25, // short_term_sim
+      x[2] * 1.15, // co_read_edge
+      x[3] * 1.05, // nostr_ratio
+      x[4] * 1.15, // creator_match
+      x[5], // length_fit
+      x[6], // status_fit
+      x[7], // freshness
+      x[8] * 0.4, // keep upper grounded in familiar taste
+    ];
+    final qualityBoost = ((cand.averageScore ?? 7.0) / 10.0).clamp(0.0, 1.0) * 0.14;
+    final fatiguePenalty =
+        fatigueStep * math.min(maxFatigue, math.max(0, cand.impressionCount));
+    final jitter = _deterministicJitter(cand.titleId, input.refreshSeed) * 0.08;
+    final score = dotProduct(effectiveWeights, favorableX) +
+        qualityBoost -
+        (dRatio * 0.85) -
+        fatiguePenalty +
+        jitter;
+
+    upperScored.add(
+      ScoredMmrCandidate(
+        item: toRankedItem(cand, score),
+        baseScore: score,
+        tagVector: itemVec,
+      ),
+    );
+  }
+
+  final upper = input.upperLimit <= 0
+      ? const <RankedFeedItem>[]
+      : mmrRerank(
+          candidates: upperScored,
+          alpha: 0.78,
+          limit: input.upperLimit,
+        );
+
+  final upperIds = {for (final item in upper) item.titleId};
+  final upperTitleKeys = {
+    for (final item in upper) normalizeRecommendationTitleKey(item.title),
+  };
+
+  // ── Lower Layer: neutral untried picks (avoiding disliked tags & upper) ──
+  final cleanLowerScored = <ScoredMmrCandidate>[];
+  final relaxedLowerScored = <ScoredMmrCandidate>[];
+  final hasPositiveProfile = combinedPositive.isNotEmpty;
+
+  for (final cand in eligible) {
+    if (upperIds.contains(cand.titleId)) continue;
+    final titleKey = normalizeRecommendationTitleKey(cand.title);
+    if (titleKey.isNotEmpty && upperTitleKeys.contains(titleKey)) continue;
+
+    final normTags = cand.normalizedTags;
+    final dRatio = dislikedRatioFor(normTags);
+    final strongDislike = hasStrongDislike(normTags);
+    final itemVec = tagVectors[cand.titleId] ?? const <String, double>{};
+
+    final posCos = hasPositiveProfile
+        ? rawCosineSimilarity(combinedPositive, itemVec).clamp(0.0, 1.0)
+        : 0.0;
+    final neutrality = hasPositiveProfile
+        ? discoveryNeutralityScore(posCos)
+        : 0.85;
+
+    final avgExposure = normTags.isEmpty
+        ? 0.0
+        : normTags
+                .map((t) => input.modelState.tagExposureCounts[t] ?? 0)
+                .reduce((a, b) => a + b) /
+            normTags.length;
+    final novelty =
+        (1.0 / math.sqrt(1.0 + avgExposure)) * (0.6 + 0.4 * explorationScale);
+
+    final nostrRatio =
+        (cand.nostrUpvotes + 1.0) / (cand.nostrUpvotes + cand.nostrDownvotes + 2.0);
+    final avgScoreNorm = ((cand.averageScore ?? 7.0) / 10.0).clamp(0.0, 1.0);
+    final quality = (0.45 * nostrRatio) + (0.55 * avgScoreNorm);
+
+    final ageDays = math.max(
+      0.0,
+      (input.nowMs - cand.fetchedAtMs) / Duration.millisecondsPerDay,
+    );
+    final freshness = math.exp(-ageDays / 21.0);
+    final jitter =
+        _deterministicJitter(cand.titleId, input.refreshSeed + 7919) * 0.10;
+
+    final lowerScore = (0.44 * neutrality) +
+        (0.24 * novelty) +
+        (0.22 * quality) +
+        (0.10 * freshness) -
+        (1.6 * dRatio) +
+        jitter;
+
+    final entry = ScoredMmrCandidate(
+      item: toRankedItem(cand, lowerScore),
+      baseScore: lowerScore,
+      tagVector: itemVec,
+    );
+
+    if (!strongDislike && dRatio < 0.34) {
+      cleanLowerScored.add(entry);
+    } else if (!strongDislike && dRatio < 0.5) {
+      relaxedLowerScored.add(entry);
+    }
+  }
+
+  final lowerPool =
+      cleanLowerScored.isNotEmpty ? cleanLowerScored : relaxedLowerScored;
+  final lower = input.lowerLimit <= 0
+      ? const <RankedFeedItem>[]
+      : mmrRerank(
+          candidates: lowerPool,
+          alpha: 0.56,
+          limit: input.lowerLimit,
+        );
+
+  return TwoLayerRecommendationOutput(
+    upper: upper,
+    lower: lower,
+    dislikedTags: dislikedTags,
+    positiveTopTags: positiveTopTags,
+  );
+}
