@@ -91,6 +91,9 @@ class MockAniListServer {
 
   final List<Map<String, dynamic>> savePayloads = [];
   final List<Map<String, dynamic>> listPayloads = [];
+  final List<Map<String, dynamic>> deletePayloads = [];
+  int remoteListEntryId = 555;
+  bool deleteResult = true;
   int viewerRequests = 0;
 
   Future<http.Response> handle(http.Request request) async {
@@ -140,6 +143,21 @@ class MockAniListServer {
         'data': {'MediaListCollection': mediaListCollection},
       });
     }
+    if (query.contains('DeleteMediaListEntry')) {
+      deletePayloads.add(body);
+      if (saveError != null) {
+        return _json({
+          'errors': [
+            {'message': saveError},
+          ],
+        });
+      }
+      return _json({
+        'data': {
+          'DeleteMediaListEntry': {'deleted': deleteResult},
+        },
+      });
+    }
     if (query.contains('MediaList(')) {
       listPayloads.add(body);
       if (mediaListError != null) {
@@ -152,8 +170,11 @@ class MockAniListServer {
       if (listStatus != 200) {
         return http.Response('server error', listStatus);
       }
+      final payload = remoteEntry == null
+          ? null
+          : {'id': remoteListEntryId, ...remoteEntry!};
       return _json({
-        'data': {'MediaList': remoteEntry},
+        'data': {'MediaList': payload},
       });
     }
     return _json({

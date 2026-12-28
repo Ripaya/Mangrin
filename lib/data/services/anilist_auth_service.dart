@@ -936,6 +936,153 @@ class AniListAuthService extends ChangeNotifier {
     }
   }
 
+  /// Fetches the AniList `MediaList.id` for [anilistMediaId], or `null` when
+  /// the title is not present on the signed-in user's list.
+  Future<int?> fetchMediaListEntryId(int anilistMediaId) async {
+    if (!isLoggedIn) {
+      _lastError = 'Not signed in to AniList.';
+      return null;
+    }
+    if (_viewerId == null) {
+      try {
+        await fetchViewer();
+      } catch (_) {}
+      if (_viewerId == null) return null;
+    }
+    const query = '''
+      query(\$userId: Int, \$mediaId: Int) {
+        MediaList(userId: \$userId, mediaId: \$mediaId) {
+          id
+        }
+      }
+    ''';
+    final response = await _engine.executeHttp(
+      () => _client
+          .post(
+            Uri.parse(AppConstants.anilistGraphqlUrl),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'User-Agent': AppConstants.userAgent,
+              'Authorization': 'Bearer $_accessToken',
+            },
+            body: jsonEncode({
+              'query': query,
+              'variables': {'userId': _viewerId, 'mediaId': anilistMediaId},
+            }),
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
+    if (response.statusCode == 404) {
+      _lastError = null;
+      return null;
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final msg = _extractHttpError(
+        response.body,
+        response.statusCode,
+        'AniList entry lookup',
+      );
+      if (msg.toLowerCase().contains('not found')) {
+        _lastError = null;
+        return null;
+      }
+      throw Exception(msg);
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw Exception('AniList returned an invalid entry response.');
+    }
+    final error = _graphqlError(decoded);
+    if (error != null) {
+      if (error.toLowerCase().contains('not found')) {
+        _lastError = null;
+        return null;
+      }
+      throw Exception(error);
+    }
+    final data = decoded['data'];
+    final entry = data is Map ? data['MediaList'] : null;
+    if (entry is! Map) {
+      _lastError = null;
+      return null;
+    }
+    _lastError = null;
+    return (entry['id'] as num?)?.toInt();
+  }
+
+  /// Removes [anilistMediaId] from the signed-in user's AniList manga list via
+  /// `DeleteMediaListEntry`. Treats an already-absent entry as success.
+  Future<bool> deleteMediaListEntry(int anilistMediaId) async {
+    if (!isLoggedIn) {
+      _lastError = 'Not signed in to AniList.';
+      return false;
+    }
+    try {
+      final listEntryId = await fetchMediaListEntryId(anilistMediaId);
+      if (listEntryId == null) {
+        _lastError = null;
+        return true;
+      }
+      const mutation = '''
+        mutation(\$id: Int) {
+          DeleteMediaListEntry(id: \$id) {
+            deleted
+          }
+        }
+      ''';
+      final response = await _engine.executeHttp(
+        () => _client
+            .post(
+              Uri.parse(AppConstants.anilistGraphqlUrl),
+              headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'User-Agent': AppConstants.userAgent,
+                'Authorization': 'Bearer $_accessToken',
+              },
+              body: jsonEncode({
+                'query': mutation,
+                'variables': {'id': listEntryId},
+              }),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _lastError = _extractHttpError(
+          response.body,
+          response.statusCode,
+          'AniList delete',
+        );
+        return false;
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        _lastError = 'AniList returned an invalid delete response.';
+        return false;
+      }
+      final error = _graphqlError(decoded);
+      if (error != null) {
+        _lastError = error;
+        return false;
+      }
+      final data = decoded['data'];
+      final deleted =
+          data is Map &&
+          data['DeleteMediaListEntry'] is Map &&
+          (data['DeleteMediaListEntry'] as Map)['deleted'] == true;
+      if (!deleted) {
+        _lastError = 'AniList did not delete the entry.';
+        return false;
+      }
+      _lastError = null;
+      return true;
+    } catch (e) {
+      _lastError = _describeError(e);
+      return false;
+    }
+  }
+
   String _extractHttpError(String body, int statusCode, String context) {
     try {
       final decoded = jsonDecode(body);

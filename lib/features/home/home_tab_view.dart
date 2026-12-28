@@ -847,7 +847,7 @@ class _HomeTabViewState extends State<HomeTabView> {
           ),
         );
       } else {
-        _idleCandidateRefreshTimer = Timer(const Duration(seconds: 2), () {
+        _idleCandidateRefreshTimer = Timer(const Duration(seconds: 5), () {
           if (!mounted ||
               !_personalizationEnabled ||
               (widget.prefs?.incognitoMode ?? false)) {

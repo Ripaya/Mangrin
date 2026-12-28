@@ -482,35 +482,118 @@ extension _StackTabSheetsX on _StackTabViewState {
   }
 
   Future<void> _bulkRemove() async {
-    final count = _selectedIds.length;
+    final ids = Set<String>.from(_selectedIds);
+    final count = ids.length;
     if (count == 0) return;
     final colors = MangrinColors.of(context);
+    final anilistAuth = MangrinShellScope.maybeOf(context)?.anilistAuth;
+    final linkedAniListIds = (anilistAuth?.isLoggedIn == true)
+        ? ids.where((id) {
+            if (TrackingSyncService.parseAniListMediaId(id) == null) {
+              return false;
+            }
+            final entry = widget.library.entryFor(id);
+            return entry != null &&
+                (entry.anilistTrackingEnabled ||
+                    entry.trackerStates.containsKey('AniList'));
+          }).toList(growable: false)
+        : const <String>[];
+    var alsoRemoveAniList = false;
+
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Remove from Stack?'),
-        content: Text(
-          'Remove $count selected ${count == 1 ? 'title' : 'titles'} from your Stack?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('Cancel', style: TextStyle(color: colors.mutedInk)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Remove from Stack?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Remove $count selected ${count == 1 ? 'title' : 'titles'} from your Stack?',
+              ),
+              if (linkedAniListIds.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Material(
+                  color: colors.surfaceControl,
+                  borderRadius: BorderRadius.circular(14),
+                  clipBehavior: Clip.antiAlias,
+                  child: CheckboxListTile(
+                    key: const ValueKey('bulk_remove_also_anilist_checkbox'),
+                    value: alsoRemoveAniList,
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    controlAffinity: ListTileControlAffinity.trailing,
+                    secondary: const ServiceBrandIcon(
+                      brand: ServiceBrand.anilist,
+                      size: 20,
+                    ),
+                    title: Text(
+                      'Also remove ${linkedAniListIds.length} from AniList',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onChanged: (v) =>
+                        setDialogState(() => alsoRemoveAniList = v == true),
+                  ),
+                ),
+              ],
+            ],
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.primary,
-              foregroundColor: colors.onPrimary,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text('Cancel', style: TextStyle(color: colors.mutedInk)),
             ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Remove'),
-          ),
-        ],
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.primary,
+                foregroundColor: colors.onPrimary,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Remove'),
+            ),
+          ],
+        ),
       ),
     );
     if (ok != true) return;
-    await widget.library.bulkRemove(Set.from(_selectedIds));
-    if (mounted) _rebuild(() => _selectedIds.clear());
+
+    var deletedRemote = 0;
+    var failedRemote = 0;
+    if (alsoRemoveAniList && linkedAniListIds.isNotEmpty) {
+      for (final id in linkedAniListIds) {
+        final res = await TrackingSyncService.deleteFromAniList(
+          mediaId: id,
+          library: widget.library,
+          anilistAuth: anilistAuth,
+          clearLocalTrackingFlag: true,
+        );
+        if (res.synced && !res.hasError) {
+          deletedRemote++;
+        } else {
+          failedRemote++;
+        }
+      }
+    }
+
+    await widget.library.bulkRemove(ids);
+    if (!mounted) return;
+    _rebuild(() => _selectedIds.clear());
+    if (failedRemote > 0) {
+      showMangrinSnackBar(
+        context,
+        'Removed $count from Stack · $failedRemote AniList delete${failedRemote == 1 ? '' : 's'} failed',
+        isError: true,
+      );
+    } else if (deletedRemote > 0) {
+      showMangrinSnackBar(
+        context,
+        'Removed $count from Stack · $deletedRemote from AniList',
+      );
+    }
   }
 
 }

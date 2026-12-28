@@ -570,32 +570,47 @@ void main() {
     expect(find.text('Remove from Stack'), findsOneWidget);
 
     // AniList sync toggle is shown when signed in, OFF by default, and hides
-    // the manual refresh button until turned ON.
+    // both Refresh and Delete buttons until turned ON.
     expect(find.byKey(const ValueKey('anilist_resync_row')), findsOneWidget);
     expect(find.byKey(const ValueKey('anilist_sync_toggle')), findsOneWidget);
     expect(find.byKey(const ValueKey('anilist_resync_button')), findsNothing);
+    expect(find.byKey(const ValueKey('anilist_delete_button')), findsNothing);
     expect(find.text('Off'), findsOneWidget);
 
-    // Turning the toggle ON enables sync, reveals the refresh button, and syncs.
+    // Turning the toggle ON enables sync, reveals Refresh + Delete, and syncs.
     await tester.tap(find.byKey(const ValueKey('anilist_sync_toggle')));
     await tester.pumpAndSettle();
     expect(library.entryFor(media.id)?.anilistTrackingEnabled, isTrue);
     expect(find.byKey(const ValueKey('anilist_resync_button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('anilist_delete_button')), findsOneWidget);
     expect(server.savePayloads, hasLength(1));
     expect(find.text('Synced'), findsOneWidget);
 
-    // Tapping the refresh button forces another sync on demand.
+    // Tapping Refresh forces another sync on demand.
     await tester.tap(find.byKey(const ValueKey('anilist_resync_button')));
     await tester.pumpAndSettle();
     expect(server.savePayloads, hasLength(2));
     expect(find.text('Synced'), findsOneWidget);
 
-    // Turning the toggle OFF disables sync and hides the refresh button again.
+    // Tapping Delete removes the entry from AniList while keeping it in Stack.
+    server.remoteEntry = {'status': 'CURRENT', 'progress': 0};
+    await tester.tap(find.byKey(const ValueKey('anilist_delete_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove from AniList?'), findsOneWidget);
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(server.deletePayloads, hasLength(1));
+    expect(library.entryFor(media.id), isNotNull);
+    expect(library.entryFor(media.id)?.anilistTrackingEnabled, isFalse);
+    expect(library.entryFor(media.id)?.trackerStates.containsKey('AniList'), isFalse);
+    expect(find.byKey(const ValueKey('anilist_resync_button')), findsNothing);
+    expect(find.byKey(const ValueKey('anilist_delete_button')), findsNothing);
+    expect(find.text('Off'), findsOneWidget);
+
+    // Re-enable sync, then remove from Stack with "Also remove from AniList" checked.
     await tester.tap(find.byKey(const ValueKey('anilist_sync_toggle')));
     await tester.pumpAndSettle();
-    expect(library.entryFor(media.id)?.anilistTrackingEnabled, isFalse);
-    expect(find.byKey(const ValueKey('anilist_resync_button')), findsNothing);
-    expect(find.text('Off'), findsOneWidget);
+    expect(library.entryFor(media.id)?.anilistTrackingEnabled, isTrue);
 
     // Tapping a Status chip persists immediately with no Save button.
     await tester.tap(find.text('On Hold'));
@@ -607,6 +622,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(library.entryFor(media.id)?.customTags, contains('Pile'));
     expect(library.entryFor(media.id)?.status, ReadingStatus.onHold);
+
+    await tester.ensureVisible(find.text('Remove from Stack'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove from Stack'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('remove_also_anilist_checkbox')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('remove_also_anilist_checkbox')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete All'));
+    await tester.pumpAndSettle();
+    expect(server.deletePayloads, hasLength(2));
+    expect(library.entryFor(media.id), isNull);
   });
 
   testWidgets(

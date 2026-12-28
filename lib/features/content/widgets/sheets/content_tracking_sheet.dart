@@ -55,6 +55,7 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
   bool _creatingShelf = false;
   bool _detailsExpanded = false;
   bool _removing = false;
+  bool _deletingFromAniList = false;
   double? _draggingRating;
   String? _notice;
   bool _noticeIsError = false;
@@ -362,7 +363,9 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
   }
 
   Future<void> _resyncAniList() async {
-    if (!_showAniListIndicator || _mirrorState == _MirrorSyncState.syncing) {
+    if (!_showAniListIndicator ||
+        _mirrorState == _MirrorSyncState.syncing ||
+        _deletingFromAniList) {
       return;
     }
     final existing = _menu.library.entryFor(_menu.media.id);
@@ -372,40 +375,175 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
     _syncMirrorInBackground(existing);
   }
 
-  Future<void> _removeFromStack() async {
-    if (_removing) return;
-    final choice = await showDialog<String>(
+  Future<void> _deleteFromAniList() async {
+    if (!_showAniListIndicator ||
+        _deletingFromAniList ||
+        _mirrorState == _MirrorSyncState.syncing) {
+      return;
+    }
+    final colors = MangrinColors.of(context);
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Remove from Stack?'),
+        title: const Text('Remove from AniList?'),
         content: const Text(
-          'Keep saved source, language, notes, and downloads or delete everything?',
+          'This removes the title from your AniList account. Your local Stack entry stays intact.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop('cancel'),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop('delete'),
-            child: const Text('Delete All'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: TextStyle(color: colors.mutedInk)),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop('keep'),
-            child: const Text('Keep Settings'),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.primary,
+              foregroundColor: colors.onPrimary,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
           ),
         ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _deletingFromAniList = true;
+      _mirrorError = null;
+    });
+    try {
+      final res = await TrackingSyncService.deleteFromAniList(
+        mediaId: _menu.media.id,
+        library: _menu.library,
+        anilistAuth: _menu.anilistAuth,
+      );
+      if (!mounted) return;
+      if (res.synced && !res.hasError) {
+        setState(() {
+          _mirrorState = _MirrorSyncState.idle;
+          _mirrorError = null;
+        });
+        showMangrinSnackBar(context, 'Removed from AniList');
+      } else {
+        setState(() {
+          _mirrorState = _MirrorSyncState.failed;
+          _mirrorError = res.error ?? 'Could not remove from AniList.';
+        });
+        showMangrinSnackBar(
+          context,
+          res.error ?? 'Could not remove from AniList.',
+          isError: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deletingFromAniList = false);
+    }
+  }
+
+  Future<void> _removeFromStack() async {
+    if (_removing) return;
+    final state = _state;
+    final canAlsoDeleteAniList = _showAniListIndicator &&
+        (state?.anilistTrackingEnabled == true ||
+            state?.trackerStates.containsKey('AniList') == true);
+    var alsoRemoveAniList = false;
+    final colors = MangrinColors.of(context);
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Remove from Stack?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Keep saved source, language, notes, and downloads or delete everything?',
+              ),
+              if (canAlsoDeleteAniList) ...[
+                const SizedBox(height: 12),
+                Material(
+                  color: colors.surfaceControl,
+                  borderRadius: BorderRadius.circular(14),
+                  clipBehavior: Clip.antiAlias,
+                  child: CheckboxListTile(
+                    key: const ValueKey('remove_also_anilist_checkbox'),
+                    value: alsoRemoveAniList,
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    controlAffinity: ListTileControlAffinity.trailing,
+                    secondary: const ServiceBrandIcon(
+                      brand: ServiceBrand.anilist,
+                      size: 20,
+                    ),
+                    title: const Text(
+                      'Also remove from AniList',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onChanged: (v) =>
+                        setDialogState(() => alsoRemoveAniList = v == true),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('cancel'),
+              child: Text('Cancel', style: TextStyle(color: colors.mutedInk)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('delete'),
+              child: Text(
+                'Delete All',
+                style: TextStyle(color: colors.primaryInk),
+              ),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop('keep'),
+              child: const Text('Keep Settings'),
+            ),
+          ],
+        ),
       ),
     );
     if (choice == null || choice == 'cancel' || !mounted) return;
     setState(() => _removing = true);
     try {
+      String? aniListError;
+      var removedAniList = false;
+      if (alsoRemoveAniList && canAlsoDeleteAniList) {
+        final aniRes = await TrackingSyncService.deleteFromAniList(
+          mediaId: _menu.media.id,
+          library: _menu.library,
+          anilistAuth: _menu.anilistAuth,
+          clearLocalTrackingFlag: true,
+        );
+        if (aniRes.synced && !aniRes.hasError) {
+          removedAniList = true;
+        } else {
+          aniListError = aniRes.error ?? 'AniList delete failed.';
+        }
+      }
       await _menu.library.removeFromStack(
         _menu.media.id,
         keepControlState: choice == 'keep',
       );
       if (mounted) {
-        showMangrinSnackBar(context, 'Removed from Stack');
+        if (aniListError != null) {
+          showMangrinSnackBar(
+            context,
+            'Removed from Stack · AniList failed: $aniListError',
+            isError: true,
+          );
+        } else if (removedAniList) {
+          showMangrinSnackBar(context, 'Removed from Stack & AniList');
+        } else {
+          showMangrinSnackBar(context, 'Removed from Stack');
+        }
         Navigator.of(context).pop();
       }
     } finally {
@@ -812,16 +950,18 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
                 ),
               ),
 
-              // 4. AniList sync toggle (OFF by default) + conditional refresh button
-              // (visible only when signed in to AniList AND toggle is ON).
+              // 4. AniList sync card (matches Status/Shelves/Details styling,
+              // toggle OFF by default; Refresh + Delete visible only when ON).
               if (_showAniListIndicator) ...[
                 const SizedBox(height: 12),
                 _MinimalAniListSyncRow(
                   state: _mirrorState,
                   enabled: state?.anilistTrackingEnabled == true,
+                  deleting: _deletingFromAniList,
                   error: _mirrorError,
                   onToggle: (value) => unawaited(_setAniListSyncEnabled(value)),
                   onRefresh: () => unawaited(_resyncAniList()),
+                  onDelete: () => unawaited(_deleteFromAniList()),
                 ),
               ],
 
@@ -860,56 +1000,60 @@ class _MinimalAniListSyncRow extends StatelessWidget {
   const _MinimalAniListSyncRow({
     required this.state,
     required this.enabled,
+    required this.deleting,
     required this.onToggle,
     required this.onRefresh,
+    required this.onDelete,
     this.error,
   });
 
   final _MirrorSyncState state;
   final bool enabled;
+  final bool deleting;
   final String? error;
   final ValueChanged<bool> onToggle;
   final VoidCallback onRefresh;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final (subtitle, accent) = !enabled
-        ? ('Off', colors.mutedInk)
-        : switch (state) {
-            _MirrorSyncState.syncing => ('Syncing…', colors.mutedInk),
-            _MirrorSyncState.synced => ('Synced', colors.secondaryInk),
-            _MirrorSyncState.failed => (
-              error != null && error!.isNotEmpty
-                  ? 'Retry ($error)'
-                  : 'Sync failed',
-              colors.primaryInk,
-            ),
-            _MirrorSyncState.idle => ('On', colors.mutedInk),
-          };
+    final syncing = state == _MirrorSyncState.syncing;
+    final busy = syncing || deleting;
+    final (subtitle, accent) = deleting
+        ? ('Removing…', colors.mutedInk)
+        : !enabled
+            ? ('Off', colors.mutedInk)
+            : switch (state) {
+                _MirrorSyncState.syncing => ('Syncing…', colors.mutedInk),
+                _MirrorSyncState.synced => ('Synced', colors.secondaryInk),
+                _MirrorSyncState.failed => (
+                  error != null && error!.isNotEmpty
+                      ? 'Retry ($error)'
+                      : 'Sync failed',
+                  colors.primaryInk,
+                ),
+                _MirrorSyncState.idle => ('On', colors.mutedInk),
+              };
 
-    return Container(
-      key: const ValueKey('anilist_resync_row'),
-      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
-      decoration: BoxDecoration(
-        color: colors.surfaceControl,
-        borderRadius: BorderRadius.circular(14),
-      ),
+    return MangrinSectionCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(
+        key: const ValueKey('anilist_resync_row'),
         children: [
-          const ServiceBrandIcon(brand: ServiceBrand.anilist, size: 22),
-          const SizedBox(width: 10),
+          const ServiceBrandIcon(brand: ServiceBrand.anilist, size: 28),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'AniList Sync',
+                  'AniList',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w800,
                     color: colors.onBackground,
                   ),
@@ -919,7 +1063,7 @@ class _MinimalAniListSyncRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 11.2,
                     fontWeight: FontWeight.w700,
                     color: accent,
                   ),
@@ -927,35 +1071,86 @@ class _MinimalAniListSyncRow extends StatelessWidget {
               ],
             ),
           ),
-          if (enabled)
-            IconButton(
-              key: const ValueKey('anilist_resync_button'),
+          if (enabled) ...[
+            _CompactActionChipButton(
+              buttonKey: const ValueKey('anilist_resync_button'),
               tooltip: 'Sync now',
-              visualDensity: VisualDensity.compact,
-              onPressed: state == _MirrorSyncState.syncing ? null : onRefresh,
-              icon: state == _MirrorSyncState.syncing
+              busy: syncing,
+              icon: Icons.refresh_rounded,
+              iconColor: state == _MirrorSyncState.failed
+                  ? colors.primaryInk
+                  : colors.onBackground,
+              onPressed: busy ? null : onRefresh,
+            ),
+            const SizedBox(width: 6),
+            _CompactActionChipButton(
+              buttonKey: const ValueKey('anilist_delete_button'),
+              tooltip: 'Remove from AniList',
+              busy: deleting,
+              icon: Icons.delete_outline_rounded,
+              iconColor: colors.primaryInk,
+              onPressed: busy ? null : onDelete,
+            ),
+            const SizedBox(width: 6),
+          ],
+          Switch.adaptive(
+            key: const ValueKey('anilist_sync_toggle'),
+            value: enabled,
+            onChanged: busy ? null : onToggle,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompactActionChipButton extends StatelessWidget {
+  const _CompactActionChipButton({
+    required this.buttonKey,
+    required this.tooltip,
+    required this.busy,
+    required this.icon,
+    required this.iconColor,
+    required this.onPressed,
+  });
+
+  final Key buttonKey;
+  final String tooltip;
+  final bool busy;
+  final IconData icon;
+  final Color iconColor;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: colors.surfaceControl,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: buttonKey,
+          onTap: onPressed,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 34,
+            height: 34,
+            child: Center(
+              child: busy
                   ? SizedBox(
                       width: 15,
                       height: 15,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: colors.primaryInk,
+                        color: iconColor,
                       ),
                     )
-                  : Icon(
-                      Icons.refresh_rounded,
-                      size: 18,
-                      color: state == _MirrorSyncState.failed
-                          ? colors.primaryInk
-                          : colors.onBackground,
-                    ),
+                  : Icon(icon, size: 17, color: iconColor),
             ),
-          Switch.adaptive(
-            key: const ValueKey('anilist_sync_toggle'),
-            value: enabled,
-            onChanged: onToggle,
           ),
-        ],
+        ),
       ),
     );
   }

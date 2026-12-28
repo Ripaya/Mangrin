@@ -95,4 +95,27 @@ void main() {
     expect(find.byIcon(Icons.cloud_sync_outlined), findsNothing);
     expect(find.byIcon(Icons.code_rounded), findsNothing);
   });
+
+  test('every built-in official SVG path parses with finite non-empty bounds', () {
+    final paths = ServiceBrandIcon.debugSvgPaths;
+    expect(paths, isNotEmpty);
+    for (final entry in paths.entries) {
+      final parsed = ServiceBrandIcon.parseSvgPath(entry.value);
+      final bounds = parsed.getBounds();
+      expect(bounds.isEmpty, isFalse, reason: '${entry.key} bounds empty');
+      expect(bounds.left.isFinite, isTrue, reason: '${entry.key} left NaN/Inf');
+      expect(bounds.top.isFinite, isTrue, reason: '${entry.key} top NaN/Inf');
+      expect(bounds.right.isFinite, isTrue, reason: '${entry.key} right NaN/Inf');
+      expect(
+        bounds.bottom.isFinite,
+        isTrue,
+        reason: '${entry.key} bottom NaN/Inf',
+      );
+      expect(
+        parsed.computeMetrics().isNotEmpty,
+        isTrue,
+        reason: '${entry.key} has no metrics',
+      );
+    }
+  });
 }

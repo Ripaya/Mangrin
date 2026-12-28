@@ -489,6 +489,66 @@ class TrackingSyncService {
     });
   }
 
+  /// Deletes [mediaId] from the signed-in user's AniList manga list and, when
+  /// [clearLocalTrackingFlag] is `true` and deletion succeeds, clears the local
+  /// `anilistTrackingEnabled` flag and `'AniList'` tracker snapshot while
+  /// keeping the local Stack entry untouched.
+  static Future<TrackingSyncResult> deleteFromAniList({
+    required String mediaId,
+    required LibraryRepository library,
+    required AniListAuthService? anilistAuth,
+    bool clearLocalTrackingFlag = true,
+  }) {
+    return _runSerialized(mediaId, () async {
+      final anilistId = parseAniListMediaId(mediaId);
+      if (anilistAuth == null || !anilistAuth.isLoggedIn) {
+        return const TrackingSyncResult(
+          synced: false,
+          error: 'Not signed in to AniList.',
+        );
+      }
+      if (anilistId == null) {
+        return const TrackingSyncResult(
+          synced: false,
+          error: 'Title has no AniList ID.',
+        );
+      }
+      try {
+        final ok = await anilistAuth.deleteMediaListEntry(anilistId);
+        if (!ok) {
+          return TrackingSyncResult(
+            synced: false,
+            error: anilistAuth.lastError ?? 'Could not remove from AniList.',
+          );
+        }
+        if (clearLocalTrackingFlag) {
+          final existing = library.stateFor(mediaId);
+          if (existing != null) {
+            final nextTrackers = Map<String, TrackerServiceState>.from(
+              existing.trackerStates,
+            )..remove('AniList');
+            await library.upsertControlState(
+              existing.copyWith(
+                anilistTrackingEnabled: false,
+                trackerStates: nextTrackers,
+              ),
+            );
+          }
+        }
+        return const TrackingSyncResult(synced: true);
+      } catch (e) {
+        return TrackingSyncResult(
+          synced: false,
+          error: friendlyErrorMessage(
+            e,
+            fallback:
+                'Could not remove from AniList. Check your connection and try again.',
+          ),
+        );
+      }
+    });
+  }
+
   /// Removes an entry locally and keeps local state consistent.
   static Future<void> removeEntry({
     required TrackedEntry entry,
