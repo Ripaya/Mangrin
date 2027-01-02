@@ -15,6 +15,8 @@ enum PublishingStatus {
       case 'RELEASING':
         return PublishingStatus.releasing;
       case 'FINISHED':
+      case 'CANCELLED':
+      case 'DISCONTINUED':
         return PublishingStatus.finished;
       case 'HIATUS':
         return PublishingStatus.hiatus;

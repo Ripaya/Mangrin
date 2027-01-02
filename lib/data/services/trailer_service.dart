@@ -134,34 +134,15 @@ class TrailerService {
     'chapter',
   };
 
-  static const List<String> _noiseMarkers = [
-    'reaction',
-    'review',
-    'explained',
-    'recap',
-    'summary',
-    'theory',
-    'tier list',
-    'ranking',
-    'amv',
-    'edit',
-    'shorts',
-    'speedrun',
-    'unboxing',
-    'haul',
-    'podcast',
-    'fandub',
-    'comic dub',
-    'dubbed',
-    'cover',
-    'piano',
-    'guitar',
-    'karaoke',
-    'ost',
-    'soundtrack',
-    'theme song',
-    'chapter ',
-  ];
+  static final RegExp _noisePattern = RegExp(
+    r'\b(?:'
+    r'reaction|reactions|review|reviews|explained|recap|summary|theory|'
+    r'tier\s+list|ranking|amv|edit|edits|shorts|speedrun|unboxing|haul|'
+    r'podcast|fandub|comic\s+dub|dubbed|cover|piano|guitar|karaoke|'
+    r'ost|soundtrack|theme\s+song'
+    r')\b',
+    caseSensitive: false,
+  );
 
   final http.Client _client;
   SharedPreferences? _prefs;
@@ -313,7 +294,7 @@ class TrailerService {
             RegExp(r'\bpv\b').hasMatch(lower) ||
             lower.contains('promotional video');
         if (!looksLikeTrailer) continue;
-        if (_noiseMarkers.any(lower.contains)) continue;
+        if (_noisePattern.hasMatch(lower)) continue;
 
         final matchScore = _scoreTitleMatch(normTitle, targets);
         if (matchScore == null) continue;
@@ -403,9 +384,10 @@ class TrailerService {
         )
         .timeout(const Duration(seconds: 9));
     if (res.statusCode != 200) return null;
-    if (!res.body.contains('var ytInitialData = ')) return null;
+    final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+    if (!body.contains('var ytInitialData = ')) return null;
     return parseYoutubeSearchHtml(
-      res.body,
+      body,
       targetTitle,
       alternateTitles: alternates,
       formatHint: formatHint,

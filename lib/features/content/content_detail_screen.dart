@@ -20,6 +20,7 @@ import '../../data/repositories/metadata_repository.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
+import '../../data/services/source_router.dart';
 import '../../data/services/personalization_service.dart';
 import '../../data/services/stack_content_cache.dart';
 import '../../data/services/tracking_sync_service.dart';

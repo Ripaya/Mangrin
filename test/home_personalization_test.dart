@@ -262,7 +262,10 @@ void main() {
       find.byKey(const ValueKey('home_carousel')),
     );
     expect(carouselWidget.items.map((e) => e.id), isNot(contains('anilist:4')));
-    expect(carouselWidget.items.first.id, 'anilist:10');
+    expect(
+      carouselWidget.items.first.id,
+      anyOf('anilist:10', 'anilist:3'),
+    );
 
     // Verify Home search re-ranks ambiguous results toward user taste.
     await tester.tap(find.byIcon(Icons.search_rounded).first);

@@ -37,6 +37,40 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         const val EXTRA_NOTIFICATION_PAYLOAD = "mangrin_notification_payload"
+        private const val NATIVE_CRASH_FILE = "last_native_crash.txt"
+        @Volatile
+        private var crashHandlerInstalled = false
+    }
+
+    private fun installNativeCrashRecorder() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        val crashFile = File(applicationContext.filesDir, NATIVE_CRASH_FILE)
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val trace = android.util.Log.getStackTraceString(throwable)
+                crashFile.writeText(
+                    "Thread: ${thread.name}\n" +
+                        "Exception: ${throwable.javaClass.name}: ${throwable.message}\n\n" +
+                        trace,
+                )
+            } catch (_: Throwable) {
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun consumeLastNativeCrash(): String? {
+        return try {
+            val file = File(applicationContext.filesDir, NATIVE_CRASH_FILE)
+            if (!file.exists()) return null
+            val text = file.readText().trim()
+            file.delete()
+            text.ifEmpty { null }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private var volumeKeysEnabled = false
@@ -98,6 +132,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        installNativeCrashRecorder()
         super.configureFlutterEngine(flutterEngine)
         DownloadForegroundService.ensureChannels(this)
         captureNotificationPayload(intent, emitLive = false)
@@ -419,6 +454,10 @@ class MainActivity : FlutterFragmentActivity() {
                         val payload = pendingNotificationPayload
                         pendingNotificationPayload = null
                         result.success(payload)
+                    }
+
+                    "consumeLastNativeCrash" -> {
+                        result.success(consumeLastNativeCrash())
                     }
 
                     "updateDownloadNotification" -> {

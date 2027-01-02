@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 
 /// Unified adapter interface so `MahomiService` talks natively to MangaFire,
 /// MangaBall, MangaDex, and FanFox instead of forcing every source through

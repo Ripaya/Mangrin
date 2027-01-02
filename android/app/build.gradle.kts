@@ -60,10 +60,12 @@ android {
 
     buildTypes {
         release {
-            // Enable R8 code & resource shrinking now that Mangrin uses the
-            // native Dart Mahomi module rather than dynamically loaded APKs.
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Keep R8/resource shrinking disabled so dynamically loaded
+            // Mihon/Aniyomi extension APKs (DexClassLoader + reflection) never
+            // hit stripped Kotlin/kotlinx/AndroidX classes (NoSuchMethodError /
+            // NoClassDefFoundError) at runtime.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -101,4 +103,22 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Match DartotsuExtensionBridge's Aniyomi plugin runtime (`common-lib.toml`),
+// preventing parent-first DexClassLoader from resolving older
+// `kotlinx.coroutines.BuildersKt` (missing `runBlockingK$default`).
+dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+}
+
+configurations.configureEach {
+    resolutionStrategy {
+        force(
+            "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
+            "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0",
+            "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
+        )
+    }
 }

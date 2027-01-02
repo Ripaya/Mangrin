@@ -162,6 +162,8 @@ class StackContentCache extends ChangeNotifier {
   final Directory? _rootOverride;
   final Map<String, CachedStackChapters> _memory = {};
   final Map<String, Future<CachedStackChapters?>> _inFlight = {};
+  final Map<String, int> _keyGeneration = {};
+  int _clearGeneration = 0;
 
   String _fileKey(String mediaId) {
     var hash = 0x811c9dc5;
@@ -223,6 +225,8 @@ class StackContentCache extends ChangeNotifier {
   }
 
   Future<CachedStackChapters?> _loadFromDisk(String mediaId) async {
+    final startClearGen = _clearGeneration;
+    final startKeyGen = _keyGeneration[mediaId] ?? 0;
     try {
       final file = await _existingFileFor(mediaId);
       if (file == null || !await file.exists()) return null;
@@ -231,7 +235,9 @@ class StackContentCache extends ChangeNotifier {
       final parsed = CachedStackChapters.fromJson(
         jsonDecode(raw) as Map<String, dynamic>?,
       );
-      if (parsed != null) {
+      if (parsed != null &&
+          startClearGen == _clearGeneration &&
+          startKeyGen == (_keyGeneration[mediaId] ?? 0)) {
         _memory[mediaId] = parsed;
       }
       return parsed;
@@ -241,19 +247,28 @@ class StackContentCache extends ChangeNotifier {
   }
 
   Future<void> put(String mediaId, CachedStackChapters entry) async {
+    _keyGeneration[mediaId] = (_keyGeneration[mediaId] ?? 0) + 1;
     _memory[mediaId] = entry;
+    File? tmp;
     try {
       final file = await _fileFor(mediaId);
-      final tmp = File(
+      tmp = File(
         '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
       );
       await tmp.writeAsString(jsonEncode(entry.toJson()), flush: true);
       await tmp.rename(file.path);
-    } catch (_) {}
+    } catch (_) {
+      if (tmp != null) {
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {}
+      }
+    }
     notifyListeners();
   }
 
   Future<void> remove(String mediaId) async {
+    _keyGeneration[mediaId] = (_keyGeneration[mediaId] ?? 0) + 1;
     _memory.remove(mediaId);
     _inFlight.remove(mediaId);
     try {
@@ -264,6 +279,8 @@ class StackContentCache extends ChangeNotifier {
   }
 
   Future<void> clearAll() async {
+    _clearGeneration++;
+    _keyGeneration.clear();
     _memory.clear();
     _inFlight.clear();
     try {

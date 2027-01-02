@@ -63,11 +63,13 @@ class PersonalizationService extends ChangeNotifier {
   static const int _maxFatigueBuckets = 140;
   static const int _maxDismissedEntries = 200;
   static const int _maxCooldownEntries = 140;
+  static const int _maxRecentBannerEntries = 48;
 
   static const Duration _viewCooldown = Duration(hours: 6);
   static const Duration _readCooldown = Duration(minutes: 45);
   static const Duration _carouselTapCooldown = Duration(minutes: 20);
   static const Duration _impressionCooldown = Duration(hours: 8);
+  static const Duration _recentBannerExpiry = Duration(days: 14);
   static const Duration _dismissExpiry = Duration(days: 90);
   static const Duration _recentWindow = Duration(days: 14);
 
@@ -82,6 +84,7 @@ class PersonalizationService extends ChangeNotifier {
   Map<String, _DecayedBucket> _formatEvents = {};
   Map<String, _DecayedBucket> _staffEvents = {};
   Map<String, _DecayedBucket> _carouselImpressions = {};
+  Map<String, int> _recentBannerShownAt = {};
   Map<String, int> _dismissedIds = {};
   Map<String, int> _eventCooldowns = {};
   Map<String, _TitleVoteRecord> _titleVotes = {};
@@ -111,6 +114,18 @@ class PersonalizationService extends ChangeNotifier {
           _formatEvents = _decodeBuckets(decoded['formats']);
           _staffEvents = _decodeBuckets(decoded['staff']);
           _carouselImpressions = _decodeBuckets(decoded['impressions']);
+
+          final rawRecentBanners = decoded['recentBanners'];
+          if (rawRecentBanners is Map) {
+            final cutoff = nowMs - _recentBannerExpiry.inMilliseconds;
+            _recentBannerShownAt = {};
+            for (final entry in rawRecentBanners.entries) {
+              final ts = (entry.value as num?)?.toInt();
+              if (ts != null && ts >= cutoff) {
+                _recentBannerShownAt[entry.key.toString()] = ts;
+              }
+            }
+          }
 
           final rawDismissed = decoded['dismissed'];
           if (rawDismissed is Map) {
@@ -197,6 +212,7 @@ class PersonalizationService extends ChangeNotifier {
             for (final e in _carouselImpressions.entries)
               e.key: e.value.toJson(),
           },
+          'recentBanners': _recentBannerShownAt,
           'dismissed': _dismissedIds,
           'cooldowns': _eventCooldowns,
           'votes': {
@@ -224,6 +240,15 @@ class PersonalizationService extends ChangeNotifier {
       _fatigueHalfLifeDays,
       _maxFatigueBuckets,
     );
+    final bannerCutoff = nowMs - _recentBannerExpiry.inMilliseconds;
+    _recentBannerShownAt.removeWhere((_, ts) => ts < bannerCutoff);
+    if (_recentBannerShownAt.length > _maxRecentBannerEntries) {
+      final entries = _recentBannerShownAt.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      _recentBannerShownAt = {
+        for (final e in entries.take(_maxRecentBannerEntries)) e.key: e.value,
+      };
+    }
     final dismissCutoff = nowMs - _dismissExpiry.inMilliseconds;
     _dismissedIds.removeWhere((_, ts) => ts < dismissCutoff);
     if (_dismissedIds.length > _maxDismissedEntries) {
@@ -354,6 +379,7 @@ class PersonalizationService extends ChangeNotifier {
     _formatEvents.clear();
     _staffEvents.clear();
     _carouselImpressions.clear();
+    _recentBannerShownAt.clear();
     _dismissedIds.clear();
     _eventCooldowns.clear();
     _titleVotes.clear();
@@ -577,31 +603,43 @@ class PersonalizationService extends ChangeNotifier {
   }
 
   /// Records a resting impression in the Home banner carousel so repeatedly
-  /// ignored banners gradually rotate out in favor of fresh picks.
+  /// shown banners rotate out in favor of fresh picks. When [enabled] is false,
+  /// only the non-repetitive display history is updated (still skipped while
+  /// [incognito] is true).
   Future<void> recordCarouselImpression(
     MediaItem media, {
     bool enabled = true,
     bool incognito = false,
   }) async {
-    if (!enabled || incognito || media.id.isEmpty) return;
+    if (incognito || media.id.isEmpty) return;
     if (!_loaded) await load();
     final nowMs = _clock().millisecondsSinceEpoch;
-    if (!_checkAndStampCooldown(
-      'bimp:${media.id}',
-      _impressionCooldown,
-      nowMs,
-    )) {
-      return;
+    final prevShown = _recentBannerShownAt[media.id] ?? 0;
+    final shouldPersistShown =
+        nowMs - prevShown >= const Duration(minutes: 15).inMilliseconds;
+    if (shouldPersistShown) {
+      _recentBannerShownAt[media.id] = nowMs;
     }
-    _bump(
-      _carouselImpressions,
-      media.id,
-      1.0,
-      nowMs,
-      halfLifeDays: _fatigueHalfLifeDays,
-      maxAbs: 12.0,
-    );
-    await _persist();
+    var bumpedTaste = false;
+    if (enabled &&
+        _checkAndStampCooldown(
+          'bimp:${media.id}',
+          _impressionCooldown,
+          nowMs,
+        )) {
+      _bump(
+        _carouselImpressions,
+        media.id,
+        1.0,
+        nowMs,
+        halfLifeDays: _fatigueHalfLifeDays,
+        maxAbs: 12.0,
+      );
+      bumpedTaste = true;
+    }
+    if (shouldPersistShown || bumpedTaste) {
+      await _persist();
+    }
   }
 
   /// Records explicit Home search intent (selected genre/tag/format filters,
@@ -1475,8 +1513,10 @@ class PersonalizationService extends ChangeNotifier {
     );
   }
 
-  /// Selects personalized recommendations for the Home banner carousel with
-  /// impression-fatigue rotation so repeated views cycle fresh picks.
+  /// Selects best-of-season recommendations for the Home banner carousel with
+  /// hard non-repetition: unseen / not-recently-shown picks fill slots first,
+  /// followed by oldest-shown items when the fresh pool runs out. Enforces
+  /// genre, format, and creator diversity so consecutive cards stay varied.
   List<MediaItem> selectBannerItems({
     required List<MediaItem> candidates,
     required LibraryRepository library,
@@ -1484,24 +1524,166 @@ class PersonalizationService extends ChangeNotifier {
     bool enabled = true,
     int limit = 8,
     int rotationSeed = 0,
+    Set<String> seasonalIds = const {},
   }) {
-    if (!enabled) {
-      final copy = [...candidates]
-        ..shuffle(math.Random(rotationSeed == 0 ? null : rotationSeed));
-      final seen = <String>{};
-      return copy.where((e) => seen.add(e.id)).take(limit).toList(growable: false);
-    }
-    final profile = buildProfile(library: library, history: history);
+    if (candidates.isEmpty || limit <= 0) return const [];
+    final profile = enabled
+        ? buildProfile(library: library, history: history)
+        : UserTasteProfile(
+            excludedIds: {
+              for (final e in library.allRecords)
+                if (e.inStack || e.chaptersRead > 0) e.id,
+            },
+            droppedIds: {
+              for (final e in library.allRecords)
+                if (e.status == ReadingStatus.dropped) e.id,
+            },
+            dismissedIds: {
+              for (final entry in _dismissedIds.entries)
+                if (entry.value >=
+                    _clock().millisecondsSinceEpoch -
+                        _dismissExpiry.inMilliseconds)
+                  entry.key,
+            },
+          );
     final pool = _dedupeAndFilterCandidates(candidates, profile);
-    return _selectDiverse(
-      pool: pool,
-      profile: profile,
-      limit: limit,
-      forBanner: true,
-      applyFatigue: true,
-      rotationSeed: rotationSeed,
-      explorationSlots: const {6},
-    );
+    if (pool.isEmpty) return const [];
+
+    final nowMs = _clock().millisecondsSinceEpoch;
+    final cutoffMs = nowMs - _recentBannerExpiry.inMilliseconds;
+    final corpusFreq = _buildCorpusGenreFrequencies(pool);
+
+    bool isFreshBanner(MediaItem item) {
+      final shownAt = _recentBannerShownAt[item.id];
+      return shownAt == null || shownAt < cutoffMs;
+    }
+
+    double baseScore(MediaItem item) {
+      final quality = _qualityPrior(item);
+      final seasonBonus = seasonalIds.contains(item.id) ? 0.42 : 0.0;
+      final bannerBonus =
+          item.bannerUrl != null && item.bannerUrl!.isNotEmpty ? 0.12 : 0.0;
+      final jitter = rotationSeed == 0
+          ? 0.0
+          : (((item.id.hashCode ^ (rotationSeed * 0x9e3779b1)) & 0xFF) /
+                      255.0 -
+                  0.5) *
+              0.08;
+      if (!enabled || profile.isEmpty) {
+        return seasonBonus + (0.65 * quality) + bannerBonus + jitter;
+      }
+      final affinity = affinityScore(
+        item,
+        profile,
+        corpusGenreFreq: corpusFreq,
+      );
+      final bandBonus = _scoreBandAffinity(item, profile);
+      final fatigue = _fatiguePenalty(item.id, nowMs);
+      return seasonBonus +
+          (0.38 * quality) +
+          (0.62 * affinity) +
+          bandBonus +
+          bannerBonus -
+          fatigue +
+          jitter;
+    }
+
+    final freshPool = <MediaItem>[];
+    final seenPool = <MediaItem>[];
+    for (final item in pool) {
+      if (isFreshBanner(item)) {
+        freshPool.add(item);
+      } else {
+        seenPool.add(item);
+      }
+    }
+    // Sort recycled items oldest-shown first (tie-broken by quality/score) so
+    // the carousel never repeats the exact same recent items immediately.
+    seenPool.sort((a, b) {
+      final ta = _recentBannerShownAt[a.id] ?? 0;
+      final tb = _recentBannerShownAt[b.id] ?? 0;
+      final byAge = ta.compareTo(tb);
+      if (byAge != 0) return byAge;
+      return baseScore(b).compareTo(baseScore(a));
+    });
+
+    final selected = <MediaItem>[];
+    final genreCounts = <String, int>{};
+    final formatCounts = <MediaFormat, int>{};
+    final creatorCounts = <String, int>{};
+
+    void fillFrom(List<MediaItem> tier, {required bool penalizeRecency}) {
+      final remaining = List<MediaItem>.from(tier);
+      while (selected.length < limit && remaining.isNotEmpty) {
+        var bestIdx = 0;
+        var bestScore = double.negativeInfinity;
+        for (var i = 0; i < remaining.length; i++) {
+          final item = remaining[i];
+          var score = baseScore(item);
+          if (item.genres.isNotEmpty) {
+            final g = item.genres.first.trim().toLowerCase();
+            score -= math.min(0.42, 0.14 * (genreCounts[g] ?? 0));
+          }
+          score -= math.min(0.24, 0.06 * (formatCounts[item.format] ?? 0));
+          var creatorPenalty = 0.0;
+          for (final s in item.staff) {
+            final c = creatorCounts[s.name.trim().toLowerCase()] ?? 0;
+            if (c > 0) creatorPenalty = math.max(creatorPenalty, 0.28 * c);
+          }
+          score -= creatorPenalty;
+          if (penalizeRecency) {
+            final shownAt = _recentBannerShownAt[item.id] ?? 0;
+            final ageHours =
+                math.max(0.0, (nowMs - shownAt) / 3600000.0);
+            score -= math.max(0.0, 0.35 - (ageHours / 336.0) * 0.35);
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestIdx = i;
+          }
+        }
+        final chosen = remaining.removeAt(bestIdx);
+        selected.add(chosen);
+        if (chosen.genres.isNotEmpty) {
+          final g = chosen.genres.first.trim().toLowerCase();
+          genreCounts[g] = (genreCounts[g] ?? 0) + 1;
+        }
+        formatCounts[chosen.format] = (formatCounts[chosen.format] ?? 0) + 1;
+        for (final s in chosen.staff) {
+          final key = s.name.trim().toLowerCase();
+          creatorCounts[key] = (creatorCounts[key] ?? 0) + 1;
+        }
+      }
+    }
+
+    // Fill from unseen picks first (preferring current season inside the tier).
+    if (seasonalIds.isNotEmpty) {
+      final freshSeasonal =
+          freshPool.where((e) => seasonalIds.contains(e.id)).toList();
+      final freshOther =
+          freshPool.where((e) => !seasonalIds.contains(e.id)).toList();
+      fillFrom(freshSeasonal, penalizeRecency: false);
+      if (selected.length < limit) {
+        fillFrom(freshOther, penalizeRecency: false);
+      }
+      if (selected.length < limit) {
+        final seenSeasonal =
+            seenPool.where((e) => seasonalIds.contains(e.id)).toList();
+        final seenOther =
+            seenPool.where((e) => !seasonalIds.contains(e.id)).toList();
+        fillFrom(seenSeasonal, penalizeRecency: true);
+        if (selected.length < limit) {
+          fillFrom(seenOther, penalizeRecency: true);
+        }
+      }
+    } else {
+      fillFrom(freshPool, penalizeRecency: false);
+      if (selected.length < limit) {
+        fillFrom(seenPool, penalizeRecency: true);
+      }
+    }
+
+    return selected;
   }
 
   /// Re-ranks search results using personal taste (including genre-pair synergy

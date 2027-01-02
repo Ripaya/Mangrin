@@ -115,8 +115,20 @@ class MediaItem {
       secondary = native;
     }
 
-    final rawTags = (json['tags'] as List<dynamic>? ?? const [])
-        .whereType<Map<String, dynamic>>()
+    final tagMaps = (json['tags'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .where((e) =>
+            e['isAdult'] != true &&
+            e['isMediaSpoiler'] != true &&
+            e['isGeneralSpoiler'] != true)
+        .toList();
+    tagMaps.sort((a, b) {
+      final ra = (a['rank'] as num?)?.toInt() ?? 0;
+      final rb = (b['rank'] as num?)?.toInt() ?? 0;
+      return rb.compareTo(ra);
+    });
+    final rawTags = tagMaps
         .map((e) => (e['name'] as String? ?? '').trim())
         .where((e) => e.isNotEmpty)
         .toList();
@@ -153,6 +165,7 @@ class MediaItem {
     final rawScore = json['averageScore'] is num
         ? (json['averageScore'] as num).toDouble()
         : double.tryParse(json['averageScore']?.toString() ?? '');
+    final rawChapters = (json['chapters'] as num?)?.toInt();
 
     return MediaItem(
       id: 'anilist:${json['id']}',
@@ -170,7 +183,7 @@ class MediaItem {
         tags: rawTags,
       ),
       publishingStatus: PublishingStatus.fromKey(json['status']?.toString()),
-      totalChapters: (json['chapters'] as num?)?.toInt(),
+      totalChapters: (rawChapters != null && rawChapters > 0) ? rawChapters : null,
       coverUrl:
           (cover?['extraLarge'] ?? cover?['large'] ?? cover?['medium'])?.toString(),
       bannerUrl: json['bannerImage']?.toString(),
@@ -179,7 +192,7 @@ class MediaItem {
       tags: rawTags.take(12).toList(),
       staff: staff,
       externalLinks: links,
-      averageScore: rawScore != null ? rawScore / 10.0 : null,
+      averageScore: (rawScore != null && rawScore > 0) ? rawScore / 10.0 : null,
       synopsis: json['description']?.toString().trim(),
       siteUrl: json['siteUrl']?.toString(),
     );

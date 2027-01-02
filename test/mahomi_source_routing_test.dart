@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 import 'package:mangrin/core/services/notification_service.dart';
 import 'package:mangrin/core/theme/mangrin_theme.dart';
 import 'package:mangrin/data/models/chapter_release.dart';

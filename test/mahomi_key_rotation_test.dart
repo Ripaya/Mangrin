@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 import 'package:mangrin/data/models/media_format.dart';
 import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 import 'package:mangrin/data/services/mahomi_service.dart';
 
 void main() {
@@ -14,7 +14,7 @@ void main() {
     );
     final message = mahomiErrorMessage(error);
     expect(message, contains('signing keys expired or rotated'));
-    expect(message, contains('Refresh the Mahomi bundle in You → Mahomi'));
+    expect(message, contains('Refresh the Mahomi bundle in You → Sources'));
     expect(message, isNot(contains('MahomiSourceException')));
     expect(message, isNot(contains('keys_rotated')));
     expect(message, isNot(contains('HTTP 403')));

@@ -9,6 +9,7 @@ import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/chapter_download_service.dart';
 import '../../../data/services/mahomi_service.dart';
+import '../../../data/services/source_router.dart';
 import 'models/reader_settings.dart';
 import 'services/reader_chapter_cache.dart';
 
@@ -247,10 +248,10 @@ class ReaderController extends ChangeNotifier {
       try {
         final raw = pageLoader != null
             ? await pageLoader!(chapter)
-            : await MahomiService.shared.getChapterPages(
+            : await SourceRouter.getChapterPages(
                 chapter,
                 prefs: prefs,
-                sourceId: MahomiService.sourceIdFromExtension(source.id),
+                sourceId: source.id,
               );
         if (_disposed) return const <PageUrl>[];
         final fetched = raw

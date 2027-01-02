@@ -1,4 +1,4 @@
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 
 import '../../../core/utils/network_error_utils.dart';
 import '../../models/source_models.dart';
@@ -89,7 +89,7 @@ String mahomiErrorMessage(Object error) {
         return msg;
       }
       return 'Mahomi source signing keys expired or rotated. '
-          'Refresh the Mahomi bundle in You → Mahomi, or choose another source.';
+          'Refresh the Mahomi bundle in You → Sources, or choose another source.';
     }
     if (error.kind == 'network_error' ||
         error.kind == 'timeout' ||

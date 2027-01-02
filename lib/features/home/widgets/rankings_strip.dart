@@ -67,9 +67,9 @@ class RankingsStrip extends StatelessWidget {
                       rimWidth: 0.0,
                       shadows: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.14),
-                          blurRadius: 14,
-                          offset: const Offset(0, 6),
+                          color: Colors.black.withValues(alpha: 0.07),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
                         ),
                       ],
                       child: Material(
@@ -158,9 +158,9 @@ class RankingsStrip extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(20),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.14),
-                                    blurRadius: 14,
-                                    offset: const Offset(0, 6),
+                                    color: Colors.black.withValues(alpha: 0.08),
+                                    blurRadius: 9,
+                                    offset: const Offset(0, 3),
                                   ),
                                 ],
                               ),

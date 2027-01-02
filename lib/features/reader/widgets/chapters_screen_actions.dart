@@ -28,7 +28,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = widget.prefs ?? scope?.prefs;
     final state = widget.library.stateFor(widget.media.id);
-    final prevSourceId = MahomiService.sourceIdFromExtension(
+    final prevSourceId = SourceRouter.rawSourceIdFromExtension(
       state?.sourceExtensionId,
     );
     final rawSourceId = clearSource ? null : (overrideSourceId ?? prevSourceId);
@@ -69,7 +69,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
     if (mounted) _rebuild(() => _refreshing = true);
     try {
       final baseMedia = state?.media ?? widget.media;
-      final result = await MahomiService.shared.loadChaptersForMedia(
+      final result = await SourceRouter.loadChaptersForMedia(
         baseMedia,
         forcedSourceId: rawSourceId,
         strictSource: strictSource,
@@ -152,7 +152,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       await _pickLanguage(
         e.availableLanguages,
         reason: prevSourceId != null
-            ? 'No "${e.requestedLanguage.toUpperCase()}" chapters on ${MahomiService.shared.sourceDisplayName(prevSourceId)}. Switching language resets saved page position.'
+            ? 'No "${e.requestedLanguage.toUpperCase()}" chapters on ${SourceRouter.sourceDisplayName(prevSourceId)}. Switching language resets saved page position.'
             : 'Switching language resets saved page position.',
         onPicked: (picked) => _refreshChapters(
           overrideSourceId: overrideSourceId,
@@ -174,8 +174,8 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       if (mounted && prevSourceId != null && overrideSourceId == null && !clearSource) {
         final allowSwitch = await showSourceSwitchConsentDialog(
           context,
-          currentSourceName: MahomiService.shared.sourceDisplayName(prevSourceId),
-          reason: mahomiErrorMessage(e),
+          currentSourceName: SourceRouter.sourceDisplayName(prevSourceId),
+          reason: SourceRouter.errorMessage(e),
         );
         if (allowSwitch && mounted) {
           await _refreshChapters(
@@ -544,7 +544,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       _showMessage('Download removed');
     } else {
       final activeSource = _activeSource ?? widget.source;
-      final dlSourceId = MahomiService.sourceIdFromExtension(
+      final dlSourceId = SourceRouter.rawSourceIdFromExtension(
         activeSource?.id ?? entry.sourceExtensionId,
       );
       if (activeSource?.id == 'offline' && dlSourceId == null) {
@@ -618,7 +618,7 @@ extension _ChaptersScreenActionsX on _ChaptersScreenState {
       _lastSelectedKey = null;
     });
     final activeSource = _activeSource ?? widget.source;
-    final dlSourceId = MahomiService.sourceIdFromExtension(
+    final dlSourceId = SourceRouter.rawSourceIdFromExtension(
       activeSource?.id ?? entry.sourceExtensionId,
     );
     if (activeSource?.id == 'offline' && dlSourceId == null) {

@@ -87,4 +87,23 @@ void main() {
     expect(fresh.peek('anilist:3'), isNull);
     expect(await tempDir.exists(), isFalse);
   });
+
+  test('remove and clearAll prevent in-flight disk reads from repopulating memory',
+      () async {
+    final cache = StackContentCache(rootDirectoryOverride: tempDir);
+    await cache.put('anilist:4', buildEntry(title: 'Stale'));
+
+    final fresh = StackContentCache(rootDirectoryOverride: tempDir);
+    final readFuture = fresh.get('anilist:4');
+    await fresh.remove('anilist:4');
+    await readFuture;
+    expect(fresh.peek('anilist:4'), isNull);
+
+    await cache.put('anilist:5', buildEntry(title: 'Stale2'));
+    final fresh2 = StackContentCache(rootDirectoryOverride: tempDir);
+    final readFuture2 = fresh2.get('anilist:5');
+    await fresh2.clearAll();
+    await readFuture2;
+    expect(fresh2.peek('anilist:5'), isNull);
+  });
 }

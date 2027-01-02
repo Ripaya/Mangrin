@@ -26,17 +26,11 @@ enum MediaFormat {
   }) {
     if (format == 'NOVEL') return MediaFormat.novel;
     final lowerTags = tags.map((t) => t.toLowerCase()).toSet();
-    if (lowerTags.contains('webtoon') || lowerTags.contains('full color')) {
-      return countryOfOrigin == 'KR' ? MediaFormat.manhwa : MediaFormat.webtoon;
+    if (countryOfOrigin == 'KR') return MediaFormat.manhwa;
+    if (countryOfOrigin == 'CN' || countryOfOrigin == 'TW') {
+      return MediaFormat.webtoon;
     }
-    switch (countryOfOrigin) {
-      case 'KR':
-        return MediaFormat.manhwa;
-      case 'CN':
-      case 'TW':
-        return MediaFormat.webtoon;
-      default:
-        return MediaFormat.manga;
-    }
+    if (lowerTags.contains('webtoon')) return MediaFormat.webtoon;
+    return MediaFormat.manga;
   }
 }

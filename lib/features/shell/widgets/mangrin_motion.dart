@@ -64,20 +64,23 @@ class _MangrinPressScaleState extends State<MangrinPressScale> {
   }
 }
 
-/// Subtle one-shot entrance animation that fades and slides a child into place.
+/// Subtle one-shot entrance animation that fades, lifts, and gently scales a
+/// child into place with a calm editorial settle.
 class MangrinEntrance extends StatelessWidget {
   const MangrinEntrance({
     super.key,
     required this.child,
     this.delayIndex = 0,
-    this.offset = const Offset(0, 12),
+    this.offset = const Offset(0, 14),
     this.duration = MangrinSpecs.normalAnim,
+    this.initialScale = 0.985,
   });
 
   final Widget child;
   final int delayIndex;
   final Offset offset;
   final Duration duration;
+  final double initialScale;
 
   @override
   Widget build(BuildContext context) {
@@ -85,7 +88,7 @@ class MangrinEntrance extends StatelessWidget {
 
     final clampedDelay = delayIndex.clamp(0, 6);
     final totalDuration = Duration(
-      milliseconds: duration.inMilliseconds + (clampedDelay * 45),
+      milliseconds: duration.inMilliseconds + (clampedDelay * 50),
     );
 
     return TweenAnimationBuilder<double>(
@@ -93,11 +96,16 @@ class MangrinEntrance extends StatelessWidget {
       duration: totalDuration,
       curve: MangrinCurves.expressive,
       builder: (context, t, inner) {
+        final safe = t.clamp(0.0, 1.0);
+        final scale = initialScale + (1.0 - initialScale) * safe;
         return Opacity(
-          opacity: t.clamp(0.0, 1.0),
+          opacity: safe,
           child: Transform.translate(
-            offset: Offset(offset.dx * (1.0 - t), offset.dy * (1.0 - t)),
-            child: inner,
+            offset: Offset(offset.dx * (1.0 - safe), offset.dy * (1.0 - safe)),
+            child: Transform.scale(
+              scale: scale,
+              child: inner,
+            ),
           ),
         );
       },

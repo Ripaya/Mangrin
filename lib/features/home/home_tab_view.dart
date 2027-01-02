@@ -18,11 +18,13 @@ import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/personalization_service.dart';
 import '../../data/services/update_events_service.dart';
+import '../../data/sources/anilist_source.dart';
 import '../content/content_detail_screen.dart';
 import '../content/media_collection_view.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/mangrin_motion.dart';
 import 'widgets/expandable_media_section.dart';
 import 'widgets/for_you_feed_section.dart';
 import 'widgets/home_banner_carousel.dart';
@@ -72,6 +74,7 @@ class _HomeTabViewState extends State<HomeTabView> {
   String? _error;
 
   List<MediaItem> _carouselItems = const [];
+  List<MediaItem> _seasonalBest = const [];
   List<MediaItem> _top50 = const [];
   List<MediaItem> _famous = const [];
   List<MediaItem> _personalizedPool = const [];
@@ -98,6 +101,7 @@ class _HomeTabViewState extends State<HomeTabView> {
       widget.prefs?.personalizationEnabled ?? true;
 
   List<MediaItem> _mergedCandidatePool({
+    List<MediaItem>? seasonal,
     List<MediaItem>? personalized,
     List<MediaItem>? top50,
     List<MediaItem>? famous,
@@ -106,6 +110,7 @@ class _HomeTabViewState extends State<HomeTabView> {
     final seen = <String>{};
     final out = <MediaItem>[];
     for (final list in [
+      seasonal ?? _seasonalBest,
       personalized ?? _personalizedPool,
       top50 ?? _top50,
       famous ?? _famous,
@@ -122,12 +127,15 @@ class _HomeTabViewState extends State<HomeTabView> {
 
   void _recomputePersonalizedFeeds({
     bool updateCarousel = true,
+    List<MediaItem>? seasonalPool,
     List<MediaItem>? personalizedPool,
     List<MediaItem>? top50,
     List<MediaItem>? famous,
     List<MediaItem>? newItems,
   }) {
+    final activeSeasonal = seasonalPool ?? _seasonalBest;
     final candidates = _mergedCandidatePool(
+      seasonal: activeSeasonal,
       personalized: personalizedPool,
       top50: top50,
       famous: famous,
@@ -146,6 +154,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         enabled: enabled,
         limit: 8,
         rotationSeed: _carouselSeed,
+        seasonalIds: {for (final item in activeSeasonal) item.id},
       );
     }
   }
@@ -623,6 +632,7 @@ class _HomeTabViewState extends State<HomeTabView> {
       library: widget.library,
       history: _history,
     );
+    final cachedSeasonal = widget.metadata.getCachedSeasonalBest();
     final cachedTop50 = widget.metadata.getCachedSorted(
       sort: const ['TRENDING_DESC', 'SCORE_DESC'],
       perPage: 50,
@@ -660,6 +670,7 @@ class _HomeTabViewState extends State<HomeTabView> {
     final cachedNews = widget.newsRepository.cachedItems;
 
     final hasCachedMedia =
+        cachedSeasonal != null ||
         cachedTrending != null ||
         cachedTop50 != null ||
         cachedFamous != null ||
@@ -667,6 +678,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         cachedNew != null;
     if (mounted && (hasCachedMedia || cachedNews != null)) {
       setState(() {
+        if (cachedSeasonal != null) _seasonalBest = cachedSeasonal;
         if (cachedTop50 != null) _top50 = cachedTop50;
         if (cachedFamous != null) _famous = cachedFamous;
         if (cachedPersonalized != null) {
@@ -676,6 +688,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         if (cachedNews != null) _newsFeed = cachedNews;
         _recomputePersonalizedFeeds(
           updateCarousel: true,
+          seasonalPool: cachedSeasonal ?? _seasonalBest,
           personalizedPool: _personalizedPool,
           top50: cachedTrending ?? cachedTop50,
           famous: cachedFamous,
@@ -750,23 +763,31 @@ class _HomeTabViewState extends State<HomeTabView> {
             return _top50;
           },
         );
+    final seasonFuture = widget.metadata
+        .fetchSeasonalBest(perPage: 30, forceRefresh: forceRefresh)
+        .catchError((_) => _seasonalBest);
     final newsFuture = widget.newsRepository
         .fetchNews(forceRefresh: forceRefresh)
         .catchError((_) => _newsFeed);
-    final wave1 = await Future.wait([topFuture, newsFuture]);
+    final wave1 = await Future.wait([topFuture, seasonFuture, newsFuture]);
     if (!mounted || loadGen != _loadGeneration) return;
 
     final top50 = wave1[0] as List<MediaItem>;
-    final newsFeed = wave1[1] as List<NewsItem>;
+    final seasonalBest = wave1[1] as List<MediaItem>;
+    final newsFeed = wave1[2] as List<NewsItem>;
     if (forceRefresh) {
       _refreshCycle++;
       _carouselSeed++;
     }
 
     final wasNewsEmpty = _newsFeed.isEmpty;
-    final hasMedia = top50.isNotEmpty || _hasMediaContent;
+    final hasMedia =
+        top50.isNotEmpty || seasonalBest.isNotEmpty || _hasMediaContent;
     final loadError = hasMedia ? null : _formatLoadError(topError);
     setState(() {
+      if (seasonalBest.isNotEmpty) {
+        _seasonalBest = seasonalBest;
+      }
       if (top50.isNotEmpty) {
         _top50 = top50;
       }
@@ -775,13 +796,14 @@ class _HomeTabViewState extends State<HomeTabView> {
       }
       _recomputePersonalizedFeeds(
         updateCarousel: _carouselItems.isEmpty || forceRefresh,
+        seasonalPool: seasonalBest.isNotEmpty ? seasonalBest : _seasonalBest,
         top50: top50.isNotEmpty ? top50 : _top50,
       );
       _loading = false;
       _error = loadError;
     });
-    if (top50.isNotEmpty) {
-      _collectMetadataDiffs(top50);
+    if (top50.isNotEmpty || seasonalBest.isNotEmpty) {
+      _collectMetadataDiffs([...seasonalBest, ...top50]);
     }
     if (loadError != null) return;
     _dispatchMatchingNewsNotifications(
@@ -1061,24 +1083,35 @@ class _HomeTabViewState extends State<HomeTabView> {
                 SliverList(
                   delegate: SliverChildListDelegate([
                     const SizedBox(key: ValueKey('home_top_gap'), height: 10),
-                    HomeBannerCarousel(
-                      key: const ValueKey('home_carousel'),
-                      items: _carouselItems,
-                      library: widget.library,
-                      personalization: _personalization,
+                    MangrinEntrance(
+                      key: const ValueKey('home_carousel_entrance'),
+                      delayIndex: 0,
+                      offset: const Offset(0, 12),
+                      child: HomeBannerCarousel(
+                        key: const ValueKey('home_carousel'),
+                        items: _carouselItems,
+                        library: widget.library,
+                        personalization: _personalization,
+                        seasonalIds: {for (final item in _seasonalBest) item.id},
+                        seasonLabel: AniListSource.currentSeasonWindow().label,
+                      ),
                     ),
                     Padding(
                       key: const ValueKey('home_stories'),
                       padding: const EdgeInsets.only(top: 22),
-                      child: StoryUpdatesStrip(
-                        bundles: StoryBundle.buildFrom(
-                          stackEntries: widget.library.entries,
-                          newsFeed: enableNews ? _newsFeed : const [],
-                          updateEvents: _updateEvents.events,
-                          expireUpdates: expireUpdates,
+                      child: MangrinEntrance(
+                        delayIndex: 1,
+                        offset: const Offset(0, 14),
+                        child: StoryUpdatesStrip(
+                          bundles: StoryBundle.buildFrom(
+                            stackEntries: widget.library.entries,
+                            newsFeed: enableNews ? _newsFeed : const [],
+                            updateEvents: _updateEvents.events,
+                            expireUpdates: expireUpdates,
+                          ),
+                          hasStackContent: widget.library.entries.isNotEmpty,
+                          prefs: widget.prefs,
                         ),
-                        hasStackContent: widget.library.entries.isNotEmpty,
-                        prefs: widget.prefs,
                       ),
                     ),
                     if (_forYouFeed.hasItems) ...[
@@ -1086,8 +1119,11 @@ class _HomeTabViewState extends State<HomeTabView> {
                         key: ValueKey('home_for_you_gap'),
                         height: 22,
                       ),
-                      ForYouFeedSection(
-                        key: const ValueKey('home_for_you_feed'),
+                      MangrinEntrance(
+                        delayIndex: 2,
+                        offset: const Offset(0, 14),
+                        child: ForYouFeedSection(
+                          key: const ValueKey('home_for_you_feed'),
                         title: forYouTitle,
                         upperItems: _forYouFeed.upperItems,
                         lowerItems: _forYouFeed.lowerItems,
@@ -1131,14 +1167,19 @@ class _HomeTabViewState extends State<HomeTabView> {
                           ),
                         ),
                       ),
+                      ),
                     ],
                     if (_top50.isNotEmpty) ...[
                       const SizedBox(key: ValueKey('home_rank_gap'), height: 22),
-                      RankingsStrip(
-                        key: const ValueKey('home_rankings'),
-                        top50: _top50,
-                        library: widget.library,
-                        prefs: widget.prefs,
+                      MangrinEntrance(
+                        delayIndex: 3,
+                        offset: const Offset(0, 14),
+                        child: RankingsStrip(
+                          key: const ValueKey('home_rankings'),
+                          top50: _top50,
+                          library: widget.library,
+                          prefs: widget.prefs,
+                        ),
                       ),
                     ],
                     if (_famous.isNotEmpty) ...[
@@ -1146,26 +1187,34 @@ class _HomeTabViewState extends State<HomeTabView> {
                         key: ValueKey('home_famous_gap'),
                         height: 22,
                       ),
-                      ExpandableMediaSection(
-                        key: const ValueKey('home_famous'),
-                        title: 'Famous',
-                        items: _famous,
-                        library: widget.library,
-                        layout: layout,
-                        gridColumns: gridColumns,
-                        compact: true,
+                      MangrinEntrance(
+                        delayIndex: 4,
+                        offset: const Offset(0, 14),
+                        child: ExpandableMediaSection(
+                          key: const ValueKey('home_famous'),
+                          title: 'Famous',
+                          items: _famous,
+                          library: widget.library,
+                          layout: layout,
+                          gridColumns: gridColumns,
+                          compact: true,
+                        ),
                       ),
                     ],
                     if (_newItems.isNotEmpty) ...[
                       const SizedBox(key: ValueKey('home_new_gap'), height: 16),
-                      ExpandableMediaSection(
-                        key: const ValueKey('home_new'),
-                        title: 'New',
-                        items: _newItems,
-                        library: widget.library,
-                        layout: layout,
-                        gridColumns: gridColumns,
-                        compact: true,
+                      MangrinEntrance(
+                        delayIndex: 5,
+                        offset: const Offset(0, 14),
+                        child: ExpandableMediaSection(
+                          key: const ValueKey('home_new'),
+                          title: 'New',
+                          items: _newItems,
+                          library: widget.library,
+                          layout: layout,
+                          gridColumns: gridColumns,
+                          compact: true,
+                        ),
                       ),
                     ],
                     SizedBox(

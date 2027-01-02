@@ -84,7 +84,7 @@ class _MangrinRouteTransitionState extends State<_MangrinRouteTransition> {
   Widget build(BuildContext context) {
     return SlideTransition(
       position: _exit.drive(
-        Tween<Offset>(begin: Offset.zero, end: const Offset(0, -0.018)),
+        Tween<Offset>(begin: Offset.zero, end: const Offset(-0.025, -0.012)),
       ),
       child: ScaleTransition(
         scale: _exit.drive(Tween<double>(begin: 1.0, end: 0.968)),
@@ -92,7 +92,7 @@ class _MangrinRouteTransitionState extends State<_MangrinRouteTransition> {
           opacity: _enter,
           child: SlideTransition(
             position: _enter.drive(
-              Tween<Offset>(begin: const Offset(0, 0.036), end: Offset.zero),
+              Tween<Offset>(begin: const Offset(0.032, 0.018), end: Offset.zero),
             ),
             child: ScaleTransition(
               scale: _enter.drive(Tween<double>(begin: 0.982, end: 1.0)),

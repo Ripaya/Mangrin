@@ -45,7 +45,8 @@ class AppPreferencesRepository extends ChangeNotifier {
   String _readerDefaultFit = 'fitWidth';
   bool _readerKeepScreenOn = true;
   bool _notificationPrompted = false;
-  bool _mahomiEnabled = true;
+  bool _mahomiEnabled = false;
+  bool _aniyomiEnabled = false;
   String _defaultCategory = initialDefaultCategory;
   bool _isLoaded = false;
   AppBackgroundMode _backgroundMode = AppBackgroundMode.staticColor;
@@ -133,6 +134,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get readerKeepScreenOn => _readerKeepScreenOn;
   bool get notificationPrompted => _notificationPrompted;
   bool get mahomiEnabled => _mahomiEnabled;
+  bool get aniyomiEnabled => _aniyomiEnabled;
   String get defaultCategory => _defaultCategory;
   bool get isLoaded => _isLoaded;
   AppBackgroundMode get backgroundMode => _backgroundMode;
@@ -556,6 +558,13 @@ class AppPreferencesRepository extends ChangeNotifier {
   Future<void> setMahomiEnabled(bool value) async {
     if (_mahomiEnabled == value) return;
     _mahomiEnabled = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setAniyomiEnabled(bool value) async {
+    if (_aniyomiEnabled == value) return;
+    _aniyomiEnabled = value;
     notifyListeners();
     await _persistSettings();
   }

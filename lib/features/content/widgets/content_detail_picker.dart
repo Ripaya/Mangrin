@@ -8,7 +8,7 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
     final prefs = scope?.prefs;
     final state = widget.library.stateFor(widget.media.id);
     final initialSourceId = state?.sourcePinned == true
-        ? MahomiService.sourceIdFromExtension(state?.sourceExtensionId)
+        ? SourceRouter.rawSourceIdFromExtension(state?.sourceExtensionId)
         : null;
 
     final chosen = await showModalBottomSheet<MahomiSearchCandidate>(
@@ -88,7 +88,7 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
             : (manualMatch?.title ??
                   (keepExistingMatch ? current?.matchedTitle : null));
         final baseMedia = current?.media ?? widget.media;
-        final result = await MahomiService.shared.loadChaptersForMedia(
+        final result = await SourceRouter.loadChaptersForMedia(
           baseMedia,
           forcedSourceId: effSourceId,
           strictSource: effSourceId != null,
@@ -121,11 +121,11 @@ extension _ContentDetailPickerX on _ContentDetailScreenState {
         if (matchingNow != null && matchingNow.chapters.isNotEmpty) {
           return matchingNow.chapters;
         }
-        final rawSourceId = MahomiService.sourceIdFromExtension(
+        final rawSourceId = SourceRouter.rawSourceIdFromExtension(
           current?.sourceExtensionId,
         );
         final baseMedia = current?.media ?? widget.media;
-        final res = await MahomiService.shared.loadChaptersForMedia(
+        final res = await SourceRouter.loadChaptersForMedia(
           baseMedia,
           forcedSourceId: rawSourceId,
           strictSource: current?.sourcePinned == true && rawSourceId != null,
@@ -202,7 +202,7 @@ class _ManualMatchPickerSheetState extends State<_ManualMatchPickerSheet> {
       _err = null;
     });
     try {
-      final list = await MahomiService.shared.searchCandidatesForMedia(
+      final list = await SourceRouter.searchCandidatesForMedia(
         widget.media,
         customQuery: _queryCtrl.text.trim(),
         forcedSourceId: srcId,
@@ -218,7 +218,7 @@ class _ManualMatchPickerSheetState extends State<_ManualMatchPickerSheet> {
     } catch (e) {
       if (!mounted || token != _requestToken) return;
       setState(() {
-        _err = mahomiErrorMessage(e);
+        _err = SourceRouter.errorMessage(e);
         _loading = false;
       });
     }
@@ -227,7 +227,7 @@ class _ManualMatchPickerSheetState extends State<_ManualMatchPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final sources = MahomiService.shared.sourcesSupporting('search');
+    final sources = SourceRouter.sourcesSupporting('search', prefs: widget.prefs);
     final mq = MediaQuery.of(context);
     final maxH = (mq.size.height - mq.padding.top - mq.viewInsets.bottom - 32)
         .clamp(220.0, mq.size.height * 0.8);
@@ -286,7 +286,7 @@ class _ManualMatchPickerSheetState extends State<_ManualMatchPickerSheet> {
                       controller: _queryCtrl,
                       decoration: InputDecoration(
                         hintText: _pickerSourceId != null
-                            ? 'Search ${MahomiService.shared.sourceDisplayName(_pickerSourceId!)}...'
+                            ? 'Search ${SourceRouter.sourceDisplayName(_pickerSourceId!)}...'
                             : 'Search title manually...',
                       ),
                       onSubmitted: (_) => _loading ? null : _search(),
@@ -317,7 +317,7 @@ class _ManualMatchPickerSheetState extends State<_ManualMatchPickerSheet> {
                   padding: const EdgeInsets.all(20),
                   child: Text(
                     _pickerSourceId != null
-                        ? 'No matching titles on ${MahomiService.shared.sourceDisplayName(_pickerSourceId!)}.'
+                        ? 'No matching titles on ${SourceRouter.sourceDisplayName(_pickerSourceId!)}.'
                         : 'No matching titles found.',
                     style: TextStyle(color: colors.mutedInk),
                   ),

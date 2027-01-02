@@ -52,6 +52,7 @@ class _YouTabViewState extends State<YouTabView> {
       filterOptions: const [
         'All',
         'Accounts',
+        'Sources',
         'Mahomi',
         'History',
         'Settings',
@@ -88,9 +89,9 @@ class _YouTabViewState extends State<YouTabView> {
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
           shadows: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
-              blurRadius: 28,
-              offset: const Offset(0, 10),
+              color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.08),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
             ),
           ],
           child: Column(
@@ -211,9 +212,21 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openAccounts,
       ),
       _YouSearchItem(
-        title: 'Mahomi',
-        section: 'Mahomi',
+        title: 'Sources',
+        section: 'Sources',
         icon: Icons.auto_awesome_mosaic_outlined,
+        onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
+      ),
+      _YouSearchItem(
+        title: 'Aniyomi / Mihon Extensions',
+        section: 'Sources',
+        icon: Icons.extension_rounded,
+        onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
+      ),
+      _YouSearchItem(
+        title: 'Repositories',
+        section: 'Sources',
+        icon: Icons.source_rounded,
         onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
       ),
       _YouSearchItem(
@@ -330,7 +343,7 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openAbout,
       ),
       _YouSearchItem(
-        title: 'Mahomi Module',
+        title: 'Sources (Optional Mahomi)',
         section: 'About',
         icon: Icons.info_outline_rounded,
         onTap: openAbout,
@@ -484,74 +497,92 @@ class _YouTabViewState extends State<YouTabView> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          _ReadingStatsRow(
-                            colors: colors,
-                            titles: stackEntries.length,
-                            reading: readingCount,
-                            completed: completedCount,
-                            chapters: chaptersTotal.floor(),
+                          MangrinEntrance(
+                            delayIndex: 0,
+                            child: _ReadingStatsRow(
+                              colors: colors,
+                              titles: stackEntries.length,
+                              reading: readingCount,
+                              completed: completedCount,
+                              chapters: chaptersTotal.floor(),
+                            ),
                           ),
                           const SizedBox(height: 20),
-                          _YouMenuButton(
-                            colors: colors,
-                            icon: Icons.manage_accounts_rounded,
-                            title: 'Accounts',
-                            enabled: true,
-                            onTap: () => AccountsScreen.open(
-                              context,
-                              prefs: widget.prefs,
-                              library: widget.library,
-                              anilistAuth: _anilistAuth,
+                          MangrinEntrance(
+                            delayIndex: 1,
+                            child: _YouMenuButton(
+                              colors: colors,
+                              icon: Icons.manage_accounts_rounded,
+                              title: 'Accounts',
+                              enabled: true,
+                              onTap: () => AccountsScreen.open(
+                                context,
+                                prefs: widget.prefs,
+                                library: widget.library,
+                                anilistAuth: _anilistAuth,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
-                          _YouMenuButton(
-                            colors: colors,
-                            icon: Icons.auto_awesome_mosaic_outlined,
-                            title: 'Mahomi',
-                            enabled: true,
-                            onTap: () => MahomiScreen.open(
-                              context,
-                              prefs: widget.prefs,
+                          MangrinEntrance(
+                            delayIndex: 2,
+                            child: _YouMenuButton(
+                              colors: colors,
+                              icon: Icons.auto_awesome_mosaic_outlined,
+                              title: 'Sources',
+                              enabled: true,
+                              onTap: () => MahomiScreen.open(
+                                context,
+                                prefs: widget.prefs,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
-                          _YouMenuButton(
-                            colors: colors,
-                            icon: Icons.history_rounded,
-                            title: 'History',
-                            enabled: true,
-                            onTap: () => HistoryScreen.open(
-                              context,
-                              library: widget.library,
-                              prefs: widget.prefs,
-                              anilistAuth: _anilistAuth,
+                          MangrinEntrance(
+                            delayIndex: 3,
+                            child: _YouMenuButton(
+                              colors: colors,
+                              icon: Icons.history_rounded,
+                              title: 'History',
+                              enabled: true,
+                              onTap: () => HistoryScreen.open(
+                                context,
+                                library: widget.library,
+                                prefs: widget.prefs,
+                                anilistAuth: _anilistAuth,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
-                          _YouMenuButton(
-                            colors: colors,
-                            icon: Icons.tune_rounded,
-                            title: 'Settings',
-                            enabled: true,
-                            onTap: () => SettingsScreen.open(
-                              context,
-                              prefs: widget.prefs,
-                              library: widget.library,
+                          MangrinEntrance(
+                            delayIndex: 4,
+                            child: _YouMenuButton(
+                              colors: colors,
+                              icon: Icons.tune_rounded,
+                              title: 'Settings',
+                              enabled: true,
+                              onTap: () => SettingsScreen.open(
+                                context,
+                                prefs: widget.prefs,
+                                library: widget.library,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
-                          _YouMenuButton(
-                            colors: colors,
-                            icon: Icons.shield_outlined,
-                            title: 'Data & Security',
-                            enabled: true,
-                            onTap: () => DataSecurityScreen.open(
-                              context,
-                              prefs: widget.prefs,
-                              library: widget.library,
-                              authenticator: widget.authenticator,
-                              anilistAuth: _anilistAuth,
+                          MangrinEntrance(
+                            delayIndex: 5,
+                            child: _YouMenuButton(
+                              colors: colors,
+                              icon: Icons.shield_outlined,
+                              title: 'Data & Security',
+                              enabled: true,
+                              onTap: () => DataSecurityScreen.open(
+                                context,
+                                prefs: widget.prefs,
+                                library: widget.library,
+                                authenticator: widget.authenticator,
+                                anilistAuth: _anilistAuth,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -708,9 +739,9 @@ class _YouMenuButton extends StatelessWidget {
         rimWidth: 0.0,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.025),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
         child: Material(
@@ -803,9 +834,9 @@ class _EditNameDialogState extends State<_EditNameDialog> {
         padding: const EdgeInsets.all(20),
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
+            color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
         child: Column(

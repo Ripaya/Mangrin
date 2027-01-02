@@ -233,9 +233,9 @@ class _StoryEmptyPrompt extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.025),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
         child: SizedBox(

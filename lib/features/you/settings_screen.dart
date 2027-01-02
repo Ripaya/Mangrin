@@ -18,6 +18,7 @@ import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/mangrin_motion.dart';
 import '../shell/widgets/service_brand_icon.dart';
 
 part 'widgets/settings_sections.dart';

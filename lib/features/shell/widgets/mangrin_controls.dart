@@ -92,40 +92,24 @@ class MangrinPillButton extends StatelessWidget {
     );
 
     final disabled = onPressed == null || loading;
-    final hasAccentGlow = !outlined &&
-        (tone == MangrinTone.primary || tone == MangrinTone.secondary);
     final btn = Opacity(
       opacity: disabled ? 0.52 : 1.0,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          boxShadow: hasAccentGlow && !disabled
-              ? [
-                  BoxShadow(
-                    color: bg.withValues(alpha: 0.28),
-                    blurRadius: 14,
-                    offset: const Offset(0, 5),
-                  ),
-                ]
-              : null,
-        ),
-        child: Material(
-          color: bg,
-          shape: StadiumBorder(side: BorderSide(color: border, width: 1.0)),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: disabled ? null : onPressed,
-            customBorder: const StadiumBorder(),
-            child: Container(
-              constraints: BoxConstraints(minHeight: height),
-              width: expand ? double.infinity : null,
-              padding: EdgeInsets.symmetric(
-                horizontal: size == MangrinButtonSize.compact ? 14 : 18,
-                vertical: 6,
-              ),
-              alignment: Alignment.center,
-              child: content,
+      child: Material(
+        color: bg,
+        shape: StadiumBorder(side: BorderSide(color: border, width: 1.0)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: disabled ? null : onPressed,
+          customBorder: const StadiumBorder(),
+          child: Container(
+            constraints: BoxConstraints(minHeight: height),
+            width: expand ? double.infinity : null,
+            padding: EdgeInsets.symmetric(
+              horizontal: size == MangrinButtonSize.compact ? 14 : 18,
+              vertical: 6,
             ),
+            alignment: Alignment.center,
+            child: content,
           ),
         ),
       ),
@@ -188,8 +172,6 @@ class MangrinSelectChip extends StatelessWidget {
       fg = colors.onBackground;
     }
 
-    final chipAccent = selected &&
-        (tone == MangrinTone.primary || tone == MangrinTone.secondary);
     return MangrinPressScale(
       pressedScale: 0.96,
       child: AnimatedContainer(
@@ -199,15 +181,6 @@ class MangrinSelectChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(999),
-          boxShadow: chipAccent
-              ? [
-                  BoxShadow(
-                    color: bg.withValues(alpha: 0.24),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ]
-              : null,
         ),
         child: Material(
           type: MaterialType.transparency,
@@ -312,15 +285,6 @@ class MangrinSegmentGroup<T> extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: selected ? activeBg : Colors.transparent,
                       borderRadius: BorderRadius.circular(999),
-                      boxShadow: selected
-                          ? [
-                              BoxShadow(
-                                color: activeBg.withValues(alpha: 0.28),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
-                              ),
-                            ]
-                          : null,
                     ),
                     child: Material(
                       type: MaterialType.transparency,
@@ -387,9 +351,9 @@ class MangrinSectionCard extends StatelessWidget {
         padding: padding,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.025),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
         child: child,

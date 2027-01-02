@@ -99,6 +99,9 @@ Future<({LibraryRepository library, AppPreferencesRepository prefs})>
   final library = LibraryRepository();
   final prefs = AppPreferencesRepository();
   await Future.wait([library.load(), prefs.load()]);
+  // On branch `compability`, Mahomi defaults to disabled; opt in for
+  // chapter-release service tests that exercise an active Mahomi source.
+  await prefs.setMahomiEnabled(true);
   return (library: library, prefs: prefs);
 }
 

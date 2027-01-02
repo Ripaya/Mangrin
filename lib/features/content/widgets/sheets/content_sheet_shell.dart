@@ -145,9 +145,9 @@ class ContentSheetShell extends StatelessWidget {
         rimWidth: 0.0,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.48 : 0.16),
-            blurRadius: 30,
-            offset: const Offset(0, 12),
+            color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
         child: Material(

@@ -82,6 +82,20 @@ class MangrinColors extends ThemeExtension<MangrinColors> {
           ? const Color(0xFF141413)
           : Colors.white;
 
+  /// True when using the default warm-stone [brandTertiary] palette.
+  bool get isDefaultTertiary =>
+      tertiary.toARGB32() == brandTertiary.toARGB32();
+
+  /// High-contrast editorial header surface used by mastheads and detail bars.
+  Color get headerSurface => isDefaultTertiary
+      ? (background.computeLuminance() > 0.5
+          ? const Color(0xFFECEAE4)
+          : const Color(0xFF161614))
+      : tertiary;
+
+  /// Matching foreground color for text and icons sitting on [headerSurface].
+  Color get headerForeground => isDefaultTertiary ? onBackground : onTertiary;
+
   /// High-contrast chartreuse tone for icons/text sitting on canvas or cards.
   Color get secondaryInk =>
       background.computeLuminance() > 0.5

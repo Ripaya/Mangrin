@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../data/services/mahomi_service.dart';
+import '../../../../data/services/source_router.dart';
 import '../../../../data/services/stack_content_cache.dart';
 import 'content_sheet_shell.dart';
 import 'content_source_dialogs.dart';
@@ -55,7 +56,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
     final state = _menu.library.stateFor(_menu.media.id);
     _sourcePinned = state?.sourcePinned ?? false;
     _selectedSourceId = _sourcePinned
-        ? MahomiService.sourceIdFromExtension(state?.sourceExtensionId)
+        ? SourceRouter.rawSourceIdFromExtension(state?.sourceExtensionId)
         : null;
     _selectedLanguage = state?.preferredLanguage;
     _selectedScanlator = state?.preferredScanlator ?? _menu.activeScanlator;
@@ -101,8 +102,8 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
     final state = _menu.library.stateFor(_menu.media.id);
     final wantedSource =
         _selectedSourceId ??
-        MahomiService.sourceIdFromExtension(state?.sourceExtensionId);
-    final cachedSource = MahomiService.sourceIdFromExtension(cache.sourceId);
+        SourceRouter.rawSourceIdFromExtension(state?.sourceExtensionId);
+    final cachedSource = SourceRouter.rawSourceIdFromExtension(cache.sourceId);
     if (wantedSource != null && wantedSource != cachedSource) return false;
     final wantedMatch = _matchedSourceId ?? state?.matchedSourceId;
     if (wantedMatch != null &&
@@ -165,7 +166,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
       _candidates = const [];
     });
     try {
-      final results = await MahomiService.shared.searchCandidatesForMedia(
+      final results = await SourceRouter.searchCandidatesForMedia(
         _menu.media,
         customQuery: q,
         forcedSourceId: chosenSource,
@@ -189,7 +190,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
     } catch (e) {
       if (!mounted || reqId != _searchRequestId) return;
       setState(() {
-        _searchError = mahomiErrorMessage(e);
+        _searchError = SourceRouter.errorMessage(e);
         _searchChallengeSourceId = null;
         _searching = false;
       });
@@ -204,7 +205,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
     setState(() => _applying = true);
     try {
       final record = await _menu.library.ensureState(_menu.media);
-      final prevSourceId = MahomiService.sourceIdFromExtension(
+      final prevSourceId = SourceRouter.rawSourceIdFromExtension(
         record.sourceExtensionId,
       );
       final effectiveSourceId = manualMatch?.sourceId ?? _selectedSourceId;
@@ -216,7 +217,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
       final shouldClearMatch = clearManualMatch || sourceChanged;
       final updated = record.copyWith(
         sourceExtensionId: effectiveSourceId != null
-            ? 'mahomi:$effectiveSourceId'
+            ? SourceRouter.extensionIdFromSourceId(effectiveSourceId)
             : null,
         clearSourceExtensionId: effectiveSourceId == null,
         sourcePinned: effectivePinned,
@@ -325,17 +326,18 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final sources = MahomiService.shared.sourcesSupporting('chapters');
+    final sources =
+        SourceRouter.sourcesSupporting('chapters', prefs: _menu.prefs);
     final langs = _langs;
     final counts = _scanlatorCounts;
     final scanlators = _scanlators;
     final primaryScanlator = _primaryScanlator;
     final state = _menu.library.stateFor(_menu.media.id);
     final autoBoundId = !_sourcePinned
-        ? MahomiService.sourceIdFromExtension(state?.sourceExtensionId)
+        ? SourceRouter.rawSourceIdFromExtension(state?.sourceExtensionId)
         : null;
     final autoLabel = autoBoundId != null
-        ? 'Auto (${MahomiService.shared.sourceDisplayName(autoBoundId)})'
+        ? 'Auto (${SourceRouter.sourceDisplayName(autoBoundId)})'
         : 'Auto (Best available)';
 
     return ContentSheetShell(
@@ -546,7 +548,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
                   controller: _searchCtrl,
                   decoration: InputDecoration(
                     hintText: _selectedSourceId != null
-                        ? 'Search ${MahomiService.shared.sourceDisplayName(_selectedSourceId!)}...'
+                        ? 'Search ${SourceRouter.sourceDisplayName(_selectedSourceId!)}...'
                         : 'Search all sources...',
                     isDense: true,
                   ),
@@ -602,7 +604,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
             const SizedBox(height: 10),
             Text(
               _selectedSourceId != null
-                  ? 'No results on ${MahomiService.shared.sourceDisplayName(_selectedSourceId!)}.'
+                  ? 'No results on ${SourceRouter.sourceDisplayName(_selectedSourceId!)}.'
                   : 'No matching titles found.',
               style: TextStyle(fontSize: 12, color: colors.mutedInk),
             ),
@@ -635,7 +637,7 @@ class _ContentSourceSheetState extends State<ContentSourceSheet> {
                           subtitle: Text(
                             [
                               if (c.sourceId != null && c.sourceId!.isNotEmpty)
-                                MahomiService.shared.sourceDisplayName(
+                                SourceRouter.sourceDisplayName(
                                   c.sourceId!,
                                 ),
                               'Match ${c.score}%',

@@ -92,33 +92,58 @@ extension _SettingsSectionsX on _SettingsScreenState {
                         );
                       }).toList(),
                     ),
-                    if (widget.prefs.preferredLayout.isGrid) ...[
-                      const SizedBox(height: 14),
-                      Text(
-                        'Grid size',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: colors.mutedInk,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [2, 3, 4].map((cols) {
-                          final isLast = cols == 4;
-                          return Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(right: isLast ? 0 : 8),
-                              child: _SegmentChip(
-                                label: '$cols cols',
-                                selected: widget.prefs.gridColumns == cols,
-                                onTap: () => widget.prefs.setGridColumns(cols),
+                    AnimatedSize(
+                      duration: MangrinSpecs.normalAnim,
+                      curve: MangrinCurves.expressive,
+                      alignment: Alignment.topCenter,
+                      child: AnimatedSwitcher(
+                        duration: MangrinSpecs.fastAnim,
+                        switchInCurve: MangrinCurves.expressive,
+                        switchOutCurve: MangrinCurves.exit,
+                        child: !widget.prefs.preferredLayout.isGrid
+                            ? const SizedBox.shrink(
+                                key: ValueKey('grid_size_hidden'),
+                              )
+                            : Padding(
+                                key: const ValueKey('grid_size_visible'),
+                                padding: const EdgeInsets.only(top: 14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Grid size',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.mutedInk,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [2, 3, 4].map((cols) {
+                                        final isLast = cols == 4;
+                                        return Expanded(
+                                          child: Padding(
+                                            padding: EdgeInsets.only(
+                                              right: isLast ? 0 : 8,
+                                            ),
+                                            child: _SegmentChip(
+                                              label: '$cols cols',
+                                              selected:
+                                                  widget.prefs.gridColumns ==
+                                                      cols,
+                                              onTap: () => widget.prefs
+                                                  .setGridColumns(cols),
+                                            ),
+                                          ),
+                                        );
+                                      }).toList(),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                          );
-                        }).toList(),
                       ),
-                    ],
+                    ),
                   ],
                 ),
               ),

@@ -107,9 +107,9 @@ class _StackSplitFilterSortPill extends StatelessWidget {
     final neutralAlpha = isDark ? 0.86 : 0.90;
     final shadow = [
       BoxShadow(
-        color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.14),
-        blurRadius: 12,
-        offset: const Offset(0, 4),
+        color: Colors.black.withValues(alpha: isDark ? 0.20 : 0.06),
+        blurRadius: 8,
+        offset: const Offset(0, 2),
       ),
     ];
 
@@ -667,10 +667,10 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
                     shadows: [
                       BoxShadow(
                         color: Colors.black.withValues(
-                          alpha: isDark ? 0.34 : 0.13,
+                          alpha: isDark ? 0.18 : 0.06,
                         ),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
+                        blurRadius: 7,
+                        offset: const Offset(0, 2),
                       ),
                     ],
                     child: InkWell(
@@ -732,17 +732,17 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
         boxShadow: dragging
             ? [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.24),
-                  blurRadius: 14,
-                  offset: const Offset(0, 6),
+                  color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.09),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
                 ),
               ]
             : (selected || expanded)
                 ? [
                     BoxShadow(
-                      color: colors.secondary.withValues(alpha: 0.24),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
+                      color: colors.secondary.withValues(alpha: 0.10),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
                     ),
                   ]
                 : null,
@@ -1030,9 +1030,9 @@ class _NewShelfSheetState extends State<_NewShelfSheet> {
         rimWidth: 0.0,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.46 : 0.16),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
+            color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),

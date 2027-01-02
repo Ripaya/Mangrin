@@ -6,7 +6,7 @@ import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../core/utils/chapter_utils.dart';
 import '../../../../core/utils/network_error_utils.dart';
 import '../../../../data/services/chapter_download_service.dart';
-import '../../../../data/services/mahomi_service.dart';
+import '../../../../data/services/source_router.dart';
 import '../../../../data/services/stack_content_cache.dart';
 import '../../../stack/widgets/downloads_queue_sheet.dart';
 import 'content_sheet_shell.dart';
@@ -126,7 +126,7 @@ class _ContentDownloadsSheetState extends State<ContentDownloadsSheet> {
       final targets = nextCount == null
           ? unread
           : unread.take(nextCount).toList();
-      final sourceId = MahomiService.sourceIdFromExtension(
+      final sourceId = SourceRouter.rawSourceIdFromExtension(
         matching?.sourceId ?? record.sourceExtensionId,
       );
       final queuedCount = await _downloads.enqueueMultiple(

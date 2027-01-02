@@ -59,7 +59,15 @@ subprojects {
                     }
                 }
                 rootProject.project(":app").tasks.configureEach {
-                    if (name.contains("Dependencies") || name.contains("Metadata")) {
+                    if (name == "preBuild" ||
+                        name.startsWith("check") ||
+                        name.startsWith("merge") ||
+                        name.startsWith("minify") ||
+                        name.startsWith("dex") ||
+                        name.contains("Dependencies") ||
+                        name.contains("Metadata") ||
+                        name.contains("Classes")
+                    ) {
                         dependsOn(copyCommon)
                     }
                 }

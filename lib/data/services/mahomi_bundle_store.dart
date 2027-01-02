@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Persistent on-device cache for Mahomi's single `bundle.json`.

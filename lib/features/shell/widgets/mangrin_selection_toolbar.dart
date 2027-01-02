@@ -75,9 +75,9 @@ class MangrinSelectionToolbar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
               shadows: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.48 : 0.16),
-                  blurRadius: 26,
-                  offset: const Offset(0, 10),
+                  color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.08),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
                 ),
               ],
               child: Material(

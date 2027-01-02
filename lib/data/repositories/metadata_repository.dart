@@ -126,6 +126,93 @@ class MetadataRepository {
     return _cache[key];
   }
 
+  /// Returns cached best-of-season picks for the current season (falling back
+  /// to the newest cached seasonal list when offline).
+  List<MediaItem>? getCachedSeasonalBest({DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final window = AniListSource.currentSeasonWindow(ref);
+    final dayKey =
+        '${ref.year}-${ref.month.toString().padLeft(2, '0')}-${ref.day.toString().padLeft(2, '0')}';
+    final exactKey = 'season:${window.key}:$dayKey';
+    if (_cache.containsKey(exactKey) && _cache[exactKey]!.isNotEmpty) {
+      return _cache[exactKey];
+    }
+    final seasonPrefix = 'season:${window.key}:';
+    final seasonMatches = _cache.keys
+        .where((k) => k.startsWith(seasonPrefix))
+        .toList()
+      ..sort();
+    if (seasonMatches.isNotEmpty) {
+      return _cache[seasonMatches.last];
+    }
+    final anyMatches = _cache.keys.where((k) => k.startsWith('season:')).toList()
+      ..sort();
+    if (anyMatches.isNotEmpty) {
+      return _cache[anyMatches.last];
+    }
+    return null;
+  }
+
+  /// Fetches the highest-rated and trending titles from the current release
+  /// season, cached per season + day so Home stays fast offline.
+  Future<List<MediaItem>> fetchSeasonalBest({
+    DateTime? now,
+    int perPage = 30,
+    bool forceRefresh = false,
+  }) async {
+    await loadDiskCache();
+    final ref = now ?? DateTime.now();
+    final window = AniListSource.currentSeasonWindow(ref);
+    final dayKey =
+        '${ref.year}-${ref.month.toString().padLeft(2, '0')}-${ref.day.toString().padLeft(2, '0')}';
+    final cacheKey = 'season:${window.key}:$dayKey';
+    if (!forceRefresh &&
+        _cache.containsKey(cacheKey) &&
+        _cache[cacheKey]!.isNotEmpty) {
+      return _cache[cacheKey]!;
+    }
+    return _dedupe(cacheKey, () async {
+      try {
+        final items = await _fetchWithFallback(
+          call: (source) {
+            if (source is AniListSource) {
+              return source.fetchSeasonalBest(now: ref, perPage: perPage);
+            }
+            return source.fetchSorted(
+              sort: const ['TRENDING_DESC', 'SCORE_DESC'],
+              perPage: perPage,
+            );
+          },
+        );
+        if (items.isNotEmpty) {
+          _cache[cacheKey] = items;
+          _pruneOldSeasonKeys(ref);
+          await _saveDiskCache();
+          return items;
+        }
+      } catch (_) {}
+      return getCachedSeasonalBest(now: ref) ?? const [];
+    });
+  }
+
+  void _pruneOldSeasonKeys(DateTime now) {
+    final cutoff = now.subtract(const Duration(days: 7));
+    _cache.removeWhere((k, _) {
+      if (!k.startsWith('season:')) return false;
+      final parts = k.split(':');
+      if (parts.length < 3) return false;
+      final date = DateTime.tryParse(parts[2]);
+      return date != null && date.isBefore(cutoff);
+    });
+    final remaining = _cache.keys.where((k) => k.startsWith('season:')).toList();
+    if (remaining.length > 4) {
+      remaining.sort();
+      for (final oldKey in remaining.take(remaining.length - 4)) {
+        _cache.remove(oldKey);
+      }
+    }
+  }
+
   Future<List<MediaItem>> fetchTrending({
     MediaFormat? formatFilter,
     bool forceRefresh = false,
@@ -550,14 +637,24 @@ class MetadataRepository {
   }
 
   /// Refreshes metadata for a single title without touching chapters.
+  /// Preserves existing richer fields (staff, external links, banner art,
+  /// synonyms, synopsis) when a fallback response omits them.
   Future<MediaItem?> refreshMedia(MediaItem media) async {
-    if (media.id.startsWith('anilist:')) {
-      final anilistId = int.tryParse(media.id.substring('anilist:'.length));
-      if (anilistId != null && _anilist is AniListSource) {
-        final refreshed = await _anilist.fetchById(anilistId);
+    if (_anilist is AniListSource) {
+      if (media.id.startsWith('anilist:')) {
+        final anilistId = int.tryParse(media.id.substring('anilist:'.length));
+        if (anilistId != null) {
+          final refreshed = await _anilist.fetchById(anilistId);
+          if (refreshed != null) {
+            _lastUsedSourceId = _anilist.sourceId;
+            return _mergeMetadata(media, refreshed);
+          }
+        }
+      } else if (media.idMal != null && media.idMal! > 0) {
+        final refreshed = await _anilist.fetchByMalId(media.idMal!);
         if (refreshed != null) {
           _lastUsedSourceId = _anilist.sourceId;
-          return refreshed;
+          return _mergeMetadata(media, refreshed);
         }
       }
     }
@@ -570,18 +667,84 @@ class MetadataRepository {
       forceRefresh: true,
     );
     for (final candidate in candidates) {
-      if (candidate.id == media.id) return candidate;
+      if (candidate.id == media.id) return _mergeMetadata(media, candidate);
       if (media.idMal != null && candidate.idMal == media.idMal) {
-        return candidate;
+        return _mergeMetadata(media, candidate);
       }
     }
-    final normalized = query.toLowerCase();
+    final targetNames = <String>{
+      _normalizeTitleForMatch(query),
+      if (media.subtitle != null && media.subtitle!.trim().isNotEmpty)
+        _normalizeTitleForMatch(media.subtitle!),
+      for (final syn in media.synonyms) _normalizeTitleForMatch(syn),
+    }..remove('');
     for (final candidate in candidates) {
-      if (candidate.title.trim().toLowerCase() == normalized) {
-        return candidate;
+      final candidateNames = <String>{
+        _normalizeTitleForMatch(candidate.title),
+        if (candidate.subtitle != null && candidate.subtitle!.trim().isNotEmpty)
+          _normalizeTitleForMatch(candidate.subtitle!),
+        for (final syn in candidate.synonyms) _normalizeTitleForMatch(syn),
+      }..remove('');
+      if (targetNames.any(candidateNames.contains)) {
+        return _mergeMetadata(media, candidate);
       }
     }
     return null;
+  }
+
+  static String _normalizeTitleForMatch(String raw) => raw
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r"['’`.,!?/\\:;~*+\-–—_\(\)\[\]\{\}]"), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  static MediaItem _mergeMetadata(MediaItem existing, MediaItem fresh) {
+    final freshHasSynopsis =
+        fresh.synopsis != null && fresh.synopsis!.trim().isNotEmpty;
+    final freshHasBanner =
+        fresh.bannerUrl != null && fresh.bannerUrl!.trim().isNotEmpty;
+    final freshHasCover =
+        fresh.coverUrl != null && fresh.coverUrl!.trim().isNotEmpty;
+    final freshHasColor =
+        fresh.coverColorHex != null && fresh.coverColorHex!.trim().isNotEmpty;
+    final freshHasSite =
+        fresh.siteUrl != null && fresh.siteUrl!.trim().isNotEmpty;
+    final freshHasSubtitle =
+        fresh.subtitle != null && fresh.subtitle!.trim().isNotEmpty;
+
+    // Always preserve the existing local identity (`id`/`source`) so
+    // LibraryRepository updates the tracked record in place even when fresh
+    // metadata was resolved via MAL-ID bridge or fallback search.
+    return MediaItem(
+      id: existing.id,
+      source: existing.source,
+      title: fresh.title.trim().isNotEmpty ? fresh.title : existing.title,
+      subtitle: freshHasSubtitle ? fresh.subtitle : existing.subtitle,
+      idMal: fresh.idMal ?? existing.idMal,
+      synonyms: fresh.synonyms.isNotEmpty ? fresh.synonyms : existing.synonyms,
+      format: fresh.format,
+      publishingStatus: fresh.publishingStatus != existing.publishingStatus &&
+              fresh.publishingStatus.name == 'unknown'
+          ? existing.publishingStatus
+          : fresh.publishingStatus,
+      totalChapters: fresh.totalChapters ?? existing.totalChapters,
+      totalChaptersFromSource:
+          fresh.totalChapters != null ? false : existing.totalChaptersFromSource,
+      coverUrl: freshHasCover ? fresh.coverUrl : existing.coverUrl,
+      bannerUrl: freshHasBanner ? fresh.bannerUrl : existing.bannerUrl,
+      coverColorHex:
+          freshHasColor ? fresh.coverColorHex : existing.coverColorHex,
+      genres: fresh.genres.isNotEmpty ? fresh.genres : existing.genres,
+      tags: fresh.tags.isNotEmpty ? fresh.tags : existing.tags,
+      staff: fresh.staff.isNotEmpty ? fresh.staff : existing.staff,
+      externalLinks: fresh.externalLinks.isNotEmpty
+          ? fresh.externalLinks
+          : existing.externalLinks,
+      averageScore: fresh.averageScore ?? existing.averageScore,
+      synopsis: freshHasSynopsis ? fresh.synopsis : existing.synopsis,
+      siteUrl: freshHasSite ? fresh.siteUrl : existing.siteUrl,
+    );
   }
 
   Future<List<MediaItem>> _dedupe(

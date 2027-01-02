@@ -100,6 +100,19 @@ class NativePlatformService {
     }
   }
 
+  /// Returns and clears the last fatal native Java/Kotlin crash trace, if any.
+  Future<String?> consumeLastNativeCrash() async {
+    if (!_isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'consumeLastNativeCrash',
+      );
+      return (raw != null && raw.trim().isNotEmpty) ? raw : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> isWifiConnected() async {
     if (!_isAndroid) return true;
     try {

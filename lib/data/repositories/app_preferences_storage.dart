@@ -100,7 +100,8 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _readerDefaultFit = 'fitWidth';
     _readerKeepScreenOn = true;
     _notificationPrompted = false;
-    _mahomiEnabled = true;
+    _mahomiEnabled = false;
+    _aniyomiEnabled = false;
     _defaultCategory = AppPreferencesRepository.initialDefaultCategory;
     _backgroundMode = AppBackgroundMode.staticColor;
     _backgroundHexColor = '#98938B';
@@ -200,6 +201,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       'readerDefaultFit': _readerDefaultFit,
       'readerKeepScreenOn': _readerKeepScreenOn,
       'mahomiEnabled': _mahomiEnabled,
+      'aniyomiEnabled': _aniyomiEnabled,
       'defaultCategory': _defaultCategory,
       'notificationPrompted': _notificationPrompted,
       'mahomiSourceMode': _mahomiSourceMode.name,
@@ -291,7 +293,8 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
         readerFits.contains(rawReaderFit) ? rawReaderFit! : 'fitWidth';
     _readerKeepScreenOn = boolean(json['readerKeepScreenOn']) ?? true;
     _notificationPrompted = boolean(json['notificationPrompted']) ?? false;
-    _mahomiEnabled = boolean(json['mahomiEnabled']) ?? true;
+    _mahomiEnabled = boolean(json['mahomiEnabled']) ?? false;
+    _aniyomiEnabled = boolean(json['aniyomiEnabled']) ?? false;
     final rawDefCat = str(json['defaultCategory'])?.trim();
     _defaultCategory = (rawDefCat != null && rawDefCat.isNotEmpty)
         ? rawDefCat

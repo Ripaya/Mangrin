@@ -152,13 +152,14 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
     if (_fetchingChapters || _navigatingToChapters) return;
     final scope = MangrinShellScope.maybeOf(context);
     final prefs = scope?.prefs;
-    final mahomiEnabled = prefs?.mahomiEnabled ?? true;
-    if (!mahomiEnabled) {
+    final mahomiEnabled = prefs?.mahomiEnabled ?? false;
+    final aniyomiEnabled = prefs?.aniyomiEnabled ?? false;
+    if (!mahomiEnabled && !aniyomiEnabled) {
       final openedOffline = await _tryOpenOfflineDownloads(
         openReaderDirectly: openReaderDirectly,
       );
       if (!openedOffline && mounted) {
-        showMangrinSnackBar(context, 'Mahomi is turned off');
+        showMangrinSnackBar(context, 'Enable a source in You → Sources');
       }
       return;
     }
@@ -226,10 +227,10 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
               library: widget.library,
               prefs: prefs,
               anilistAuth: scope?.anilistAuth,
-              pageLoader: (episode) => MahomiService.shared.getChapterPages(
+              pageLoader: (episode) => SourceRouter.getChapterPages(
                 episode,
                 prefs: prefs,
-                sourceId: MahomiService.sourceIdFromExtension(source.id),
+                sourceId: source.id,
               ),
               primaryScanlator: cachedMatching.primaryScanlator,
               primaryScanlatorMaxChapter:
@@ -369,7 +370,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
     });
     try {
       final state = widget.library.stateFor(widget.media.id);
-      final prevSourceId = MahomiService.sourceIdFromExtension(
+      final prevSourceId = SourceRouter.rawSourceIdFromExtension(
         state?.sourceExtensionId,
       );
       final rawSourceId = overrideSourceId ?? prevSourceId;
@@ -400,7 +401,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
           : (forcedMatchedTitle ?? state?.matchedTitle);
 
       final baseMedia = state?.media ?? widget.media;
-      final result = await MahomiService.shared.loadChaptersForMedia(
+      final result = await SourceRouter.loadChaptersForMedia(
         baseMedia,
         forcedSourceId: rawSourceId,
         strictSource: strictSource,
@@ -416,7 +417,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
       final matchedSource = result.source;
       final chapters = result.chapters;
       if (chapters.isEmpty) {
-        throw StateError('No chapters returned by Mahomi');
+        throw StateError('No chapters returned by source');
       }
 
       // Persist confirmed chapter count (from AniList, or from source when
@@ -476,10 +477,10 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
           library: widget.library,
           prefs: prefs,
           anilistAuth: scope?.anilistAuth,
-          pageLoader: (episode) => MahomiService.shared.getChapterPages(
+          pageLoader: (episode) => SourceRouter.getChapterPages(
             episode,
             prefs: prefs,
-            sourceId: MahomiService.sourceIdFromExtension(matchedSource.id),
+            sourceId: matchedSource.id,
           ),
           primaryScanlator: result.primaryScanlator,
           primaryScanlatorMaxChapter: result.primaryScanlatorMaxChapter,
@@ -626,7 +627,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
     } catch (e) {
       if (!mounted) return;
       final state = widget.library.stateFor(widget.media.id);
-      final prevSourceId = MahomiService.sourceIdFromExtension(
+      final prevSourceId = SourceRouter.rawSourceIdFromExtension(
         state?.sourceExtensionId,
       );
       if (prevSourceId != null &&
@@ -637,10 +638,10 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
         _rebuild(() => _fetchingChapters = false);
         final allowSwitch = await showSourceSwitchConsentDialog(
           context,
-          currentSourceName: MahomiService.shared.sourceDisplayName(
+          currentSourceName: SourceRouter.sourceDisplayName(
             prevSourceId,
           ),
-          reason: mahomiErrorMessage(e),
+          reason: SourceRouter.errorMessage(e),
         );
         if (allowSwitch && mounted) {
           await _openManualMatchPicker(openReaderDirectly: openReaderDirectly);
@@ -648,7 +649,11 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
         }
         _rebuild(() => _chaptersError = true);
         if (!mounted) return;
-        showMangrinSnackBar(context, mahomiErrorMessage(e), isError: true);
+        showMangrinSnackBar(
+          context,
+          SourceRouter.errorMessage(e),
+          isError: true,
+        );
         return;
       }
       final cached =
@@ -685,7 +690,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
         _fetchingChapters = false;
         _chaptersError = true;
       });
-      final msg = mahomiErrorMessage(e);
+      final msg = SourceRouter.errorMessage(e);
       if (mounted) {
         showMangrinSnackBar(
           context,

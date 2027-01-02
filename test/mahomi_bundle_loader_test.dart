@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 import 'package:mangrin/core/constants/app_constants.dart';
 import 'package:mangrin/data/services/mahomi_bundle_store.dart';
 import 'package:mangrin/data/services/mahomi_service.dart';

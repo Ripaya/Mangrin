@@ -408,7 +408,7 @@ extension ChapterDownloadWorkerX on ChapterDownloadService {
         try {
           final pages = task.pageLoader != null
               ? await task.pageLoader!(task.episode)
-              : await MahomiService.shared.getChapterPages(
+              : await SourceRouter.getChapterPages(
                   task.episode,
                   prefs: _lastPrefs,
                   sourceId: task.sourceId,

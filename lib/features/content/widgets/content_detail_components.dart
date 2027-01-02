@@ -324,13 +324,8 @@ class ContentMorphHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MangrinColors.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isDefaultTertiary =
-        colors.tertiary.toARGB32() == MangrinColors.brandTertiary.toARGB32();
-    final headerBg = isDefaultTertiary
-        ? (isDark ? const Color(0xFF161614) : const Color(0xFFECEAE4))
-        : colors.tertiary;
-    final headerFg = isDefaultTertiary ? colors.onBackground : colors.onTertiary;
+    final headerBg = colors.headerSurface;
+    final headerFg = colors.headerForeground;
     const curveRadius = 24.0;
     return CustomPaint(
       painter: InvertedCapsulePainter(

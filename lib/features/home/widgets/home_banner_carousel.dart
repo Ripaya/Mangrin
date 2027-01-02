@@ -10,6 +10,7 @@ import '../../../core/personalization/on_device_personalization_engine.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/mangrin_snackbar.dart';
 import '../../../data/models/media_item.dart';
+import '../../../data/models/publishing_status.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/history_service.dart';
 import '../../../data/services/mahomi_service.dart';
@@ -33,11 +34,15 @@ class HomeBannerCarousel extends StatefulWidget {
     required this.items,
     required this.library,
     this.personalization,
+    this.seasonalIds = const {},
+    this.seasonLabel,
   });
 
   final List<MediaItem> items;
   final LibraryRepository library;
   final PersonalizationService? personalization;
+  final Set<String> seasonalIds;
+  final String? seasonLabel;
 
   @override
   State<HomeBannerCarousel> createState() => _HomeBannerCarouselState();
@@ -516,9 +521,9 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
     final carouselHeight = baseHeight + textExtra;
     final cardShadow = [
       BoxShadow(
-        color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.11),
-        blurRadius: 18,
-        offset: const Offset(0, 6),
+        color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
+        blurRadius: 12,
+        offset: const Offset(0, 4),
       ),
     ];
 
@@ -852,6 +857,18 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                                         WrapCrossAlignment
                                                             .center,
                                                     children: [
+                                                      if (widget.seasonLabel !=
+                                                              null &&
+                                                          widget.seasonalIds
+                                                              .contains(
+                                                                item.id,
+                                                              ))
+                                                        _MetaPill(
+                                                          text: widget
+                                                              .seasonLabel!,
+                                                          color:
+                                                              colors.secondary,
+                                                        ),
                                                       if (item.averageScore !=
                                                           null)
                                                         _MetaPill(
@@ -869,9 +886,14 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                                       _MetaPill(
                                                         text:
                                                             item.totalChapters !=
-                                                                null
+                                                                    null
                                                             ? '${item.totalChapters} ch'
-                                                            : 'Ongoing',
+                                                            : (item.publishingStatus ==
+                                                                    PublishingStatus
+                                                                        .releasing
+                                                                ? 'Ongoing'
+                                                                : item.format
+                                                                    .label),
                                                         color: Colors.white70,
                                                       ),
                                                     ],

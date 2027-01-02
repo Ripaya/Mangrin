@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
@@ -21,6 +22,7 @@ import '../home/home_tab_view.dart';
 import '../home/widgets/story_viewer_screen.dart';
 import '../stack/stack_tab_view.dart';
 import '../stack/widgets/downloads_queue_sheet.dart';
+import '../you/settings_screen.dart';
 import '../you/widgets/update_prompt_sheet.dart';
 import '../you/you_tab_view.dart';
 import 'mangrin_shell_scope.dart';
@@ -57,6 +59,7 @@ class MangrinShell extends StatefulWidget {
 
 class _MangrinShellState extends State<MangrinShell> {
   MangrinTab _currentTab = MangrinTab.home;
+  int _tabDirection = 1;
   bool _navVisible = true;
   DateTime? _lastBackPress;
   bool Function()? _stackBackHandler;
@@ -151,8 +154,10 @@ class _MangrinShellState extends State<MangrinShell> {
       _openHomeWithFilter(genre: g, tag: t);
     } else if (tabIdx != null) {
       final safeIdx = tabIdx.clamp(0, MangrinTab.values.length - 1);
+      final target = MangrinTab.values[safeIdx];
       setState(() {
-        _currentTab = MangrinTab.values[safeIdx];
+        _tabDirection = target.index >= _currentTab.index ? 1 : -1;
+        _currentTab = target;
         _navVisible = true;
       });
     }
@@ -295,9 +300,54 @@ class _MangrinShellState extends State<MangrinShell> {
   void _openHomeWithFilter({String? genre, String? tag}) {
     _homeSearchController.applyGenreOrTag(genre: genre, tag: tag);
     setState(() {
+      _tabDirection = -1;
       _currentTab = MangrinTab.home;
       _navVisible = true;
     });
+  }
+
+  void _handleTabLongPressed(MangrinTab tab) {
+    switch (tab) {
+      case MangrinTab.home:
+        setState(() {
+          _tabDirection = -1;
+          _currentTab = MangrinTab.home;
+          _navVisible = true;
+          _lastBackPress = null;
+        });
+        _homeSearchController.open();
+      case MangrinTab.stack:
+        setState(() {
+          _tabDirection = MangrinTab.stack.index >= _currentTab.index ? 1 : -1;
+          _currentTab = MangrinTab.stack;
+          _navVisible = true;
+          _lastBackPress = null;
+        });
+        unawaited(
+          DownloadsQueueSheet.show(
+            context,
+            library: widget.library,
+            prefs: widget.prefs,
+          ),
+        );
+      case MangrinTab.you:
+        setState(() {
+          _tabDirection = 1;
+          _currentTab = MangrinTab.you;
+          _navVisible = true;
+          _lastBackPress = null;
+        });
+        unawaited(
+          Navigator.of(context).push<void>(
+            MangrinPageRoute<void>(
+              builder: (_) => SettingsScreen(
+                prefs: widget.prefs,
+                library: widget.library,
+              ),
+            ),
+          ),
+        );
+    }
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
@@ -388,6 +438,7 @@ class _MangrinShellState extends State<MangrinShell> {
                       children: [
                         _SmoothTabSlot(
                           active: _currentTab == MangrinTab.home,
+                          direction: _tabDirection,
                           child: HomeTabView(
                             library: widget.library,
                             prefs: widget.prefs,
@@ -399,6 +450,7 @@ class _MangrinShellState extends State<MangrinShell> {
                         ),
                         _SmoothTabSlot(
                           active: _currentTab == MangrinTab.stack,
+                          direction: _tabDirection,
                           child: StackTabView(
                             library: widget.library,
                             prefs: widget.prefs,
@@ -406,6 +458,7 @@ class _MangrinShellState extends State<MangrinShell> {
                               _stackBackHandler = handler;
                             },
                             onBrowseHome: () => setState(() {
+                              _tabDirection = -1;
                               _currentTab = MangrinTab.home;
                               _navVisible = true;
                               _lastBackPress = null;
@@ -414,6 +467,7 @@ class _MangrinShellState extends State<MangrinShell> {
                         ),
                         _SmoothTabSlot(
                           active: _currentTab == MangrinTab.you,
+                          direction: _tabDirection,
                           child: YouTabView(
                             prefs: widget.prefs,
                             library: widget.library,
@@ -444,11 +498,14 @@ class _MangrinShellState extends State<MangrinShell> {
                                 onTabSelected: (tab) {
                                   if (tab == _currentTab) return;
                                   setState(() {
+                                    _tabDirection =
+                                        tab.index > _currentTab.index ? 1 : -1;
                                     _currentTab = tab;
                                     _navVisible = true;
                                     _lastBackPress = null;
                                   });
                                 },
+                                onTabLongPressed: _handleTabLongPressed,
                               ),
                             ),
                           ),
@@ -470,10 +527,12 @@ class _MangrinShellState extends State<MangrinShell> {
 class _SmoothTabSlot extends StatefulWidget {
   const _SmoothTabSlot({
     required this.active,
+    required this.direction,
     required this.child,
   });
 
   final bool active;
+  final int direction;
   final Widget child;
 
   @override
@@ -494,6 +553,8 @@ class _SmoothTabSlotState extends State<_SmoothTabSlot> {
   @override
   Widget build(BuildContext context) {
     final active = widget.active;
+    final dir = widget.direction >= 0 ? 1.0 : -1.0;
+    final inactiveOffset = Offset(active ? 0 : -0.022 * dir, 0);
     return Offstage(
       offstage: !active && !_visible,
       child: IgnorePointer(
@@ -502,19 +563,19 @@ class _SmoothTabSlotState extends State<_SmoothTabSlot> {
           child: AnimatedOpacity(
             opacity: active ? 1.0 : 0.0,
             duration: MangrinSpecs.fastAnim,
-            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+            curve: MangrinCurves.expressive,
             onEnd: () {
               if (!widget.active && _visible && mounted) {
                 setState(() => _visible = false);
               }
             },
             child: AnimatedSlide(
-              offset: active ? Offset.zero : const Offset(0, 0.012),
-              duration: MangrinSpecs.fastAnim,
+              offset: active ? Offset.zero : inactiveOffset,
+              duration: const Duration(milliseconds: 260),
               curve: MangrinCurves.expressive,
               child: AnimatedScale(
-                scale: active ? 1.0 : 0.986,
-                duration: MangrinSpecs.fastAnim,
+                scale: active ? 1.0 : 0.982,
+                duration: const Duration(milliseconds: 260),
                 curve: MangrinCurves.expressive,
                 child: TickerMode(
                   enabled: active,

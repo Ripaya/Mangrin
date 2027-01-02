@@ -150,9 +150,17 @@ class CookieStore {
       if (value.isEmpty) {
         if (jar.remove(name) != null) changed = true;
         expJar?.remove(name);
-      } else if (jar[name] != value) {
-        jar[name] = value;
-        changed = true;
+      } else {
+        if (jar[name] != value) {
+          jar[name] = value;
+          changed = true;
+        }
+        // Replacing a cookie via merged Cookie header (e.g. fresh WebView
+        // challenge capture) must clear any stale finite expiry so the new
+        // value isn't pruned immediately on the next read.
+        if (expJar?.remove(name) != null) {
+          changed = true;
+        }
       }
     }
     if (expJar != null && expJar.isEmpty) _expiry.remove(host);

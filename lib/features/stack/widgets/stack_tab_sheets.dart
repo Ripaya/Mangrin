@@ -28,9 +28,9 @@ extension _StackTabSheetsX on _StackTabViewState {
                 rimWidth: 0.0,
                 shadows: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
-                    blurRadius: 28,
-                    offset: const Offset(0, 10),
+                    color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.08),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
                   ),
                 ],
                 child: ConstrainedBox(
@@ -231,9 +231,9 @@ extension _StackTabSheetsX on _StackTabViewState {
                 rimWidth: 0.0,
                 shadows: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.16),
-                    blurRadius: 28,
-                    offset: const Offset(0, 10),
+                    color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.08),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
                   ),
                 ],
                 child: ConstrainedBox(

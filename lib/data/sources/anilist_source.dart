@@ -91,6 +91,10 @@ class AniListSource implements MetadataSource {
     }
     tags {
       name
+      rank
+      isAdult
+      isMediaSpoiler
+      isGeneralSpoiler
     }
     staff(sort: RELEVANCE, perPage: 8) {
       edges {
@@ -118,6 +122,9 @@ class AniListSource implements MetadataSource {
       \$formatIn: [MediaFormat],
       \$genreIn: [String],
       \$tagIn: [String],
+      \$statusIn: [MediaStatus],
+      \$startDateGreater: FuzzyDateInt,
+      \$startDateLesser: FuzzyDateInt,
       \$sort: [MediaSort]
     ) {
       Page(page: \$page, perPage: \$perPage) {
@@ -128,6 +135,9 @@ class AniListSource implements MetadataSource {
           format_in: \$formatIn,
           genre_in: \$genreIn,
           tag_in: \$tagIn,
+          status_in: \$statusIn,
+          startDate_greater: \$startDateGreater,
+          startDate_lesser: \$startDateLesser,
           sort: \$sort,
           isAdult: false
         ) {
@@ -154,6 +164,10 @@ class AniListSource implements MetadataSource {
     genres
     tags {
       name
+      rank
+      isAdult
+      isMediaSpoiler
+      isGeneralSpoiler
     }
     description(asHtml: false)
     siteUrl
@@ -176,6 +190,9 @@ class AniListSource implements MetadataSource {
       \$formatIn: [MediaFormat],
       \$genreIn: [String],
       \$tagIn: [String],
+      \$statusIn: [MediaStatus],
+      \$startDateGreater: FuzzyDateInt,
+      \$startDateLesser: FuzzyDateInt,
       \$sort: [MediaSort]
     ) {
       Page(page: \$page, perPage: \$perPage) {
@@ -186,6 +203,9 @@ class AniListSource implements MetadataSource {
           format_in: \$formatIn,
           genre_in: \$genreIn,
           tag_in: \$tagIn,
+          status_in: \$statusIn,
+          startDate_greater: \$startDateGreater,
+          startDate_lesser: \$startDateLesser,
           sort: \$sort,
           isAdult: false
         ) {
@@ -325,33 +345,112 @@ class AniListSource implements MetadataSource {
   Future<int?> fetchChapterCount(int anilistId) async =>
       (await fetchChapterCountStatus(anilistId)).count;
 
+  /// Computes the current 3-month release season window and a rolling
+  /// two-season fallback window for early-season discovery.
+  static SeasonWindow currentSeasonWindow([DateTime? now]) {
+    final ref = now ?? DateTime.now();
+    final year = ref.year;
+    final month = ref.month;
+    final (String name, int startMonth, int endMonth) = switch (month) {
+      <= 3 => ('Winter', 1, 3),
+      <= 6 => ('Spring', 4, 6),
+      <= 9 => ('Summer', 7, 9),
+      _ => ('Fall', 10, 12),
+    };
+    final prevYear = startMonth == 1 ? year - 1 : year;
+    final prevStartMonth = startMonth == 1 ? 10 : startMonth - 3;
+    final endDay = DateTime(year, endMonth + 1, 0).day;
+    return SeasonWindow(
+      label: '$name $year',
+      key: '$year-${name.toLowerCase()}',
+      startFuzzy: (year * 10000) + (startMonth * 100),
+      expandedStartFuzzy: (prevYear * 10000) + (prevStartMonth * 100),
+      endFuzzy: (year * 10000) + (endMonth * 100) + endDay + 1,
+    );
+  }
+
+  /// Fetches the highest-trending / best-scored manga, manhwa, and webtoons
+  /// from the current release season (automatically widening to include the
+  /// previous season early in the quarter so the banner pool stays rich).
+  Future<List<MediaItem>> fetchSeasonalBest({
+    DateTime? now,
+    int page = 1,
+    int perPage = 30,
+  }) async {
+    final window = currentSeasonWindow(now);
+    final strictItems = await _executeQuery(
+      lite: true,
+      variables: _buildVariables(
+        page: page,
+        perPage: perPage,
+        statusIn: const ['RELEASING', 'FINISHED'],
+        startDateGreater: window.startFuzzy,
+        startDateLesser: window.endFuzzy,
+        sort: const ['TRENDING_DESC', 'SCORE_DESC', 'POPULARITY_DESC'],
+      ),
+    );
+    if (strictItems.length >= 12) return strictItems;
+
+    // Early in a new season (e.g. January), widen to the rolling 2-season
+    // window so the carousel always has plenty of strong, non-repetitive picks.
+    final widened = await _executeQuery(
+      lite: true,
+      variables: _buildVariables(
+        page: page,
+        perPage: perPage,
+        statusIn: const ['RELEASING', 'FINISHED'],
+        startDateGreater: window.expandedStartFuzzy,
+        startDateLesser: window.endFuzzy,
+        sort: const ['TRENDING_DESC', 'SCORE_DESC', 'POPULARITY_DESC'],
+      ),
+    );
+    final seen = <String>{};
+    final merged = <MediaItem>[];
+    for (final item in [...strictItems, ...widened]) {
+      if (seen.add(item.id)) merged.add(item);
+    }
+    return merged.take(perPage).toList(growable: false);
+  }
+
   /// Fetches full metadata for a single AniList manga ID.
-  Future<MediaItem?> fetchById(int anilistId) async {
-    const q =
+  Future<MediaItem?> fetchById(int anilistId) =>
+      _fetchSingle(id: anilistId);
+
+  /// Fetches full metadata for a single manga matched by MyAnimeList ID.
+  Future<MediaItem?> fetchByMalId(int malId) =>
+      _fetchSingle(idMal: malId);
+
+  Future<MediaItem?> _fetchSingle({int? id, int? idMal}) async {
+    final isMalLookup = id == null && idMal != null;
+    final selector = isMalLookup ? 'idMal: \$id, type: MANGA' : 'id: \$id, type: MANGA';
+    final lookupValue = isMalLookup ? idMal : id;
+    if (lookupValue == null || lookupValue <= 0) return null;
+    final q =
         '''
       query RefreshManga(\$id: Int) {
-        Media(id: \$id, type: MANGA) {
+        Media($selector) {
           $_mediaFields
         }
       }
     ''';
-    const liteQ =
+    final liteQ =
         '''
       query RefreshMangaLite(\$id: Int) {
-        Media(id: \$id, type: MANGA) {
+        Media($selector) {
           $_liteMediaFields
         }
       }
     ''';
+    final dedupePrefix = isMalLookup ? 'mal:$lookupValue' : '$lookupValue';
 
     Future<MediaItem?> run(String query) async {
       _throwIfRateLimited();
       final encodedBody = jsonEncode({
         'query': query,
-        'variables': {'id': anilistId},
+        'variables': {'id': lookupValue},
       });
       final response = await _engine.executeHttp(
-        dedupeKey: 'anilist:media:$anilistId:${query == liteQ ? 'lite' : 'full'}',
+        dedupeKey: 'anilist:media:$dedupePrefix:${query == liteQ ? 'lite' : 'full'}',
         retryOnRateLimit: false,
         () => _client
             .post(
@@ -514,6 +613,9 @@ class AniListSource implements MetadataSource {
     MediaFormat? formatFilter,
     List<String> genres = const [],
     List<String> tags = const [],
+    List<String> statusIn = const [],
+    int? startDateGreater,
+    int? startDateLesser,
   }) {
     final vars = <String, dynamic>{
       'page': page,
@@ -527,8 +629,15 @@ class AniListSource implements MetadataSource {
     if (genres.isNotEmpty) {
       vars['genreIn'] = genres;
     }
-    if (tags.isNotEmpty) {
-      vars['tagIn'] = tags;
+    final resolvedTags = <String>[...tags];
+    if (statusIn.isNotEmpty) {
+      vars['statusIn'] = statusIn;
+    }
+    if (startDateGreater != null) {
+      vars['startDateGreater'] = startDateGreater;
+    }
+    if (startDateLesser != null) {
+      vars['startDateLesser'] = startDateLesser;
     }
 
     switch (formatFilter) {
@@ -541,8 +650,10 @@ class AniListSource implements MetadataSource {
         vars['formatIn'] = ['MANGA', 'ONE_SHOT'];
         break;
       case MediaFormat.webtoon:
-        vars['country'] = 'CN';
         vars['formatIn'] = ['MANGA', 'ONE_SHOT'];
+        if (!resolvedTags.any((t) => t.toLowerCase() == 'webtoon')) {
+          resolvedTags.add('Webtoon');
+        }
         break;
       case MediaFormat.novel:
         vars['formatIn'] = ['NOVEL'];
@@ -551,6 +662,9 @@ class AniListSource implements MetadataSource {
       case null:
         vars['formatIn'] = ['MANGA', 'ONE_SHOT', 'NOVEL'];
         break;
+    }
+    if (resolvedTags.isNotEmpty) {
+      vars['tagIn'] = resolvedTags;
     }
 
     return vars;
@@ -647,4 +761,21 @@ class AniListException implements Exception {
 
 class AniListRateLimitException extends AniListException {
   const AniListRateLimitException(super.message);
+}
+
+/// AniList `FuzzyDateInt` boundaries for a 3-month release season.
+class SeasonWindow {
+  const SeasonWindow({
+    required this.label,
+    required this.key,
+    required this.startFuzzy,
+    required this.expandedStartFuzzy,
+    required this.endFuzzy,
+  });
+
+  final String label;
+  final String key;
+  final int startFuzzy;
+  final int expandedStartFuzzy;
+  final int endFuzzy;
 }

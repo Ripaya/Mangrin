@@ -253,8 +253,8 @@ extension _ChaptersScreenSheetsX on _ChaptersScreenState {
     String? sourceExtensionId,
     AppPreferencesRepository? prefs,
   ) {
-    final sourceId = MahomiService.sourceIdFromExtension(sourceExtensionId);
-    return (episode) => MahomiService.shared.getChapterPages(
+    final sourceId = SourceRouter.rawSourceIdFromExtension(sourceExtensionId);
+    return (episode) => SourceRouter.getChapterPages(
           episode,
           prefs: prefs,
           sourceId: sourceId,

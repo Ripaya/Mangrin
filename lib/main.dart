@@ -22,6 +22,7 @@ import 'data/services/chapter_download_service.dart';
 import 'data/services/chapter_release_service.dart';
 import 'data/services/history_service.dart';
 import 'data/services/mahomi_service.dart';
+import 'data/services/mihon_extension_service.dart';
 import 'data/services/personalization_service.dart';
 import 'data/services/update_events_service.dart';
 import 'features/shell/mangrin_shell.dart';
@@ -63,10 +64,17 @@ Future<void> main() async {
         () async {
           var checkedUpdates = false;
           try {
-            await MahomiService.shared.ensureBundleLoaded();
-            OnDevicePersonalizationEngine.shared.applyBundle(
-              MahomiService.shared.activeBundle,
-            );
+            if (prefs.mahomiEnabled) {
+              await MahomiService.shared.ensureBundleLoaded();
+              OnDevicePersonalizationEngine.shared.applyBundle(
+                MahomiService.shared.activeBundle,
+              );
+            }
+            if (prefs.aniyomiEnabled) {
+              await MihonExtensionService.shared.ensureReady(
+                allowDownload: false,
+              );
+            }
             if (prefs.autoUpdatesEnabled) {
               checkedUpdates = true;
               await AppUpdateService.shared.checkAll(
@@ -226,6 +234,16 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
             .consumeInitialNotificationPayload()
             .then(_onNotificationPayload),
       );
+      unawaited(
+        NativePlatformService.instance.consumeLastNativeCrash().then((trace) {
+          if (trace == null || !mounted) return;
+          CrashGuard.instance.recordCrash(
+            StateError('Previous native crash captured'),
+            StackTrace.fromString(trace),
+            context: 'Native Android crash log',
+          );
+        }),
+      );
     });
   }
 
@@ -299,7 +317,14 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
         () async {
           var checkedUpdates = false;
           try {
-            await MahomiService.shared.ensureBundleLoaded();
+            if (widget.prefs.mahomiEnabled) {
+              await MahomiService.shared.ensureBundleLoaded();
+            }
+            if (widget.prefs.aniyomiEnabled) {
+              await MihonExtensionService.shared.ensureReady(
+                allowDownload: false,
+              );
+            }
             if (widget.prefs.autoUpdatesEnabled) {
               checkedUpdates = true;
               await AppUpdateService.shared.checkAll(

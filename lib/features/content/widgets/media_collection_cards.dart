@@ -25,9 +25,9 @@ class _MediaListRow extends StatelessWidget {
         rimWidth: 0.0,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.05),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.025),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
         child: Material(

@@ -97,7 +97,7 @@ class SourceKeyExtractor(private val activity: Activity) {
     }
 
     fun destroy() {
-        mainHandler.post {
+        val cleanup = {
             destroyed = true
             finishActive(errorCode = "DESTROYED", errorMessage = "Activity destroyed")
             while (queue.isNotEmpty()) {
@@ -107,6 +107,11 @@ class SourceKeyExtractor(private val activity: Activity) {
                 } catch (_: Throwable) {
                 }
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            mainHandler.post(cleanup)
         }
     }
 

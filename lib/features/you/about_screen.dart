@@ -133,9 +133,11 @@ class _AboutScreenState extends State<AboutScreen> {
           ?prefs,
         ]),
         builder: (context, _) {
+          final mahomiEnabled = prefs?.mahomiEnabled ?? false;
           final mahomiVersion = _mahomi.activeMahomiVersion;
-          final mahomiLabel =
-              (mahomiVersion != null && mahomiVersion.trim().isNotEmpty)
+          final mahomiLabel = !mahomiEnabled
+              ? 'Off'
+              : (mahomiVersion != null && mahomiVersion.trim().isNotEmpty)
                   ? (mahomiVersion.startsWith('v')
                       ? mahomiVersion
                       : 'v$mahomiVersion')
@@ -193,9 +195,11 @@ class _AboutScreenState extends State<AboutScreen> {
                               borderRadius: BorderRadius.circular(22),
                               boxShadow: [
                                 BoxShadow(
-                                  color: colors.primary.withValues(alpha: 0.16),
-                                  blurRadius: 22,
-                                  offset: const Offset(0, 8),
+                                  color: Colors.black.withValues(
+                                    alpha: isDark ? 0.20 : 0.06,
+                                  ),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
                                 ),
                               ],
                             ),
@@ -248,10 +252,10 @@ class _AboutScreenState extends State<AboutScreen> {
                         shadows: [
                           BoxShadow(
                             color: Colors.black.withValues(
-                              alpha: isDark ? 0.28 : 0.05,
+                              alpha: isDark ? 0.16 : 0.025,
                             ),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
                         ],
                         child: Column(

@@ -67,4 +67,24 @@ void main() {
     clock = clock.add(const Duration(seconds: 61));
     expect(store.cookieHeaderForUrl('https://a.example.com/'), isNull);
   });
+
+  test('setCookieHeader clears stale finite expiry when updating cookie value',
+      () async {
+    var clock = DateTime.utc(2026, 12, 25, 0, 0);
+    final store = CookieStore(now: () => clock);
+    await store.load();
+    await store.setCookieHeaders('https://www.example.com/', [
+      'cf_clearance=old; Max-Age=60',
+    ]);
+    clock = clock.add(const Duration(seconds: 30));
+    await store.setCookieHeader(
+      'https://www.example.com/',
+      'cf_clearance=fresh_from_webview',
+    );
+    clock = clock.add(const Duration(seconds: 45));
+    expect(
+      store.cookieHeaderForUrl('https://www.example.com/'),
+      'cf_clearance=fresh_from_webview',
+    );
+  });
 }

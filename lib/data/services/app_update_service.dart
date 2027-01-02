@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:mahomi_plugin/mahomi_plugin.dart';
+import 'package:mangrin/data/services/mahomi/mahomi_plugin_compat.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/services/native_platform_service.dart';
@@ -736,7 +736,8 @@ class AppUpdateService extends ChangeNotifier {
     try {
       await Future.wait([
         _checkAppUpdateInner(prefs: prefs, force: force),
-        _checkMahomiUpdateInner(prefs: prefs, force: force),
+        if (prefs.mahomiEnabled)
+          _checkMahomiUpdateInner(prefs: prefs, force: force),
       ]);
       // Only advance the auto-check interval when checks actually succeeded so
       // a transient network failure retries cleanly instead of stalling 6 hours.

@@ -7,16 +7,22 @@ import '../../core/utils/network_error_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/app_update_service.dart';
+import '../../data/services/mahomi/mahomi_plugin_compat.dart';
 import '../../data/services/mahomi_service.dart';
+import '../../data/services/mihon_extension_service.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/mangrin_header.dart';
+import '../shell/widgets/mangrin_motion.dart';
 import '../shell/widgets/service_brand_icon.dart';
+import 'widgets/aniyomi_sources_section.dart';
 import 'widgets/update_prompt_sheet.dart';
 
-/// Mahomi control screen: morphed "Mahomi" header, ON/OFF toggle,
-/// Auto vs Manual source selection, error-triggered (Auto) or always-visible
-/// (Manual) WebView bot-check solver, and Default Chapter Language picker.
+/// Optional Sources control screen: morphed "Sources" header, Mahomi ON/OFF
+/// toggle (disabled by default on `compability`), Auto vs Manual selection,
+/// WebView bot-check solver, and Default Chapter Language picker.
+typedef SourcesScreen = MahomiScreen;
+
 class MahomiScreen extends StatefulWidget {
   const MahomiScreen({
     super.key,
@@ -43,6 +49,7 @@ class MahomiScreen extends StatefulWidget {
 class _MahomiScreenState extends State<MahomiScreen> {
   late final HeaderSearchController _searchController;
   final MahomiService _mahomi = MahomiService.shared;
+  final MihonExtensionService _mihon = MihonExtensionService.shared;
   final AppUpdateService _updates = AppUpdateService.shared;
   bool _refreshingBundle = false;
   final Set<String> _generatingKeySources = {};
@@ -51,9 +58,12 @@ class _MahomiScreenState extends State<MahomiScreen> {
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Sources', 'Language'],
+      filterOptions: const ['All', 'Sources', 'Extensions', 'Language'],
       sortOptions: const [],
     );
+    if (widget.prefs.aniyomiEnabled) {
+      _mihon.ensureReady(allowDownload: false);
+    }
   }
 
   @override
@@ -132,6 +142,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
         listenable: Listenable.merge([
           widget.prefs,
           _mahomi,
+          _mihon,
           _updates,
           _searchController,
         ]),
@@ -139,7 +150,11 @@ class _MahomiScreenState extends State<MahomiScreen> {
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter ?? 'All';
           final showSources = filter == 'All' || filter == 'Sources';
+          final showExtensions = filter == 'All' || filter == 'Extensions';
           final showLanguage = filter == 'All' || filter == 'Language';
+          final mahomiEnabled = widget.prefs.mahomiEnabled;
+          final aniyomiEnabled = widget.prefs.aniyomiEnabled;
+          final anySourceEnabled = mahomiEnabled || aniyomiEnabled;
           final isManual =
               widget.prefs.mahomiSourceMode == MahomiSourceMode.manual;
           // Only surface blocked-source warnings when no healthy source is
@@ -157,24 +172,38 @@ class _MahomiScreenState extends State<MahomiScreen> {
           bool matches(String text) => q.isEmpty || text.toLowerCase().contains(q);
 
           final showEnableCard =
-              filter == 'All' && matches('mahomi enable toggle');
+              (filter == 'All' || filter == 'Sources') &&
+              matches('mahomi enable toggle');
+          final showAniyomiToggle =
+              showExtensions &&
+              matches('aniyomi mihon tachiyomi extension repo plugin');
           final showModeCard =
-              showSources && matches('source selection mode auto manual');
+              mahomiEnabled &&
+              showSources &&
+              matches('source selection mode auto manual');
           final showBlockedCards =
-              showSources && !isManual && blockedSources.isNotEmpty;
+              mahomiEnabled &&
+              showSources &&
+              !isManual &&
+              blockedSources.isNotEmpty;
           final showManualCard =
+              mahomiEnabled &&
               showSources &&
               isManual &&
               matches('manual sources search metadata chapters pages webview');
           final showLangCard =
-              showLanguage && matches('default chapter language system');
+              anySourceEnabled &&
+              showLanguage &&
+              matches('default chapter language system');
           final showHealthAndBundle =
+              mahomiEnabled &&
               showSources &&
               matches(
                 'bundle sync refresh version cache sources health cookies keys signing generate',
               );
           final hasAnyCard =
               showEnableCard ||
+              showAniyomiToggle ||
               showModeCard ||
               showBlockedCards ||
               showManualCard ||
@@ -186,10 +215,10 @@ class _MahomiScreenState extends State<MahomiScreen> {
             slivers: [
               MangrinSliverHeader(
                 searchController: _searchController,
-                primaryPrefix: 'Mah',
-                contrastSuffix: 'omi',
-                underlineFromPrefix: 'Ma',
-                wordmarkKey: const ValueKey('mahomi_wordmark'),
+                primaryPrefix: 'Sou',
+                contrastSuffix: 'rces',
+                underlineFromPrefix: 'So',
+                wordmarkKey: const ValueKey('sources_wordmark'),
               ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
@@ -200,7 +229,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                 ),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
-                    if (_updates.mahomiBlockedByAppVersion) ...[
+                    if (mahomiEnabled && _updates.mahomiBlockedByAppVersion) ...[
                       MangrinUpdateCards(
                         prefs: widget.prefs,
                         updates: _updates,
@@ -230,32 +259,89 @@ class _MahomiScreenState extends State<MahomiScreen> {
                           ],
                         ),
                       ),
+                    if (showExtensions)
+                      MangrinEntrance(
+                        delayIndex: 0,
+                        child: AniyomiSourcesSection(
+                          prefs: widget.prefs,
+                          service: _mihon,
+                          searchQuery: q,
+                          showExtensionCards: showExtensions,
+                        ),
+                      ),
                     if (showEnableCard) ...[
-                      _Card(
-                        colors: colors,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Mahomi',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: colors.onBackground,
-                                ),
+                      MangrinEntrance(
+                        delayIndex: 1,
+                        child: _Card(
+                          colors: colors,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Mahomi (Optional)',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.onBackground,
+                                      ),
+                                    ),
+                                  ),
+                                  Switch.adaptive(
+                                    key: const ValueKey('mahomi_toggle'),
+                                    value: mahomiEnabled,
+                                    onChanged: (v) async {
+                                      await widget.prefs.setMahomiEnabled(v);
+                                      if (!context.mounted) return;
+                                      showMangrinSnackBar(
+                                        context,
+                                        v
+                                            ? 'Mahomi enabled'
+                                            : 'Mahomi disabled',
+                                      );
+                                    },
+                                  ),
+                                ],
                               ),
-                            ),
-                            Switch.adaptive(
-                              value: widget.prefs.mahomiEnabled,
-                              onChanged: widget.prefs.setMahomiEnabled,
-                            ),
-                          ],
+                              if (!kMahomiExternalPluginAvailable) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Compatibility build: external Mahomi plugin is optional and not bundled.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.mutedInk,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (showSources &&
-                        matches('source selection mode auto manual')) ...[
+                    AnimatedSize(
+                      duration: MangrinSpecs.normalAnim,
+                      curve: MangrinCurves.expressive,
+                      alignment: Alignment.topCenter,
+                      child: AnimatedSwitcher(
+                        duration: MangrinSpecs.fastAnim,
+                        switchInCurve: MangrinCurves.expressive,
+                        switchOutCurve: MangrinCurves.exit,
+                        child: !(showModeCard ||
+                                showBlockedCards ||
+                                showManualCard ||
+                                showHealthAndBundle)
+                            ? const SizedBox.shrink(
+                                key: ValueKey('mahomi_settings_hidden'),
+                              )
+                            : Column(
+                                key: const ValueKey('mahomi_settings_body'),
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (showModeCard) ...[
                       _Card(
                         colors: colors,
                         child: Column(
@@ -292,7 +378,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       const SizedBox(height: 12),
                     ],
                     // Auto mode: show WebView ONLY when a source hit an error / WAF
-                    if (showSources && !isManual && blockedSources.isNotEmpty) ...[
+                    if (showBlockedCards) ...[
                       for (final src in blockedSources) ...[
                         _Card(
                           colors: colors,
@@ -344,8 +430,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       ],
                     ],
                     // Manual mode: per-data-type source pickers + WebView button
-                    if (showSources && isManual &&
-                        matches('manual sources search metadata chapters pages webview')) ...[
+                    if (showManualCard) ...[
                       _Card(
                         colors: colors,
                         child: Column(
@@ -384,61 +469,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (showLanguage &&
-                        matches('default chapter language system')) ...[
-                      _Card(
-                        colors: colors,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Default Chapter Language',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: colors.onBackground,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              dropdownColor:
-                                  Theme.of(context).popupMenuTheme.color,
-                              initialValue: MahomiService.knownLanguages
-                                      .containsKey(
-                                        widget.prefs.defaultChapterLanguage,
-                                      )
-                                  ? widget.prefs.defaultChapterLanguage
-                                  : 'system',
-                              decoration: const InputDecoration(
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
-                                ),
-                              ),
-                              items: MahomiService.knownLanguages.entries
-                                  .map(
-                                    (e) => DropdownMenuItem(
-                                      value: e.key,
-                                      child: Text(e.value),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  widget.prefs.setDefaultChapterLanguage(v);
-                                }
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    if (showSources &&
-                        matches('bundle sync refresh version cache sources health cookies keys signing generate')) ...[
-                      if (showLanguage &&
-                          matches('default chapter language system'))
-                        const SizedBox(height: 12),
+                    if (showHealthAndBundle) ...[
                       _Card(
                         colors: colors,
                         child: Column(
@@ -707,7 +738,78 @@ class _MahomiScreenState extends State<MahomiScreen> {
                           ],
                         ),
                       ),
+                      const SizedBox(height: 12),
                     ],
+                                ],
+                              ),
+                      ),
+                    ),
+                    AnimatedSize(
+                      duration: MangrinSpecs.normalAnim,
+                      curve: MangrinCurves.expressive,
+                      alignment: Alignment.topCenter,
+                      child: AnimatedSwitcher(
+                        duration: MangrinSpecs.fastAnim,
+                        switchInCurve: MangrinCurves.expressive,
+                        switchOutCurve: MangrinCurves.exit,
+                        child: !showLangCard
+                            ? const SizedBox.shrink(
+                                key: ValueKey('lang_card_hidden'),
+                              )
+                            : _Card(
+                                key: const ValueKey('lang_card_visible'),
+                                colors: colors,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Default Chapter Language',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.onBackground,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    DropdownButtonFormField<String>(
+                                      isExpanded: true,
+                                      dropdownColor: Theme.of(context)
+                                          .popupMenuTheme
+                                          .color,
+                                      initialValue: MahomiService.knownLanguages
+                                              .containsKey(
+                                                widget.prefs
+                                                    .defaultChapterLanguage,
+                                              )
+                                          ? widget.prefs.defaultChapterLanguage
+                                          : 'system',
+                                      decoration: const InputDecoration(
+                                        contentPadding: EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                      items: MahomiService
+                                          .knownLanguages.entries
+                                          .map(
+                                            (e) => DropdownMenuItem(
+                                              value: e.key,
+                                              child: Text(e.value),
+                                            ),
+                                          )
+                                          .toList(),
+                                      onChanged: (v) {
+                                        if (v != null) {
+                                          widget.prefs
+                                              .setDefaultChapterLanguage(v);
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                    ),
                   ]),
                 ),
               ),
@@ -720,7 +822,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.colors, required this.child});
+  const _Card({super.key, required this.colors, required this.child});
   final MangrinColors colors;
   final Widget child;
 

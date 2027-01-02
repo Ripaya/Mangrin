@@ -17,6 +17,7 @@ import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/mahomi_service.dart';
+import '../../data/services/source_router.dart';
 import '../../data/services/personalization_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../content/widgets/content_action_pill.dart';
@@ -362,14 +363,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
           final readFraction = _chapters.isEmpty
               ? 0.0
               : (readTotal / _chapters.length).clamp(0.0, 1.0);
-          final isDark = Theme.of(context).brightness == Brightness.dark;
-          final isDefaultTertiary = colors.tertiary.toARGB32() ==
-              MangrinColors.brandTertiary.toARGB32();
-          final headerBg = isDefaultTertiary
-              ? (isDark ? const Color(0xFF161614) : const Color(0xFFECEAE4))
-              : colors.tertiary;
-          final headerFg =
-              isDefaultTertiary ? colors.onBackground : colors.onTertiary;
+          final headerBg = colors.headerSurface;
+          final headerFg = colors.headerForeground;
 
           final allowFloating = rows.isNotEmpty && _showFloatingPill;
           final pillTargetChapter = _targetChapterForPill(

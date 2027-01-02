@@ -18,6 +18,7 @@ import '../repositories/app_preferences_repository.dart';
 import '../repositories/library_repository.dart';
 import 'download_models.dart';
 import 'mahomi_service.dart';
+import 'source_router.dart';
 
 export 'download_models.dart' show ChapterDownloadTask, DownloadTaskStatus;
 

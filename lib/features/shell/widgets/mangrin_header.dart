@@ -441,14 +441,9 @@ class _MangrinHeaderDelegate extends SliverPersistentHeaderDelegate {
     // Use high-contrast editorial masthead surfaces when on the default stone
     // palette so the Crimson + Ink + Chartreuse wordmark meets WCAG contrast,
     // while still honoring any custom user hex tint.
-    final isDefaultTertiary =
-        colors.tertiary.toARGB32() == MangrinColors.brandTertiary.toARGB32();
-    final headerSurface = isDefaultTertiary
-        ? (isDark ? const Color(0xFF161614) : const Color(0xFFECEAE4))
-        : colors.tertiary;
-    final headerContrast = isDefaultTertiary
-        ? colors.onBackground
-        : colors.onTertiary;
+    final isDefaultTertiary = colors.isDefaultTertiary;
+    final headerSurface = colors.headerSurface;
+    final headerContrast = colors.headerForeground;
     final underlineTone = isDefaultTertiary && !isDark
         ? colors.secondaryInk
         : colors.secondary;
@@ -727,9 +722,9 @@ class _OpaqueSearchButton extends StatelessWidget {
         shape: BoxShape.circle,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.14),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+            color: Colors.black.withValues(alpha: 0.07),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -789,15 +784,6 @@ class _FilterPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: selected ? colors.primary : colors.surfaceControl,
         borderRadius: BorderRadius.circular(999),
-        boxShadow: selected
-            ? [
-                BoxShadow(
-                  color: colors.primary.withValues(alpha: 0.28),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ]
-            : null,
       ),
       child: Material(
         type: MaterialType.transparency,

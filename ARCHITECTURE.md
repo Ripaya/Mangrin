@@ -9,7 +9,9 @@ lib/
 ├── main.dart                     # App entrypoint, theme wiring, MangrinShell
 ├── core/
 │   ├── constants/                # App version, API endpoints, default feeds
-│   ├── navigation/               # MangrinPageRoute transitions
+│   ├── crash/                    # CrashGuard & route observer
+│   ├── navigation/               # MangrinPageRoute transitions & trailer observer
+│   ├── personalization/          # On-device personalization engine, rulebook & For You controller
 │   ├── services/                 # NativePlatformService, NotificationService (NotificationRoute)
 │   ├── theme/                    # MangrinColors (semantic tokens) & MangrinTheme
 │   └── utils/                    # HTML cleaner, date formatting, chapter utils, XML helpers
@@ -21,7 +23,8 @@ lib/
 │   │   │                         # PersonalizationService, personalization_models.dart, MahomiService
 │   │   └── mahomi/               # mahomi_models, mahomi_cache_codec, mahomi_transports, mahomi_adapters, mahomi_service_{bundle,matching,chapters}
 │   │   ├── downloads/            # chapter_download_storage.dart, chapter_download_worker.dart
-│   │   └── source_keys/          # source_key_models.dart, source_key_store.dart, source_key_extractor.dart
+│   │   ├── source_keys/          # source_key_models.dart, source_key_store.dart, source_key_extractor.dart
+│   │   └── voting/               # Decentralized Nostr relay client, event codec & vote service
 │   └── sources/                  # AniListSource, MalRssSource, MangrinCustomSource
 └── features/
     ├── shell/
@@ -79,7 +82,7 @@ lib/
 2. **Stack** — Unified personal reading tracker & management hub across Manga, Manhwa, Webtoons, and Comics.
 3. **You** — Profile (PFP & name), Accounts & Sync (`AniListAuthService` + `TrackingSyncService`), Mahomi (`MahomiService`), Settings, Data & Security (`.mgb` selective backup/restore, lock, permissions, delete all), and About.
 
-## Reading, Sources & Sync (`0.3.9-alpha`)
+## Reading, Sources & Sync (`0.4.2-beta`)
 - **Tracking Sync (`TrackingSyncService`):** Saves on-device **Local Tracking** (`status`, `chaptersRead`, `rating`, `rereads`, `startDate`, `endDate`, `notes`, `isHidden`) for every title and syncs to `AniListAuthService` (`SaveMediaListEntry`) only when the title's explicit `anilistTrackingEnabled` toggle is on. Fetches/sends AniList manga custom lists (`Viewer.mediaListOptions.mangaList.customLists`, `MediaList.customLists`, `MediaListCollection.isCustomList`) without clobbering lists during chapter progress updates; `buildSaveMediaListPayload` feeds both the live mutation and the expandable payload preview inside `ContentTrackingSheet`.
 - **Shared Selection Chrome (`MangrinSelectionToolbar`):** Borderless matte frosted two-tier long-press toolbar shared across Stack, Chapters, and History screens.
 - **Mahomi Sources (`MahomiService` + `lib/data/services/mahomi/`):** Integrates native Dart sources via `mahomi_plugin`, single-file `bundle.json` loading with atomic cache, domain-validated `CookieStore`, WebView challenge handling, and on-device signing key generation (`SourceKeyExtractor.kt` + `source_key_service.dart`). Pinned sources (`sourcePinned` / `strictSource: true`) are strictly honored without silent fallback; Auto manual search queries all sources in parallel while keeping each candidate's `sourceId`.
