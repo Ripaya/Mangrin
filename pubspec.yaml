@@ -48,6 +48,10 @@ dependencies:
     git:
       url: https://github.com/aayush2622/DartotsuExtensionBridge.git
       ref: 338755ce066252205375e1895edfb7fc0feaef5a
+  cryptography: ^2.9.0
+  dio: ^5.12.0
+  flutter_qjs_next: ^2.2.3
+  path: ^1.9.1
 
 dev_dependencies:
   flutter_test:

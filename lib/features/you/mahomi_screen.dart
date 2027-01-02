@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
@@ -5,6 +7,7 @@ import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/network_error_utils.dart';
 import '../../core/utils/text_utils.dart';
+import '../../data/plugins/plugin_registry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/app_update_service.dart';
 import '../../data/services/mahomi_service.dart';
@@ -15,6 +18,7 @@ import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_motion.dart';
 import '../shell/widgets/service_brand_icon.dart';
 import 'widgets/aniyomi_sources_section.dart';
+import 'widgets/plugin_store_section.dart';
 import 'widgets/update_prompt_sheet.dart';
 
 /// Plugins control screen: morphed "Plugins" header (`Plug` in primary, `ins`
@@ -64,6 +68,16 @@ class _MahomiScreenState extends State<MahomiScreen> {
     );
     if (widget.prefs.aniyomiEnabled) {
       _mihon.ensureReady(allowDownload: false);
+    }
+    if (widget.prefs.mahomiEnabled) {
+      _mahomi.ensureBundleLoaded().then((_) {
+        if (mounted &&
+            widget.prefs.mahomiEnabled &&
+            _mahomi.statuses.isEmpty &&
+            _mahomi.isBundleConfigured) {
+          _mahomi.refreshBundle(force: false);
+        }
+      });
     }
   }
 
@@ -118,10 +132,11 @@ class _MahomiScreenState extends State<MahomiScreen> {
     if (!mounted) return;
     setState(() => _refreshingBundle = false);
     final versionLabel = res.bundle?.displayVersion;
+    final bundlePluginName = PluginRegistry.shared.bundlePluginName;
     final msg = res.updated
-        ? 'Updated to Mahomi ${versionLabel != null && versionLabel.isNotEmpty ? 'v$versionLabel' : 'latest'}'
+        ? 'Updated to $bundlePluginName ${versionLabel != null && versionLabel.isNotEmpty ? 'v$versionLabel' : 'latest'}'
         : res.skippedUnchanged
-            ? 'Mahomi is already up to date${versionLabel != null && versionLabel.isNotEmpty ? ' (v$versionLabel)' : ''}'
+            ? '$bundlePluginName is already up to date${versionLabel != null && versionLabel.isNotEmpty ? ' (v$versionLabel)' : ''}'
             : res.usedFallbackCache
                 ? 'Using cached bundle (refresh failed)'
                 : res.error != null
@@ -205,6 +220,9 @@ class _MahomiScreenState extends State<MahomiScreen> {
               matches(
                 'bundle sync refresh version cache sources health cookies keys signing generate',
               );
+          final showStoreSection =
+              (filter == 'All' || filter == 'Plugins') &&
+              matches('safe mode official plugin store browse installed community');
           final hasAnyCard =
               showEnableCard ||
               showPriorityCard ||
@@ -213,7 +231,8 @@ class _MahomiScreenState extends State<MahomiScreen> {
               showBlockedCards ||
               showManualCard ||
               showLangCard ||
-              showHealthAndBundle;
+              showHealthAndBundle ||
+              showStoreSection;
 
           return CustomScrollView(
             physics: const BouncingScrollPhysics(),
@@ -289,7 +308,8 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                       children: [
                                         Flexible(
                                           child: Text(
-                                            'Mahomi',
+                                            PluginRegistry
+                                                .shared.bundlePluginName,
                                             style: TextStyle(
                                               fontSize: 16,
                                               fontWeight: FontWeight.w800,
@@ -310,12 +330,24 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                     value: mahomiEnabled,
                                     onChanged: (v) async {
                                       await widget.prefs.setMahomiEnabled(v);
+                                      if (v) {
+                                        final cached =
+                                            await _mahomi.ensureBundleLoaded();
+                                        if (cached == null &&
+                                            _mahomi.isBundleConfigured) {
+                                          unawaited(
+                                            _mahomi.refreshBundle(force: false),
+                                          );
+                                        }
+                                      }
                                       if (!context.mounted) return;
+                                      final pName = PluginRegistry
+                                          .shared.bundlePluginName;
                                       showMangrinSnackBar(
                                         context,
                                         v
-                                            ? 'Mahomi enabled'
-                                            : 'Mahomi disabled',
+                                            ? '$pName enabled'
+                                            : '$pName disabled',
                                         tone: v
                                             ? MangrinToastTone.success
                                             : MangrinToastTone.info,
@@ -360,7 +392,11 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                 key: const ValueKey('plugin_priority_segment'),
                                 options: PluginPriority.values,
                                 value: widget.prefs.pluginPriority,
-                                labelOf: (p) => p.label,
+                                labelOf: (p) =>
+                                    PluginRegistry.shared
+                                        .byPriority(p)
+                                        ?.displayName ??
+                                    p.label,
                                 onChanged: (p) =>
                                     widget.prefs.setPluginPriority(p),
                               ),
@@ -858,6 +894,10 @@ class _MahomiScreenState extends State<MahomiScreen> {
                               ),
                       ),
                     ),
+                    if (showStoreSection) ...[
+                      const SizedBox(height: 12),
+                      PluginStoreSection(prefs: widget.prefs),
+                    ],
                   ]),
                 ),
               ),

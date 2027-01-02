@@ -114,6 +114,7 @@ class MangaballAdapterClient implements MahomiAdapterClient {
       Uri.parse(url),
       method: 'GET',
       headers: _headers,
+      timeoutMs: 10000,
     );
     _throwForBadStatus('MangaBall', res.status);
     final decoded = jsonDecode(res.text);
@@ -313,6 +314,7 @@ class MangadexAdapterClient implements MahomiAdapterClient {
       Uri.parse(url),
       method: 'GET',
       headers: _headers,
+      timeoutMs: 10000,
     );
     _throwForBadStatus('MangaDex', res.status);
     final decoded = jsonDecode(res.text);
@@ -568,6 +570,7 @@ class FanfoxAdapterClient implements MahomiAdapterClient {
       Uri.parse(url),
       method: 'GET',
       headers: _headers,
+      timeoutMs: 10000,
     );
     _throwForBadStatus('FanFox search', res.status);
     final html = res.text;
@@ -622,6 +625,7 @@ class FanfoxAdapterClient implements MahomiAdapterClient {
       Uri.parse('$origin/manga/$slug'),
       method: 'GET',
       headers: _headers,
+      timeoutMs: 10000,
     );
     _throwForBadStatus('FanFox chapters', res.status);
     final html = res.text;
@@ -656,6 +660,7 @@ class FanfoxAdapterClient implements MahomiAdapterClient {
       Uri.parse('$origin/roll_manga/$path/1.html'),
       method: 'GET',
       headers: _headers,
+      timeoutMs: 10000,
     );
     _throwForBadStatus('FanFox pages', rollRes.status);
     final rollRe = RegExp(r'data-original="([^"]+)"', caseSensitive: false);
@@ -709,6 +714,7 @@ class FanfoxAdapterClient implements MahomiAdapterClient {
               Uri.parse(u),
               method: 'GET',
               headers: _headers,
+              timeoutMs: 8000,
             );
             return imgRe.firstMatch(pr.text)?.group(1);
           } catch (_) {

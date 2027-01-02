@@ -145,6 +145,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.8"
+  cryptography:
+    dependency: "direct main"
+    description:
+      name: cryptography
+      sha256: "3eda3029d34ec9095a27a198ac9785630fe525c0eb6a49f3d575272f8e792ef0"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.9.0"
   csslib:
     dependency: transitive
     description:
@@ -202,6 +210,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.4.3"
+  dio:
+    dependency: "direct main"
+    description:
+      name: dio
+      sha256: "3db13cc43fac8a1c83bab6e6a66772115f9c764395e83bf034df5f84913deecd"
+      url: "https://pub.dev"
+    source: hosted
+    version: "5.12.0"
+  dio_web_adapter:
+    dependency: transitive
+    description:
+      name: dio_web_adapter
+      sha256: "979202d0c1d83c52cbe46fbde2b170152836fc25a7cfc52f74535e7a2c1f71dc"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.3"
   encrypt:
     dependency: transitive
     description:
@@ -374,6 +398,14 @@ packages:
       url: "https://github.com/aayush2622/flutter_qjs.git"
     source: git
     version: "0.0.1"
+  flutter_qjs_next:
+    dependency: "direct main"
+    description:
+      name: flutter_qjs_next
+      sha256: a06b4ac4492e7a63634a471a706b14c8bbf56216839708f41a2a286b9f13c216
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.3"
   flutter_test:
     dependency: "direct dev"
     description: flutter
@@ -778,7 +810,7 @@ packages:
     source: hosted
     version: "3.0.0"
   path:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: path
       sha256: "75cca69d1490965be98c73ceaea117e8a04dd21217b37b292c9ddbec0d955bc5"

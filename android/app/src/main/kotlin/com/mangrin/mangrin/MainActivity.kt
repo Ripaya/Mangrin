@@ -81,6 +81,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var pendingWebViewResult: MethodChannel.Result? = null
     private var sourceKeyExtractor: SourceKeyExtractor? = null
+    private var nativeAddonHost: NativeAddonHost? = null
     private var notificationActionListener: ((String) -> Unit)? = null
     private var pendingGalleryResult: MethodChannel.Result? = null
     private var pendingGallerySave: PendingGallerySave? = null
@@ -185,6 +186,10 @@ class MainActivity : FlutterFragmentActivity() {
                     notificationActionListener = null
                 }
             })
+
+        nativeAddonHost = NativeAddonHost(applicationContext)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NativeAddonHost.CHANNEL_NAME)
+            .setMethodCallHandler(nativeAddonHost)
 
         sourceKeyExtractor = SourceKeyExtractor(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.mangrin/source_keys")
@@ -625,6 +630,8 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (_: Exception) {
         }
         pendingWebViewResult = null
+        nativeAddonHost?.destroy()
+        nativeAddonHost = null
         sourceKeyExtractor?.destroy()
         sourceKeyExtractor = null
         ioExecutor.shutdownNow()

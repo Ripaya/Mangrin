@@ -113,8 +113,8 @@ class IoHttpTransport implements HttpTransport {
   IoHttpTransport();
 
   final HttpClient _client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 10)
-    ..idleTimeout = const Duration(seconds: 15)
+    ..connectionTimeout = const Duration(seconds: 7)
+    ..idleTimeout = const Duration(seconds: 10)
     ..autoUncompress = true;
 
   @override
@@ -123,40 +123,52 @@ class IoHttpTransport implements HttpTransport {
     Uri url, {
     Map<String, String> headers = const {},
     Uint8List? body,
-    Duration timeout = const Duration(seconds: 25),
+    Duration timeout = const Duration(seconds: 12),
     int maxBytes = 8 * 1024 * 1024,
   }) async {
-    final request = await _client.openUrl(method, url).timeout(timeout);
-    headers.forEach((k, v) => request.headers.set(k, v));
-    if (body != null && body.isNotEmpty) {
-      request.add(body);
-    }
-    final response = await request.close().timeout(timeout);
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(timeout)) {
-      builder.add(chunk);
-      if (builder.length > maxBytes) {
-        await response
-            .detachSocket()
-            .then((socket) => socket.destroy())
-            .catchError((_) {});
-        throw MahomiSourceException(
-          'response_too_large',
-          'Response exceeded $maxBytes bytes',
-          httpStatus: response.statusCode,
-        );
+    HttpClientRequest? request;
+    try {
+      request = await _client.openUrl(method, url).timeout(timeout);
+      headers.forEach((k, v) => request!.headers.set(k, v));
+      if (body != null && body.isNotEmpty) {
+        request.add(body);
       }
+      final response = await request.close().timeout(timeout);
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(timeout)) {
+        builder.add(chunk);
+        if (builder.length > maxBytes) {
+          request.abort();
+          try {
+            await response.detachSocket().then((socket) => socket.destroy());
+          } catch (_) {}
+          throw MahomiSourceException(
+            'response_too_large',
+            'Response exceeded $maxBytes bytes',
+            httpStatus: response.statusCode,
+          );
+        }
+      }
+      final outHeaders = <String, String>{};
+      response.headers.forEach((name, values) {
+        outHeaders[name.toLowerCase()] = values.join('\n');
+      });
+      return TransportResponse(
+        status: response.statusCode,
+        headers: outHeaders,
+        body: builder.takeBytes(),
+        url: url.toString(),
+      );
+    } on TimeoutException {
+      // Abort the underlying socket so dead connections never hang the pool.
+      request?.abort();
+      rethrow;
+    } on MahomiSourceException {
+      rethrow;
+    } catch (_) {
+      request?.abort();
+      rethrow;
     }
-    final outHeaders = <String, String>{};
-    response.headers.forEach((name, values) {
-      outHeaders[name.toLowerCase()] = values.join('\n');
-    });
-    return TransportResponse(
-      status: response.statusCode,
-      headers: outHeaders,
-      body: builder.takeBytes(),
-      url: url.toString(),
-    );
   }
 }
 
@@ -903,8 +915,27 @@ class MahomiBundleLoader {
               retryable: res.status >= 500 || res.status == 429,
             );
           }
-          final contentType = (res.header('content-type') ?? '').toLowerCase();
-          final rawText = res.text;
+          var contentType = (res.header('content-type') ?? '').toLowerCase();
+          var rawText = res.text;
+          // Google Drive sometimes serves a virus-scan confirmation page for
+          // larger JSON bundles; follow the direct download link once if safe.
+          if ((contentType.contains('text/html') ||
+                  rawText.trimLeft().startsWith('<')) &&
+              rawText.contains('drive.usercontent.google.com') &&
+              hops < 5) {
+            final match = RegExp(
+              r'action="(https://drive\.usercontent\.google\.com/download[^"]*)"',
+              caseSensitive: false,
+            ).firstMatch(rawText);
+            final directRaw = match?.group(1)?.replaceAll('&amp;', '&');
+            final directUri = directRaw != null ? Uri.tryParse(directRaw) : null;
+            if (directUri != null && isAllowedDriveHost(directUri.host)) {
+              res = await fetcher.get(directUri);
+              contentType = (res.header('content-type') ?? '').toLowerCase();
+              rawText = res.text;
+              hops++;
+            }
+          }
           if (contentType.contains('text/html') ||
               rawText.trimLeft().startsWith('<')) {
             throw const MahomiSourceException(
@@ -1126,7 +1157,7 @@ class MangafireClient {
         Uri.parse(url),
         method: 'GET',
         headers: {...headers, 'Accept': 'application/json'},
-        timeoutMs: 25000,
+        timeoutMs: 9000,
         maxBytes: 8 * 1024 * 1024,
         retries: 0,
       );

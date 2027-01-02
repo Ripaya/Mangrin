@@ -59,6 +59,9 @@ extension MahomiServiceMatchingX on MahomiService {
     AppPreferencesRepository? prefs,
   }) async {
     await ensureBundleLoaded();
+    if (_statuses.isEmpty && isBundleConfigured) {
+      await refreshBundle(force: false);
+    }
     final hasForced = forcedSourceId != null && forcedSourceId.isNotEmpty;
     final candidates = _candidateSourceIds(
       'search',
@@ -420,6 +423,9 @@ extension MahomiServiceMatchingX on MahomiService {
     bool forceRefresh = false,
   }) async {
     await ensureBundleLoaded();
+    if (_statuses.isEmpty && isBundleConfigured) {
+      await refreshBundle(force: false);
+    }
     final hasForced = forcedSourceId != null && forcedSourceId.isNotEmpty;
     final effectiveStrict = hasForced && strictSource;
     final candidates = _candidateSourceIds(
@@ -516,6 +522,9 @@ extension MahomiServiceMatchingX on MahomiService {
     AppPreferencesRepository? prefs,
   }) async {
     await ensureBundleLoaded();
+    if (_statuses.isEmpty && isBundleConfigured) {
+      await refreshBundle(force: false);
+    }
     final hasForced = forcedSourceId != null && forcedSourceId.isNotEmpty;
     final candidates = _candidateSourceIds(
       'chapters',
@@ -560,7 +569,7 @@ extension MahomiServiceMatchingX on MahomiService {
         remoteCountFuture = _anilistSource
             .fetchChapterCountStatus(anilistId)
             .timeout(
-              const Duration(seconds: 4),
+              const Duration(milliseconds: 1800),
               onTimeout: () => (reachable: false, count: null),
             )
             .catchError((_) => (reachable: false, count: null));
@@ -618,8 +627,9 @@ extension MahomiServiceMatchingX on MahomiService {
     }
 
     // Hedged source dispatch: start the primary source immediately, and if it
-    // hasn't finished within 1.5s, launch the next candidate in parallel so a
-    // slow or blocked source never stalls chapter loading.
+    // hasn't finished within 1.4s, launch the next candidate in parallel —
+    // rescheduling the hedge timer on each launch so a pair of stalled sources
+    // never blocks healthy fallbacks behind them.
     MahomiLoadResult? winningResult;
     if (candidates.length == 1) {
       winningResult = await trySource(candidates.first);
@@ -628,44 +638,52 @@ extension MahomiServiceMatchingX on MahomiService {
       var remaining = candidates.length;
       var cancelled = false;
       var nextIndex = 0;
-
-      void launchNext() {
-        if (cancelled || nextIndex >= candidates.length) return;
-        final sourceId = candidates[nextIndex++];
-        trySource(sourceId).then((res) {
-          remaining--;
-          if (res != null && !completer.isCompleted) {
-            cancelled = true;
-            completer.complete(res);
-            return;
-          }
-          if (remaining == 0 && !completer.isCompleted) {
-            completer.complete(null);
-            return;
-          }
-          if (!cancelled) launchNext();
-        }, onError: (Object e) {
-          // trySource should never reject, but never leave the hedge counter
-          // dangling (which would hang the whole dispatch).
-          remaining--;
-          firstError ??= e;
-          if (remaining == 0 && !completer.isCompleted) {
-            completer.complete(null);
-            return;
-          }
-          if (!cancelled) launchNext();
-        });
-      }
-
-      launchNext();
       Timer? hedgeTimer;
-      if (nextIndex < candidates.length) {
-        hedgeTimer = Timer(const Duration(milliseconds: 1500), () {
+      late void Function() launchNext;
+
+      void scheduleHedge() {
+        hedgeTimer?.cancel();
+        if (cancelled || completer.isCompleted || nextIndex >= candidates.length) {
+          return;
+        }
+        hedgeTimer = Timer(const Duration(milliseconds: 1400), () {
           if (!cancelled && !completer.isCompleted) {
             launchNext();
           }
         });
       }
+
+      launchNext = () {
+        if (cancelled || nextIndex >= candidates.length) return;
+        final sourceId = candidates[nextIndex++];
+        scheduleHedge();
+        trySource(sourceId).then((res) {
+          remaining--;
+          if (res != null && !completer.isCompleted) {
+            cancelled = true;
+            hedgeTimer?.cancel();
+            completer.complete(res);
+            return;
+          }
+          if (remaining == 0 && !completer.isCompleted) {
+            hedgeTimer?.cancel();
+            completer.complete(null);
+            return;
+          }
+          if (!cancelled) launchNext();
+        }, onError: (Object e) {
+          remaining--;
+          firstError ??= e;
+          if (remaining == 0 && !completer.isCompleted) {
+            hedgeTimer?.cancel();
+            completer.complete(null);
+            return;
+          }
+          if (!cancelled) launchNext();
+        });
+      };
+
+      launchNext();
       winningResult = await completer.future;
       hedgeTimer?.cancel();
     }

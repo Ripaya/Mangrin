@@ -343,6 +343,9 @@ extension MahomiServiceChaptersX on MahomiService {
     bool forceRefresh = false,
   }) async {
     await ensureBundleLoaded();
+    if (_statuses.isEmpty && isBundleConfigured) {
+      await refreshBundle(force: false);
+    }
     final resolvedSourceId =
         _sourceIdForEpisode(episode, explicitSourceId: sourceId) ??
         _requireSourceId('pages', prefs: prefs);

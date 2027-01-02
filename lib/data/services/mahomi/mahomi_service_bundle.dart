@@ -276,15 +276,14 @@ extension MahomiServiceBundleX on MahomiService {
   }
 
   /// Runs [operation]; if it fails with a key rotation error, refreshes the
-  /// bundle once (single-flight) and retries [operation] exactly once.
+  /// bundle once (single-flight) and retries ONLY when a newer bundle arrived.
   Future<T> _withKeyRotationRecovery<T>(Future<T> Function() operation) async {
     try {
       return await operation();
     } on MahomiSourceException catch (e) {
       if (!e.isKeyRotation) rethrow;
-      await _refreshBundleSingleFlight();
-      // The refreshed bundle may not have registered a new signature yet;
-      // clear key cooldowns so the single retry can reach the sources again.
+      final res = await _refreshBundleSingleFlight();
+      if (!res.updated) rethrow;
       _keysRotatedUntil.clear();
       return await operation();
     }

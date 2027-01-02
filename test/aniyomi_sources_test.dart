@@ -107,14 +107,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
 
     expect(find.byKey(const ValueKey('plugins_wordmark')), findsOneWidget);
-    expect(find.text('Aniyomi / Mihon'), findsOneWidget);
+    expect(find.text('Aniyomi / Mihon'), findsNWidgets(2));
     expect(find.text('Mahomi'), findsNWidgets(2));
     expect(find.text('Plugin Priority'), findsOneWidget);
     expect(find.byKey(const ValueKey('plugin_priority_segment')), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('plugin_priority_segment')),
-        matching: find.text('Mihon / Aniyomi'),
+        matching: find.text('Aniyomi / Mihon'),
       ),
       findsOneWidget,
     );
