@@ -91,7 +91,6 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _defaultFormat = MediaFormat.manga;
     _autoExpireUpdates = true;
     _enableMalNews = true;
-    _personalizationEnabled = true;
     _usePasswordToUnlock = false;
     _useBiometricsToUnlock = false;
     _seenStoryKeys = {};
@@ -102,6 +101,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _notificationPrompted = false;
     _mahomiEnabled = false;
     _aniyomiEnabled = false;
+    _pluginsSafeMode = false;
     _pluginPriority = PluginPriority.mihon;
     _defaultCategory = AppPreferencesRepository.initialDefaultCategory;
     _backgroundMode = AppBackgroundMode.staticColor;
@@ -194,7 +194,6 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       'defaultFormat': _defaultFormat.name,
       'autoExpireUpdates': _autoExpireUpdates,
       'enableMalNews': _enableMalNews,
-      'personalizationEnabled': _personalizationEnabled,
       'usePasswordToUnlock': _usePasswordToUnlock,
       'useBiometricsToUnlock': _useBiometricsToUnlock,
       'gridColumns': _gridColumns,
@@ -203,6 +202,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       'readerKeepScreenOn': _readerKeepScreenOn,
       'mahomiEnabled': _mahomiEnabled,
       'aniyomiEnabled': _aniyomiEnabled,
+      'pluginsSafeMode': _pluginsSafeMode,
       'pluginPriority': _pluginPriority.name,
       'defaultCategory': _defaultCategory,
       'notificationPrompted': _notificationPrompted,
@@ -265,7 +265,6 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _defaultFormat = MediaFormat.fromKey(str(json['defaultFormat']));
     _autoExpireUpdates = boolean(json['autoExpireUpdates']) ?? true;
     _enableMalNews = boolean(json['enableMalNews']) ?? true;
-    _personalizationEnabled = boolean(json['personalizationEnabled']) ?? true;
     _usePasswordToUnlock = boolean(json['usePasswordToUnlock']) ?? false;
     _useBiometricsToUnlock = _usePasswordToUnlock &&
         (boolean(json['useBiometricsToUnlock']) ?? false);
@@ -297,6 +296,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _notificationPrompted = boolean(json['notificationPrompted']) ?? false;
     _mahomiEnabled = boolean(json['mahomiEnabled']) ?? false;
     _aniyomiEnabled = boolean(json['aniyomiEnabled']) ?? false;
+    _pluginsSafeMode = boolean(json['pluginsSafeMode']) ?? false;
     _pluginPriority = PluginPriority.fromKey(str(json['pluginPriority']));
     final rawDefCat = str(json['defaultCategory'])?.trim();
     _defaultCategory = (rawDefCat != null && rawDefCat.isNotEmpty)

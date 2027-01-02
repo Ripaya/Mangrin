@@ -35,7 +35,6 @@ class AppPreferencesRepository extends ChangeNotifier {
   MediaFormat _defaultFormat = MediaFormat.manga;
   bool _autoExpireUpdates = true;
   bool _enableMalNews = true;
-  bool _personalizationEnabled = true;
 
   bool _usePasswordToUnlock = false;
   bool _useBiometricsToUnlock = false;
@@ -47,6 +46,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool _notificationPrompted = false;
   bool _mahomiEnabled = false;
   bool _aniyomiEnabled = false;
+  bool _pluginsSafeMode = false;
   PluginPriority _pluginPriority = PluginPriority.mihon;
   String _defaultCategory = initialDefaultCategory;
   bool _isLoaded = false;
@@ -124,7 +124,6 @@ class AppPreferencesRepository extends ChangeNotifier {
   MediaFormat get defaultFormat => _defaultFormat;
   bool get autoExpireUpdates => _autoExpireUpdates;
   bool get enableMalNews => _enableMalNews;
-  bool get personalizationEnabled => _personalizationEnabled;
 
   bool get usePasswordToUnlock => _usePasswordToUnlock;
   bool get useBiometricsToUnlock => _useBiometricsToUnlock;
@@ -136,6 +135,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get notificationPrompted => _notificationPrompted;
   bool get mahomiEnabled => _mahomiEnabled;
   bool get aniyomiEnabled => _aniyomiEnabled;
+  bool get pluginsSafeMode => _pluginsSafeMode;
   PluginPriority get pluginPriority => _pluginPriority;
   String get defaultCategory => _defaultCategory;
   bool get isLoaded => _isLoaded;
@@ -571,6 +571,13 @@ class AppPreferencesRepository extends ChangeNotifier {
     await _persistSettings();
   }
 
+  Future<void> setPluginsSafeMode(bool value) async {
+    if (_pluginsSafeMode == value) return;
+    _pluginsSafeMode = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
   Future<void> setPluginPriority(PluginPriority priority) async {
     if (_pluginPriority == priority) return;
     _pluginPriority = priority;
@@ -724,13 +731,6 @@ class AppPreferencesRepository extends ChangeNotifier {
 
   Future<void> setEnableMalNews(bool value) async {
     _enableMalNews = value;
-    notifyListeners();
-    await _persistSettings();
-  }
-
-  Future<void> setPersonalizationEnabled(bool value) async {
-    if (_personalizationEnabled == value) return;
-    _personalizationEnabled = value;
     notifyListeners();
     await _persistSettings();
   }

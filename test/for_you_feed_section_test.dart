@@ -1,334 +1,245 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mangrin/core/personalization/for_you_feed_controller.dart';
-import 'package:mangrin/core/personalization/on_device_personalization_engine.dart';
-import 'package:mangrin/core/personalization/personalization_math.dart';
-import 'package:mangrin/core/personalization/personalization_rulebook.dart';
-import 'package:mangrin/core/personalization/personalization_store_models.dart';
 import 'package:mangrin/core/theme/mangrin_theme.dart';
 import 'package:mangrin/data/models/media_format.dart';
 import 'package:mangrin/data/models/media_item.dart';
+import 'package:mangrin/data/models/news_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
-import 'package:mangrin/data/models/reading_status.dart';
-import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
-import 'package:mangrin/data/repositories/metadata_repository.dart';
-import 'package:mangrin/data/services/anilist_auth_service.dart';
-import 'package:mangrin/features/content/media_collection_view.dart';
-import 'package:mangrin/features/home/widgets/expandable_media_section.dart';
+import 'package:mangrin/data/services/banner_curator.dart';
+import 'package:mangrin/features/home/for_you_feed_controller.dart';
 import 'package:mangrin/features/home/widgets/for_you_feed_section.dart';
+import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-class _FakePagingMetadata extends MetadataRepository {
-  int byGenresCalls = 0;
-  int sortedCalls = 0;
-
-  @override
-  Future<List<MediaItem>> fetchByGenres({
-    required List<String> genres,
-    List<String> sort = const ['POPULARITY_DESC', 'SCORE_DESC'],
-    MediaFormat? formatFilter,
-    int page = 1,
-    int perPage = 24,
-    bool forceRefresh = false,
-  }) async {
-    byGenresCalls++;
-    return [
-      for (var i = 0; i < 8; i++)
-        MediaItem(
-          id: 'anilist:p${page}_${genres.join('_')}_$i',
-          source: 'anilist',
-          title: 'Paged ${genres.firstOrNull ?? 'Pick'} $page-$i',
-          format: MediaFormat.manga,
-          publishingStatus: PublishingStatus.releasing,
-          genres: genres.isEmpty ? const ['Drama'] : genres,
-          averageScore: 8.2,
-        ),
-    ];
-  }
-
-  @override
-  Future<List<MediaItem>> fetchSorted({
-    required List<String> sort,
-    int page = 1,
-    int perPage = 24,
-    MediaFormat? formatFilter,
-    bool forceRefresh = false,
-  }) async {
-    sortedCalls++;
-    return [
-      for (var i = 0; i < 8; i++)
-        MediaItem(
-          id: 'anilist:s${page}_$i',
-          source: 'anilist',
-          title: 'Sorted Pick $page-$i',
-          format: MediaFormat.manga,
-          publishingStatus: PublishingStatus.releasing,
-          genres: const ['Adventure'],
-          averageScore: 8.4,
-        ),
-    ];
-  }
-}
 
 MediaItem _item(
   String id,
   String title, {
-  List<String> genres = const ['Action'],
-  double score = 8.0,
-}) =>
-    MediaItem(
-      id: id,
-      source: 'anilist',
-      title: title,
-      format: MediaFormat.manga,
-      publishingStatus: PublishingStatus.releasing,
-      genres: genres,
-      averageScore: score,
-    );
+  PublishingStatus status = PublishingStatus.releasing,
+  List<String> genres = const [],
+  List<String> tags = const [],
+  double? averageScore = 8.0,
+  int? popularity = 25000,
+  int? endYear,
+  int? endMonth,
+  String? bannerUrl = 'https://example.com/banner.jpg',
+  String? coverUrl = 'https://example.com/cover.jpg',
+}) {
+  return MediaItem(
+    id: id,
+    source: 'anilist',
+    title: title,
+    format: MediaFormat.manga,
+    publishingStatus: status,
+    genres: genres,
+    tags: tags,
+    averageScore: averageScore,
+    popularity: popularity,
+    endYear: endYear,
+    endMonth: endMonth,
+    bannerUrl: bannerUrl,
+    coverUrl: coverUrl,
+  );
+}
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('resolveForYouSectionTitle prefers tracking service, then custom name, then For You', () async {
-    final sp = await SharedPreferences.getInstance();
-    final prefs = AppPreferencesRepository(prefs: sp);
-    final auth = AniListAuthService(prefs: sp);
-    await Future.wait([prefs.load(), auth.load()]);
-
-    expect(resolveForYouSectionTitle(prefs: prefs, anilistAuth: auth), 'For You');
-
-    await prefs.setDisplayName('Kuro');
-    expect(resolveForYouSectionTitle(prefs: prefs, anilistAuth: auth), 'For Kuro');
-
-    await auth.restoreBackupMap({
-      'accessToken': 'tok_123',
-      'expiresAt': DateTime.now().add(const Duration(days: 2)).toIso8601String(),
-      'viewerName': 'AniKuro',
-    });
-    expect(resolveForYouSectionTitle(prefs: prefs, anilistAuth: auth), 'For AniKuro');
-
-    await auth.logOut();
-    await prefs.setDisplayName('Reader');
-    expect(resolveForYouSectionTitle(prefs: prefs, anilistAuth: auth), 'For You');
-  });
-
-  test('computeTwoLayerRecommendations keeps upper favorable, lower neutral untried, avoids disliked, and omits reasons', () {
-    final nowMs = DateTime(2026, 12, 29).millisecondsSinceEpoch;
-    final state = UserModelState.initial().copyWith(
-      shortTermTagsJson: jsonEncode({'romance': 2.2, 'horror': -1.4}),
-      longTermTagsJson: jsonEncode({'romance': 3.5, 'slice of life': 2.0, 'horror': -1.8}),
-      totalEvents: 12,
-    );
-
-    final candidates = [
-      CandidateItem.fromMediaItem(_item('anilist:1', 'Sweet Romance', genres: ['Romance', 'Slice of Life'], score: 8.6), source: 'anilist_edges', fetchedAtMs: nowMs),
-      CandidateItem.fromMediaItem(_item('mal:1', 'Sweet Romance', genres: ['Romance', 'Slice of Life'], score: 8.6), source: 'jikan_mal', fetchedAtMs: nowMs),
-      CandidateItem.fromMediaItem(_item('anilist:2', 'Quiet Library Mystery', genres: ['Mystery'], score: 8.5), source: 'anilist_edges', fetchedAtMs: nowMs),
-      CandidateItem.fromMediaItem(_item('anilist:3', 'Track & Field Days', genres: ['Sports'], score: 8.2), source: 'anilist_edges', fetchedAtMs: nowMs),
-      CandidateItem.fromMediaItem(_item('anilist:4', 'Bloody Manor', genres: ['Horror'], score: 9.0), source: 'anilist_edges', fetchedAtMs: nowMs),
-      CandidateItem.fromMediaItem(_item('anilist:5', 'Warm Cafe Romance', genres: ['Romance'], score: 8.0), source: 'anilist_edges', fetchedAtMs: nowMs),
-    ];
-
-    final out = computeTwoLayerRecommendations(
-      TwoLayerRecommendationInput(
-        rulebook: PersonalizationRulebook.defaults,
-        candidates: candidates,
-        libraryRecords: const [],
-        modelState: state,
-        nowMs: nowMs,
-        upperLimit: 2,
-        lowerLimit: 2,
-      ),
-    );
-
-    // Upper favors Romance and deduplicates cross-source duplicate titles.
-    expect(out.upper.map((e) => e.titleId).toSet(), {'anilist:1', 'anilist:5'});
-    expect(out.upper.every((e) => e.reason.isEmpty), isTrue);
-
-    // Lower picks neutral untried genres (Mystery, Sports) and strictly avoids disliked Horror.
-    final lowerIds = out.lower.map((e) => e.titleId).toSet();
-    expect(lowerIds, containsAll(['anilist:2', 'anilist:3']));
-    expect(lowerIds, isNot(contains('anilist:4')));
-    expect(lowerIds.intersection(out.upper.map((e) => e.titleId).toSet()), isEmpty);
-    expect(out.lower.every((e) => e.reason.isEmpty), isTrue);
-  });
-
-  test('ForYouFeedController persists locked slots until refresh and paginates tail endlessly', () async {
-    final sp = await SharedPreferences.getInstance();
-    final library = LibraryRepository(prefs: sp);
-    final engine = OnDevicePersonalizationEngine(prefs: sp);
-    await Future.wait([library.load(), engine.load()]);
+  test('ForYouFeedController picks random content with gentle stack-tag boost and pins slots', () async {
+    final library = LibraryRepository();
+    await library.load();
     await library.trackMedia(
-      _item('anilist:seed', 'Seed Romance', genres: ['Romance']),
-      status: ReadingStatus.completed,
-      chaptersRead: 40,
+      _item(
+        'stack:1',
+        'Tracked Fantasy',
+        genres: const ['Fantasy', 'Adventure'],
+        tags: const ['Magic', 'Dungeon'],
+      ),
     );
 
     final pool = [
-      for (var i = 1; i <= 10; i++)
-        _item('anilist:r$i', 'Romance $i', genres: ['Romance'], score: 8.0 + (i % 3) * 0.2),
-      for (var i = 1; i <= 10; i++)
-        _item('anilist:m$i', 'Mystery $i', genres: ['Mystery'], score: 8.1),
+      for (var i = 0; i < 20; i++)
+        _item(
+          'tag:$i',
+          'Shared Tag Title $i',
+          genres: const ['Fantasy', 'Adventure'],
+          tags: const ['Magic'],
+        ),
+      for (var i = 0; i < 20; i++)
+        _item(
+          'rand:$i',
+          'Unrelated Title $i',
+          genres: const ['Sports', 'Comedy'],
+          tags: const ['School'],
+        ),
     ];
 
-    final controller = ForYouFeedController(prefs: sp);
-    await controller.load();
-    await controller.seedIfEmpty(
-      engine: engine,
-      library: library,
-      localSeedPool: pool,
-      useIsolate: false,
-    );
+    final ctrl = ForYouFeedController();
+    await ctrl.load();
+    await ctrl.seedIfEmpty(library: library, localSeedPool: pool);
 
-    final initialUpperIds = controller.upperItems.map((e) => e.id).toList();
-    final initialLowerIds = controller.lowerItems.map((e) => e.id).toList();
-    expect(initialUpperIds, isNotEmpty);
-    expect(initialLowerIds, isNotEmpty);
+    final initialUpper = ctrl.upperItems.map((e) => e.id).toList();
+    final initialLower = ctrl.lowerItems.map((e) => e.id).toList();
+    expect(initialUpper.length, ForYouFeedController.initialPerLayer);
+    expect(initialLower.length, ForYouFeedController.initialPerLayer);
+    // Tracked item must never show up in suggestions.
+    expect(initialUpper, isNot(contains('stack:1')));
+    expect(initialLower, isNot(contains('stack:1')));
+    // No overlap between upper and lower rows.
+    expect(initialUpper.toSet().intersection(initialLower.toSet()), isEmpty);
 
-    // Reload from disk -> exact slot order stays locked.
-    final reloaded = ForYouFeedController(prefs: sp);
-    await reloaded.load();
-    await reloaded.seedIfEmpty(
-      engine: engine,
-      library: library,
-      localSeedPool: [...pool, _item('anilist:new', 'New Arrival', genres: ['Romance'], score: 9.9)],
-      useIsolate: false,
-    );
-    expect(reloaded.upperItems.map((e) => e.id).toList(), initialUpperIds);
-    expect(reloaded.lowerItems.map((e) => e.id).toList(), initialLowerIds);
+    // Calling seedIfEmpty again keeps slots pinned.
+    await ctrl.seedIfEmpty(library: library, localSeedPool: pool);
+    expect(ctrl.upperItems.map((e) => e.id).toList(), equals(initialUpper));
 
-    // Pagination appends strictly to the tail without moving saved items.
-    final pagingMeta = _FakePagingMetadata();
-    await reloaded.loadMoreUpper(
-      engine: engine,
-      library: library,
-      localSeedPool: pool,
-      metadata: pagingMeta,
-      useIsolate: false,
-    );
-    expect(
-      reloaded.upperItems.take(initialUpperIds.length).map((e) => e.id).toList(),
-      initialUpperIds,
-    );
-    expect(reloaded.upperItems.length, greaterThan(initialUpperIds.length));
-    expect(pagingMeta.byGenresCalls, greaterThanOrEqualTo(1));
-
-    await reloaded.loadMoreLower(
-      engine: engine,
-      library: library,
-      localSeedPool: pool,
-      metadata: pagingMeta,
-      useIsolate: false,
-    );
-    expect(
-      reloaded.lowerItems.take(initialLowerIds.length).map((e) => e.id).toList(),
-      initialLowerIds,
-    );
-    expect(reloaded.lowerItems.length, greaterThan(initialLowerIds.length));
-
-    // Refresh replaces snapshot with a new refresh seed.
-    final beforeSeed = reloaded.refreshSeed;
-    await reloaded.refresh(
-      engine: engine,
-      library: library,
-      localSeedPool: pool,
-      useIsolate: false,
-    );
-    expect(reloaded.refreshSeed, beforeSeed + 1);
-  });
-
-  testWidgets('ForYouFeedSection renders two horizontal layers matching Settings layout with no reasons', (tester) async {
-    final library = LibraryRepository();
-    var refreshed = 0;
-
-    final upper = [for (var i = 1; i <= 5; i++) _item('anilist:u$i', 'Upper $i')];
-    final lower = [for (var i = 1; i <= 5; i++) _item('anilist:l$i', 'Lower $i', genres: ['Sports'])];
-
-    for (final layout in ContentViewLayout.values) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: MangrinTheme.light(),
-          home: Scaffold(
-            body: ForYouFeedSection(
-              title: 'For AniKuro',
-              upperItems: upper,
-              lowerItems: lower,
-              layout: layout,
-              library: library,
-              onRefresh: () => refreshed++,
-              onLoadMoreUpper: () {},
-              onLoadMoreLower: () {},
-            ),
-          ),
-        ),
+    // Across many seeds, shared-tag items appear somewhat more often while
+    // unrelated random titles are still well represented.
+    final stackTags = ForYouFeedController.extractStackTags(library);
+    var sharedCount = 0;
+    var randomCount = 0;
+    for (var seed = 1; seed <= 40; seed++) {
+      final pick = ForYouFeedController.pickWeightedRandom(
+        candidates: pool,
+        stackTags: stackTags,
+        excludedIds: const {'stack:1'},
+        excludedTitles: const {},
+        limit: 10,
+        seed: seed * 1337,
       );
-      await tester.pump();
-
-      expect(find.text('For AniKuro'), findsOneWidget);
-      expect(find.byKey(const ValueKey('for_you_upper_list')), findsOneWidget);
-      expect(find.byKey(const ValueKey('for_you_lower_list')), findsOneWidget);
-      expect(find.textContaining('Because you'), findsNothing);
-      expect(find.textContaining('Matches your'), findsNothing);
-
-      final upperBox = tester.getSize(find.byKey(const ValueKey('for_you_upper_list')));
-      expect(upperBox.height, HorizontalMediaCard.heightFor(layout));
+      for (final m in pick) {
+        if (m.id.startsWith('tag:')) {
+          sharedCount++;
+        } else {
+          randomCount++;
+        }
+      }
     }
+    expect(sharedCount, greaterThan(randomCount));
+    expect(randomCount, greaterThan(50));
 
-    await tester.tap(find.byKey(const ValueKey('for_you_refresh_btn')));
-    await tester.pump();
-    expect(refreshed, 1);
+    // Explicit refresh produces a fresh snapshot.
+    await ctrl.refresh(library: library, localSeedPool: pool);
+    expect(ctrl.refreshSeed, 1);
   });
 
-  testWidgets('ExpandableMediaSection compact mode shows fewer items initially without shrinking cards', (tester) async {
+  test('BannerCurator only includes ongoing, recently finished popular+reputable, or big news', () {
+    final now = DateTime(2027, 1, 2);
+
+    final ongoing = _item(
+      'ongoing:1',
+      'Ongoing Hit',
+      status: PublishingStatus.releasing,
+      averageScore: 7.8,
+      popularity: 20000,
+    );
+    final recentGood = _item(
+      'finished:recent_good',
+      'Recent Acclaimed',
+      status: PublishingStatus.finished,
+      averageScore: 8.6,
+      popularity: 60000,
+      endYear: 2026,
+      endMonth: 8,
+    );
+    final oldFinished = _item(
+      'finished:old',
+      'Old Classic',
+      status: PublishingStatus.finished,
+      averageScore: 9.2,
+      popularity: 200000,
+      endYear: 2015,
+      endMonth: 4,
+    );
+    final recentLowRep = _item(
+      'finished:low_rep',
+      'Recent Mediocre',
+      status: PublishingStatus.finished,
+      averageScore: 5.9,
+      popularity: 40000,
+      endYear: 2026,
+      endMonth: 11,
+    );
+    final recentLowPop = _item(
+      'finished:low_pop',
+      'Recent Niche',
+      status: PublishingStatus.finished,
+      averageScore: 8.3,
+      popularity: 2500,
+      endYear: 2026,
+      endMonth: 11,
+    );
+    final bigNewsOld = _item(
+      'news:1',
+      'Astral Blade',
+      status: PublishingStatus.finished,
+      averageScore: 7.0,
+      popularity: 8000,
+      endYear: 2019,
+      endMonth: 2,
+    );
+    final news = [
+      NewsItem(
+        id: 'n1',
+        title: 'Astral Blade Manga Gets Anime Adaptation Announcement',
+        summary: 'A new TV anime adaptation of Astral Blade was announced.',
+        url: 'https://myanimelist.net/news/1',
+        category: 'News',
+        sourceName: 'MAL',
+        publishedAt: DateTime(2026, 12, 30),
+      ),
+    ];
+
+    final picked = BannerCurator.selectBannerItems(
+      candidates: [
+        ongoing,
+        recentGood,
+        oldFinished,
+        recentLowRep,
+        recentLowPop,
+        bigNewsOld,
+      ],
+      newsFeed: news,
+      now: now,
+    );
+    final ids = picked.map((e) => e.id).toSet();
+
+    expect(ids, contains('ongoing:1'));
+    expect(ids, contains('finished:recent_good'));
+    expect(ids, contains('news:1'));
+    expect(ids, isNot(contains('finished:old')));
+    expect(ids, isNot(contains('finished:low_rep')));
+    expect(ids, isNot(contains('finished:low_pop')));
+  });
+
+  testWidgets('ForYouFeedSection renders title, refresh button, and both layers', (
+    tester,
+  ) async {
     final library = LibraryRepository();
-    final items = [for (var i = 1; i <= 10; i++) _item('anilist:$i', 'Title $i')];
-
+    var refreshed = false;
     await tester.pumpWidget(
       MaterialApp(
-        theme: MangrinTheme.light(),
+        theme: MangrinTheme.dark(),
         home: Scaffold(
-          body: SingleChildScrollView(
-            child: ExpandableMediaSection(
-              title: 'Famous',
-              items: items,
-              library: library,
-              layout: ContentViewLayout.list,
-              compact: true,
-            ),
+          body: ForYouFeedSection(
+            title: 'For You',
+            upperItems: [_item('u1', 'Upper One')],
+            lowerItems: [_item('l1', 'Lower One')],
+            layout: ContentViewLayout.cards,
+            library: library,
+            onRefresh: () => refreshed = true,
+            onLoadMoreUpper: () {},
+            onLoadMoreLower: () {},
           ),
         ),
       ),
     );
     await tester.pump();
-    expect(find.text('Title 3'), findsOneWidget);
-    expect(find.text('Title 4'), findsNothing);
-    expect(find.text('Show more'), findsOneWidget);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: MangrinTheme.light(),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: ExpandableMediaSection(
-              title: 'New',
-              items: items,
-              library: library,
-              layout: ContentViewLayout.grid,
-              gridColumns: 3,
-              compact: true,
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.text('Title 3'), findsOneWidget);
-    expect(find.text('Title 4'), findsNothing);
-    expect(find.text('Show more'), findsOneWidget);
+    expect(find.byKey(const ValueKey('for_you_section_title')), findsOneWidget);
+    expect(find.text('Upper One'), findsOneWidget);
+    expect(find.text('Lower One'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('for_you_refresh_btn')));
+    expect(refreshed, isTrue);
   });
 }

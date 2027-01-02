@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'core/constants/app_constants.dart';
 import 'core/crash/crash_guard.dart';
 import 'core/navigation/trailer_route_observer.dart';
-import 'core/personalization/on_device_personalization_engine.dart';
 import 'core/services/native_platform_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/theme/mangrin_theme.dart';
@@ -21,9 +20,9 @@ import 'data/services/app_update_service.dart';
 import 'data/services/chapter_download_service.dart';
 import 'data/services/chapter_release_service.dart';
 import 'data/services/history_service.dart';
-import 'data/services/mahomi_service.dart';
-import 'data/services/mihon_extension_service.dart';
-import 'data/services/personalization_service.dart';
+import 'data/plugins/plugin_registry.dart';
+import 'data/plugins/security/native_addon_host_service.dart';
+import 'data/plugins/store/plugin_store_service.dart';
 import 'data/services/update_events_service.dart';
 import 'features/shell/mangrin_shell.dart';
 import 'features/shell/mangrin_shell_scope.dart';
@@ -47,31 +46,24 @@ Future<void> main() async {
         prefs.load(),
         anilistAuth.load(),
         HistoryService.shared.load(),
-        PersonalizationService.shared.load(),
-        OnDevicePersonalizationEngine.shared.load(),
         UpdateEventsService.shared.load(),
         ChapterDownloadService.shared.restoreQueue(),
       ]);
-      // Keep the on-device rulebook synced whenever Mahomi loads/refreshes a bundle.
-      MahomiService.shared.addListener(() {
-        OnDevicePersonalizationEngine.shared.applyBundle(
-          MahomiService.shared.activeBundle,
-        );
-      });
+      PluginStoreService.shared.bindSafeModeProvider(
+        () => prefs.pluginsSafeMode,
+      );
+      NativeAddonHostService.shared.bindSafeModeProvider(
+        () => prefs.pluginsSafeMode,
+      );
       // Load cached Mahomi bundle immediately, then run due auto-update checks
       // (both Mangrin APK and Mahomi bundle) before checking new chapters.
       unawaited(
         () async {
           var checkedUpdates = false;
           try {
-            if (prefs.mahomiEnabled) {
-              await MahomiService.shared.ensureBundleLoaded();
-              OnDevicePersonalizationEngine.shared.applyBundle(
-                MahomiService.shared.activeBundle,
-              );
-            }
-            if (prefs.aniyomiEnabled) {
-              await MihonExtensionService.shared.ensureReady(
+            if (!prefs.pluginsSafeMode) {
+              await PluginRegistry.shared.ensureEnabledReady(
+                prefs,
                 allowDownload: false,
               );
             }
@@ -97,8 +89,8 @@ Future<void> main() async {
             if (checkedUpdates &&
                 AppUpdateService.shared.mahomiCheckError != null)
               (
-                key: 'mahomi_update',
-                title: 'Mahomi update check failed',
+                key: 'bundle_plugin_update',
+                title: '${PluginRegistry.shared.bundlePluginName} update check failed',
                 message: AppUpdateService.shared.mahomiCheckError!,
               ),
             if (chapterRes.hasError)
@@ -317,14 +309,10 @@ class _MangrinAppState extends State<MangrinApp> with WidgetsBindingObserver {
         () async {
           var checkedUpdates = false;
           try {
-            if (widget.prefs.mahomiEnabled) {
-              await MahomiService.shared.ensureBundleLoaded();
-            }
-            if (widget.prefs.aniyomiEnabled) {
-              await MihonExtensionService.shared.ensureReady(
-                allowDownload: false,
-              );
-            }
+            await PluginRegistry.shared.ensureEnabledReady(
+              widget.prefs,
+              allowDownload: false,
+            );
             if (widget.prefs.autoUpdatesEnabled) {
               checkedUpdates = true;
               await AppUpdateService.shared.checkAll(

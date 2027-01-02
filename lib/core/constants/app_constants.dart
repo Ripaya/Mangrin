@@ -51,12 +51,6 @@ class AppConstants {
   static const String extensionSettingsKey = 'mangrin_ext_settings_v1';
   static const String updateEventsStorageKey = 'mangrin_update_events_v1';
   static const String historyStorageKey = 'mangrin_history_v1';
-  static const String personalizationStorageKey = 'mangrin_personalization_v1';
-  static const String persEventsStorageKey = 'mangrin_pers_interaction_events_v1';
-  static const String persCandidatesStorageKey = 'mangrin_pers_candidate_pool_v1';
-  static const String persModelStateStorageKey = 'mangrin_pers_user_model_state_v1';
-  static const String persRankedCacheStorageKey = 'mangrin_pers_ranked_feed_cache_v1';
-  static const String persMetaStorageKey = 'mangrin_pers_meta_v1';
   static const String forYouFeedCacheKey = 'mangrin_for_you_feed_cache_v1';
   static const String trailerCacheStorageKey = 'mangrin_trailer_cache_v2';
   static const String chapterReleaseStateStorageKey =
