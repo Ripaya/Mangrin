@@ -6,6 +6,7 @@ import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/text_utils.dart';
+import '../../data/plugins/plugin_registry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/app_update_service.dart';
 import '../../data/services/mahomi_service.dart';
@@ -226,7 +227,7 @@ class _AboutScreenState extends State<AboutScreen> {
                             color: colors.borderSubtle.withValues(alpha: 0.55),
                           ),
                           _InfoRow(
-                            label: 'Mahomi',
+                            label: PluginRegistry.shared.bundlePluginName,
                             value: mahomiLabel,
                             valueAccent: mahomiVersion != null
                                 ? colors.secondaryInk

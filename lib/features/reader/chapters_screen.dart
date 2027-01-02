@@ -4,7 +4,6 @@ import '../../data/models/source_models.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
-import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/services/native_platform_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
@@ -18,7 +17,6 @@ import '../../data/services/anilist_auth_service.dart';
 import '../../data/services/chapter_download_service.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/source_router.dart';
-import '../../data/services/personalization_service.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../content/widgets/content_action_pill.dart';
 import '../content/widgets/content_menu_launcher.dart';

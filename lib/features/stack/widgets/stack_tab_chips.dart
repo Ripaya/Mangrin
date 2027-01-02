@@ -233,6 +233,7 @@ class _StackSplitFilterSortPill extends StatelessWidget {
 /// - and the stationary split Filter / Sort pill floating on the right edge.
 class _StackShelvesBar extends StatefulWidget {
   const _StackShelvesBar({
+    required this.library,
     required this.shelves,
     required this.selectedShelf,
     required this.activeFilterCount,
@@ -247,6 +248,7 @@ class _StackShelvesBar extends StatefulWidget {
     required this.onTapSort,
   });
 
+  final LibraryRepository library;
   final List<String> shelves;
   final String? selectedShelf;
   final int activeFilterCount;
@@ -254,7 +256,7 @@ class _StackShelvesBar extends StatefulWidget {
   final bool sortAscending;
   final ValueChanged<String?> onSelectShelf;
   final Future<void> Function(String name) onCreateShelf;
-  final Future<void> Function(String oldName, String newName) onRenameShelf;
+  final Future<bool> Function(String oldName, String newName) onRenameShelf;
   final Future<void> Function(String name) onDeleteShelf;
   final Future<void> Function(List<String> newOrder) onReorderShelves;
   final VoidCallback onTapFilter;
@@ -357,6 +359,12 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
         isDark: isDark,
         existingNamesLower: existingLower,
         suggestions: suggestions,
+        onOpenManage: widget.shelves.isEmpty
+            ? null
+            : () {
+                Navigator.of(sheetCtx).pop();
+                _openManageShelvesSheet();
+              },
       ),
     );
     if (createdName == null || createdName.trim().isEmpty) return;
@@ -364,7 +372,34 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
     await widget.onCreateShelf(clean);
     if (!mounted) return;
     HapticFeedback.lightImpact();
-    showMangrinSnackBar(context, 'Created shelf #$clean');
+    showMangrinSnackBar(
+      context,
+      'Created shelf #$clean',
+      tone: MangrinToastTone.success,
+    );
+  }
+
+  Future<void> _openManageShelvesSheet() async {
+    HapticFeedback.selectionClick();
+    if (_expandedShelf != null || _renamingShelf != null) {
+      setState(() {
+        _expandedShelf = null;
+        _renamingShelf = null;
+      });
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ManageShelvesSheet(
+        library: widget.library,
+        onCreateShelf: _openCreateShelfSheet,
+        onRenameShelf: widget.onRenameShelf,
+        onDeleteShelf: widget.onDeleteShelf,
+        onReorderShelves: widget.onReorderShelves,
+      ),
+    );
   }
 
   void _startRename(String shelf) {
@@ -595,6 +630,44 @@ class _StackShelvesBarState extends State<_StackShelvesBar> {
                             for (final shelf in _order) ...[
                               const SizedBox(width: 6),
                               _buildShelfChip(shelf, colors, isDark),
+                            ],
+                            if (_order.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Material(
+                                color: colors.surfaceControl,
+                                shape: const StadiumBorder(),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  key: const ValueKey('stack_manage_shelves_btn'),
+                                  onTap: _openManageShelvesSheet,
+                                  customBorder: const StadiumBorder(),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.edit_rounded,
+                                          size: 13.5,
+                                          color: colors.mutedInk,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          'Edit',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: colors.mutedInk,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ],
                           ],
                         ),
@@ -971,12 +1044,14 @@ class _NewShelfSheet extends StatefulWidget {
     required this.isDark,
     required this.existingNamesLower,
     required this.suggestions,
+    this.onOpenManage,
   });
 
   final MangrinColors colors;
   final bool isDark;
   final Set<String> existingNamesLower;
   final List<String> suggestions;
+  final VoidCallback? onOpenManage;
 
   @override
   State<_NewShelfSheet> createState() => _NewShelfSheetState();
@@ -1068,6 +1143,23 @@ class _NewShelfSheetState extends State<_NewShelfSheet> {
                     ),
                   ),
                 ),
+                if (widget.onOpenManage != null)
+                  TextButton.icon(
+                    onPressed: widget.onOpenManage,
+                    icon: Icon(
+                      Icons.tune_rounded,
+                      size: 16,
+                      color: colors.mutedInk,
+                    ),
+                    label: Text(
+                      'Manage',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: colors.mutedInk,
+                      ),
+                    ),
+                  ),
                 IconButton(
                   tooltip: 'Close',
                   onPressed: () => Navigator.of(context).pop(),
@@ -1193,6 +1285,374 @@ class _NewShelfSheetState extends State<_NewShelfSheet> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Full frosted bottom sheet for managing shelves: reorder vertically via drag
+/// handles, see title counts, rename inline with full-width validation, delete
+/// with undo toast, or add a new shelf.
+class _ManageShelvesSheet extends StatefulWidget {
+  const _ManageShelvesSheet({
+    required this.library,
+    required this.onCreateShelf,
+    required this.onRenameShelf,
+    required this.onDeleteShelf,
+    required this.onReorderShelves,
+  });
+
+  final LibraryRepository library;
+  final Future<void> Function() onCreateShelf;
+  final Future<bool> Function(String oldName, String newName) onRenameShelf;
+  final Future<void> Function(String name) onDeleteShelf;
+  final Future<void> Function(List<String> newOrder) onReorderShelves;
+
+  @override
+  State<_ManageShelvesSheet> createState() => _ManageShelvesSheetState();
+}
+
+class _ManageShelvesSheetState extends State<_ManageShelvesSheet> {
+  final TextEditingController _renameCtrl = TextEditingController();
+  final FocusNode _renameFocus = FocusNode();
+  String? _editingShelf;
+
+  @override
+  void dispose() {
+    _renameCtrl.dispose();
+    _renameFocus.dispose();
+    super.dispose();
+  }
+
+  void _beginRename(String shelf) {
+    setState(() {
+      _editingShelf = shelf;
+      _renameCtrl.text = shelf;
+      _renameCtrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: shelf.length,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _renameFocus.requestFocus();
+    });
+  }
+
+  Future<void> _saveRename(String oldName) async {
+    final next = _renameCtrl.text.trim();
+    if (next.isEmpty || next == oldName) {
+      setState(() => _editingShelf = null);
+      return;
+    }
+    final ok = await widget.onRenameShelf(oldName, next);
+    if (!mounted) return;
+    if (ok) {
+      _renameFocus.unfocus();
+      setState(() => _editingShelf = null);
+    }
+  }
+
+  int _countForShelf(String shelf) => widget.library.entries
+      .where((e) => e.customTags.contains(shelf))
+      .length;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = MangrinColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 24, 16, 16 + bottomInset),
+      child: MangrinGlassSurface(
+        borderRadius: BorderRadius.circular(MangrinSpecs.sheetRadius),
+        blurSigma: 12,
+        tintColor: isDark ? colors.surfaceElevated : colors.background,
+        tintOpacity: isDark ? 0.90 : 0.94,
+        rimWidth: 0.0,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+          ),
+          child: ListenableBuilder(
+            listenable: widget.library,
+            builder: (context, _) {
+              final shelves = List<String>.from(widget.library.allCustomTags);
+              final trimmed = _renameCtrl.text.trim();
+              final isDup = _editingShelf != null &&
+                  trimmed.isNotEmpty &&
+                  shelves.any(
+                    (s) =>
+                        s != _editingShelf &&
+                        s.toLowerCase() == trimmed.toLowerCase(),
+                  );
+
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const MangrinSheetHandle(),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Text(
+                                'Manage shelves',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.onBackground,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              MangrinBadge(
+                                label: '${shelves.length}',
+                                tone: MangrinTone.neutral,
+                              ),
+                            ],
+                          ),
+                        ),
+                        MangrinPillButton(
+                          label: 'New',
+                          icon: Icons.add_rounded,
+                          size: MangrinButtonSize.compact,
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            widget.onCreateShelf();
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (shelves.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            'No shelves yet. Tap New to create one.',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: colors.mutedInk,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ReorderableListView.builder(
+                          shrinkWrap: true,
+                          buildDefaultDragHandles: false,
+                          itemCount: shelves.length,
+                          onReorderItem: (oldIndex, newIndex) async {
+                            final next = List<String>.from(shelves);
+                            final moved = next.removeAt(oldIndex);
+                            next.insert(newIndex, moved);
+                            HapticFeedback.selectionClick();
+                            await widget.onReorderShelves(next);
+                          },
+                          proxyDecorator: (child, _, _) => Material(
+                            color: Colors.transparent,
+                            elevation: 6,
+                            borderRadius: BorderRadius.circular(18),
+                            child: child,
+                          ),
+                          itemBuilder: (context, index) {
+                            final shelf = shelves[index];
+                            final count = _countForShelf(shelf);
+                            final editing = _editingShelf == shelf;
+
+                            return Container(
+                              key: ValueKey('manage_shelf_row_$shelf'),
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
+                              decoration: BoxDecoration(
+                                color: editing
+                                    ? colors.secondaryTint
+                                    : colors.surfaceControl,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: editing
+                                  ? Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                left: 8,
+                                                right: 4,
+                                              ),
+                                              child: Text(
+                                                '#',
+                                                style: TextStyle(
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.secondaryInk,
+                                                ),
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: TextField(
+                                                key: ValueKey(
+                                                  'manage_shelf_input_$shelf',
+                                                ),
+                                                controller: _renameCtrl,
+                                                focusNode: _renameFocus,
+                                                textInputAction:
+                                                    TextInputAction.done,
+                                                onChanged: (_) =>
+                                                    setState(() {}),
+                                                onSubmitted: (_) =>
+                                                    _saveRename(shelf),
+                                                style: TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.onBackground,
+                                                ),
+                                                decoration:
+                                                    const InputDecoration(
+                                                  border: InputBorder.none,
+                                                  isDense: true,
+                                                  contentPadding:
+                                                      EdgeInsets.symmetric(
+                                                    vertical: 8,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              tooltip: 'Save',
+                                              onPressed: isDup ||
+                                                      trimmed.isEmpty
+                                                  ? null
+                                                  : () => _saveRename(shelf),
+                                              icon: Icon(
+                                                Icons.check_rounded,
+                                                color: colors.secondaryInk,
+                                              ),
+                                            ),
+                                            IconButton(
+                                              tooltip: 'Cancel',
+                                              onPressed: () {
+                                                _renameFocus.unfocus();
+                                                setState(
+                                                  () => _editingShelf = null,
+                                                );
+                                              },
+                                              icon: Icon(
+                                                Icons.close_rounded,
+                                                color: colors.mutedInk,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (isDup)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 10,
+                                              bottom: 4,
+                                            ),
+                                            child: Text(
+                                              'Shelf "#$trimmed" already exists.',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: colors.primaryInk,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    )
+                                  : Row(
+                                      children: [
+                                        ReorderableDragStartListener(
+                                          index: index,
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(6),
+                                            child: Icon(
+                                              Icons.drag_handle_rounded,
+                                              size: 20,
+                                              color: colors.mutedInk,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                '#$shelf',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.onBackground,
+                                                ),
+                                              ),
+                                              Text(
+                                                count == 0
+                                                    ? 'Empty'
+                                                    : '$count ${count == 1 ? 'title' : 'titles'}',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: colors.mutedInk,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Rename',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => _beginRename(shelf),
+                                          icon: Icon(
+                                            Icons.edit_rounded,
+                                            size: 18,
+                                            color: colors.onBackground,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Delete',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () async {
+                                            await widget.onDeleteShelf(shelf);
+                                          },
+                                          icon: Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 19,
+                                            color: colors.primaryInk,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/network_error_utils.dart';
@@ -123,28 +122,6 @@ class _StackCategorySheetState extends State<StackCategorySheet> {
           incognito: widget.prefs?.incognitoMode ?? false,
         ),
       );
-      final personalize = widget.prefs?.personalizationEnabled ?? true;
-      final incognito = widget.prefs?.incognitoMode ?? false;
-      if (status == ReadingStatus.completed) {
-        unawaited(
-          OnDevicePersonalizationEngine.shared.recordFavoriteOrComplete(
-            widget.media,
-            enabled: personalize,
-            incognito: incognito,
-            library: widget.library,
-          ),
-        );
-      } else if (status == ReadingStatus.dropped) {
-        unawaited(
-          OnDevicePersonalizationEngine.shared.recordEarlyDrop(
-            widget.media,
-            chaptersRead: updated.chaptersRead,
-            enabled: personalize,
-            incognito: incognito,
-            library: widget.library,
-          ),
-        );
-      }
       if (!mounted) return;
       setState(() => _saving = false);
       if (result.hasError && result.error != null) {

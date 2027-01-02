@@ -14,7 +14,6 @@ import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_response_cache.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/permission_control_service.dart';
-import '../../data/services/personalization_service.dart';
 import '../../data/services/stack_content_cache.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -288,7 +287,6 @@ class _DataSecurityScreenState extends State<DataSecurityScreen>
     );
     await Future.wait([
       HistoryService.shared.clearAll().catchError((_) {}),
-      PersonalizationService.shared.clearAll().catchError((_) {}),
       StackContentCache.shared.clearAll().catchError((_) {}),
       MahomiResponseCache.shared.clear().catchError((_) {}),
       MahomiService.shared.clearGeneratedSourceKeys().catchError((_) {}),

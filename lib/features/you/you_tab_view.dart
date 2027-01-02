@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../data/models/reading_status.dart';
+import '../../data/plugins/plugin_registry.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
@@ -349,7 +350,7 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openAbout,
       ),
       _YouSearchItem(
-        title: 'Mahomi Beta',
+        title: '${PluginRegistry.shared.bundlePluginName} Beta',
         section: 'Plugins',
         icon: Icons.auto_awesome_mosaic_outlined,
         onTap: () => PluginsScreen.open(context, prefs: widget.prefs),

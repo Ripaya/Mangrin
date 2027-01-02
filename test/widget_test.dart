@@ -280,7 +280,7 @@ void main() {
       url: 'https://myanimelist.net/news/2',
       category: 'Manga & Print',
       sourceName: 'MAL News',
-      publishedAt: now.subtract(const Duration(hours: 51)),
+      publishedAt: now.subtract(const Duration(days: 6)),
     );
 
     final freshBundles = StoryBundle.buildFrom(

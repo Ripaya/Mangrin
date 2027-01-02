@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
-import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/chapter_utils.dart';
 import '../../core/utils/mangrin_snackbar.dart';
@@ -12,7 +11,6 @@ import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/repositories/library_repository.dart';
 import '../../data/services/chapter_release_service.dart';
 import '../../data/services/permission_control_service.dart';
-import '../../data/services/personalization_service.dart';
 import '../reader/models/reader_settings.dart';
 import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -35,13 +33,11 @@ class SettingsScreen extends StatefulWidget {
     required this.prefs,
     this.library,
     this.releaseService,
-    this.personalizationEngine,
   });
 
   final AppPreferencesRepository prefs;
   final LibraryRepository? library;
   final ChapterReleaseService? releaseService;
-  final OnDevicePersonalizationEngine? personalizationEngine;
 
   static Future<void> open(
     BuildContext context, {
@@ -68,12 +64,9 @@ class _SettingsScreenState extends State<SettingsScreen>
     with WidgetsBindingObserver {
   late final HeaderSearchController _searchController;
   final PermissionControlService _permissions = PermissionControlService();
-  final TextEditingController _mutedTagController = TextEditingController();
 
   ChapterReleaseService get _releaseService =>
       widget.releaseService ?? ChapterReleaseService.shared;
-  OnDevicePersonalizationEngine get _personalizationEngine =>
-      widget.personalizationEngine ?? OnDevicePersonalizationEngine.shared;
 
   @override
   void initState() {
@@ -90,14 +83,12 @@ class _SettingsScreenState extends State<SettingsScreen>
     );
     WidgetsBinding.instance.addObserver(this);
     unawaited(_permissions.refreshStatuses());
-    unawaited(_personalizationEngine.load());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
-    _mutedTagController.dispose();
     _permissions.dispose();
     super.dispose();
   }
@@ -127,26 +118,6 @@ class _SettingsScreenState extends State<SettingsScreen>
         ),
       );
     }
-  }
-
-  Future<void> _addMutedTag(LibraryRepository? library) async {
-    final raw = _mutedTagController.text.trim();
-    if (raw.isEmpty) return;
-    _mutedTagController.clear();
-    await _personalizationEngine.addMutedTag(raw, library: library);
-  }
-
-  Future<void> _resetPersonalization(LibraryRepository? library) async {
-    await Future.wait([
-      PersonalizationService.shared.clearAll(),
-      _personalizationEngine.resetTasteProfile(library: library),
-    ]);
-    if (!mounted) return;
-    showMangrinSnackBar(
-      context,
-      'Taste profile reset',
-      duration: const Duration(seconds: 2),
-    );
   }
 
   Future<void> _runManualChapterCheck(LibraryRepository? library) async {
@@ -236,7 +207,6 @@ class _SettingsScreenState extends State<SettingsScreen>
           _searchController,
           _releaseService,
           _permissions,
-          _personalizationEngine,
         ]),
         builder: (context, _) {
           final q = _searchController.query.trim().toLowerCase();

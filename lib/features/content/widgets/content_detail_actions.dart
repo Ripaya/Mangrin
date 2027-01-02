@@ -44,7 +44,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
       chapters: cached.chapters,
       source: Source(
         id: cached.sourceId ?? MahomiService.shared.createMahomiSource().id,
-        name: cached.sourceName ?? 'Mahomi',
+        name: cached.sourceName ?? 'Source',
         baseUrl: cached.sourceBaseUrl ?? '',
         lang: cached.language,
         itemType: ItemType.manga,

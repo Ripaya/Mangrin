@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
-import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/services/native_platform_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
@@ -22,7 +21,6 @@ import '../../data/services/chapter_download_service.dart';
 import '../../data/services/history_service.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/source_router.dart';
-import '../../data/services/personalization_service.dart';
 import '../../data/services/stack_content_cache.dart';
 import '../../data/services/tracking_sync_service.dart';
 import '../reader/chapters_screen.dart';
@@ -51,14 +49,12 @@ class ContentDetailScreen extends StatefulWidget {
     required this.media,
     required this.library,
     this.openChaptersOnStart = false,
-    this.personalization,
     this.metadata,
   });
 
   final MediaItem media;
   final LibraryRepository library;
   final bool openChaptersOnStart;
-  final PersonalizationService? personalization;
   final MetadataRepository? metadata;
 
   static Future<void> open(
@@ -134,9 +130,6 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool _isFavourite = false;
   bool _favouriteBusy = false;
 
-  PersonalizationService get _personalization =>
-      widget.personalization ?? PersonalizationService.shared;
-
   @override
   void initState() {
     super.initState();
@@ -147,24 +140,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       _updateScrollDerived();
       final prefs = MangrinShellScope.maybeOf(context)?.prefs;
       final incognito = prefs?.incognitoMode ?? false;
-      final personalize = prefs?.personalizationEnabled ?? true;
       unawaited(
         HistoryService.shared.recordVisited(widget.media, incognito: incognito),
-      );
-      unawaited(
-        _personalization.recordView(
-          widget.media,
-          enabled: personalize,
-          incognito: incognito,
-        ),
-      );
-      unawaited(
-        OnDevicePersonalizationEngine.shared.recordDetailTap(
-          widget.media,
-          enabled: personalize,
-          incognito: incognito,
-          library: widget.library,
-        ),
       );
       unawaited(_hydrateFavouriteStatus());
       unawaited(_hydrateReadingDatesFromAniList());

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/mangrin_snackbar.dart';
+import '../../../data/plugins/plugin_registry.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/services/app_update_service.dart';
 import '../../shell/widgets/brand_primitives.dart';
@@ -253,7 +254,7 @@ class MangrinUpdateCards extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Mahomi ${mahomiUpd.versionLabel} requires Mangrin v${mahomiUpd.minAppVersion} or newer. Update the app to keep using Mahomi.',
+                '${PluginRegistry.shared.bundlePluginName} ${mahomiUpd.versionLabel} requires Mangrin v${mahomiUpd.minAppVersion} or newer. Update the app to keep using it.',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -423,7 +424,7 @@ class MangrinUpdateCards extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Mahomi update',
+                      '${PluginRegistry.shared.bundlePluginName} update',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -476,7 +477,7 @@ class MangrinUpdateCards extends StatelessWidget {
                           if (context.mounted) {
                             showMangrinSnackBar(
                               context,
-                              'Ignoring Mahomi ${mahomiUpd.versionLabel}',
+                              'Ignoring ${PluginRegistry.shared.bundlePluginName} ${mahomiUpd.versionLabel}',
                             );
                             onActionDone?.call();
                           }

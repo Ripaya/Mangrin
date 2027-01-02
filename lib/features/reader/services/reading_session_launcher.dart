@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import '../../../core/personalization/on_device_personalization_engine.dart';
 import '../../../core/utils/chapter_utils.dart';
 import '../../../data/models/media_item.dart';
 import '../../../data/models/source_models.dart';
@@ -10,7 +9,6 @@ import '../../../data/services/anilist_auth_service.dart';
 import '../../../data/services/chapter_download_service.dart';
 import '../../../data/services/history_service.dart';
 import '../../../data/services/source_router.dart';
-import '../../../data/services/personalization_service.dart';
 import '../../../data/services/tracking_sync_service.dart';
 import '../models/reader_settings.dart';
 import '../reader_controller.dart';
@@ -130,14 +128,6 @@ class ReadingSessionLauncher {
         ),
       );
     }
-    unawaited(
-      PersonalizationService.shared.recordRead(
-        media,
-        enabled: prefs?.personalizationEnabled ?? true,
-        incognito: prefs?.incognitoMode ?? false,
-      ),
-    );
-
     return ctrl;
   }
 
@@ -154,16 +144,6 @@ class ReadingSessionLauncher {
     String sessionId = 'default',
   }) {
     final epKey = chapterKey(episode);
-    unawaited(
-      OnDevicePersonalizationEngine.shared.recordChapterRead(
-        media,
-        chapterKey: epKey,
-        sessionId: sessionId,
-        enabled: prefs?.personalizationEnabled ?? true,
-        incognito: prefs?.incognitoMode ?? false,
-        library: library,
-      ),
-    );
     final chapterNumber = parseEpisodeNumber(episode, title: media.title);
     if (chapterNumber != null) {
       unawaited(

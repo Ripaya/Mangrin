@@ -202,15 +202,15 @@ class _MangrinFloatingNavBarState extends State<MangrinFloatingNavBar> {
                 borderRadius: BorderRadius.circular(999),
                 blurSigma: 12,
                 tintColor: isDark ? colors.surfaceElevated : colors.background,
-                tintOpacity: isDark ? 0.80 : 0.88,
+                tintOpacity: isDark ? 0.86 : 0.92,
                 rimWidth: 0.0,
                 padding:
                     const EdgeInsets.all(MangrinFloatingNavBar._innerPadding),
                 shadows: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.07),
-                    blurRadius: 16,
-                    offset: const Offset(0, 6),
+                    color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.06),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
                   ),
                 ],
                 child: Stack(

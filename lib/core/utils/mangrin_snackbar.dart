@@ -1,12 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/shell/widgets/mangrin_motion.dart';
 import '../theme/mangrin_theme.dart';
 
-/// Semantic visual tone for Mangrin's floating capsule toast.
+/// Semantic visual tone for Mangrin's floating editorial toast & snackbar.
 enum MangrinToastTone { info, success, warning, error }
 
 class _ToastPayload {
@@ -35,15 +33,17 @@ OverlayEntry? _hostEntry;
 final ValueNotifier<_ToastPayload?> _activePayload =
     ValueNotifier<_ToastPayload?>(null);
 
-/// Shows a sleek, high-contrast editorial floating capsule toast anchored
+/// Shows a crisp, theme-native editorial toast notification floating neatly
 /// below the top safe area:
-/// - **Single persistent overlay host** smoothly morphs between rapid updates
-///   without flickering, jumping, or stacking.
-/// - **Solid crisp capsule** with zero `BackdropFilter` jank over scroll views.
-/// - **Circular countdown ring** wrapping the status icon badge (pauses cleanly
-///   while held).
-/// - **Unified pan gesture** supporting flick-up or horizontal swipe dismissal
-///   with rubber-banding and zero `Dismissible` arena conflicts.
+/// - **Matches light and dark themes** (`surfaceElevated` / `#FFFFFF` in light,
+///   warm charcoal `#1B1B18` in dark) with a subtle hairline border instead of
+///   a harsh hardcoded black slab.
+/// - **Single persistent overlay host** smoothly morphs width and content on
+///   rapid updates without flickering, jumping, or stacking.
+/// - **Soft tonal icon badge**, **optional title & action pill**, and a sleek
+///   **2px bottom countdown bar** that visibly pauses while held.
+/// - **Smooth drag gesture**: flick up or swipe sideways to dismiss with
+///   rubber-banding and spring return.
 void showMangrinSnackBar(
   BuildContext context,
   String message, {
@@ -58,8 +58,8 @@ void showMangrinSnackBar(
   final cleanMessage = message.trim();
   if (cleanMessage.isEmpty) return;
 
-  final resolvedTone = tone ??
-      (isError ? MangrinToastTone.error : MangrinToastTone.info);
+  final resolvedTone =
+      tone ?? (isError ? MangrinToastTone.error : MangrinToastTone.info);
   final effectiveDuration = duration ??
       _computeReadableDuration(
         cleanMessage,
@@ -80,10 +80,11 @@ void showMangrinSnackBar(
     _showFallbackSnackBar(
       context,
       cleanMessage,
+      title: title,
       duration: effectiveDuration,
       actionLabel: actionLabel,
       onAction: onAction,
-      isError: resolvedTone == MangrinToastTone.error,
+      tone: resolvedTone,
       bottomOffset: bottomOffset,
     );
     return;
@@ -138,30 +139,106 @@ Duration _computeReadableDuration(
   required bool hasAction,
 }) {
   final charCount = message.length + (title?.length ?? 0);
-  if (hasAction) return const Duration(milliseconds: 5000);
+  if (hasAction) return const Duration(milliseconds: 5200);
   if (tone == MangrinToastTone.error) {
-    return Duration(milliseconds: 3600 + (charCount * 22).clamp(0, 2400));
+    return Duration(milliseconds: 3600 + (charCount * 22).clamp(0, 2600));
   }
   if (tone == MangrinToastTone.warning) {
-    return Duration(milliseconds: 3100 + (charCount * 20).clamp(0, 2000));
+    return Duration(milliseconds: 3200 + (charCount * 20).clamp(0, 2200));
   }
-  return Duration(milliseconds: 2200 + (charCount * 16).clamp(0, 1600));
+  return Duration(milliseconds: 2400 + (charCount * 16).clamp(0, 1600));
+}
+
+({
+  Color accent,
+  Color badgeBg,
+  Color badgeFg,
+  Color surface,
+  Color border,
+  Color fg,
+  Color muted,
+  Color actionBg,
+  Color actionFg,
+  IconData icon,
+}) _resolveToastPalette(
+  MangrinColors colors,
+  bool isDark,
+  MangrinToastTone tone,
+) {
+  final surface = isDark ? const Color(0xFF1C1C19) : const Color(0xFFFFFFFF);
+  final fg = isDark ? const Color(0xFFF6F5F1) : const Color(0xFF141412);
+  final muted = isDark ? const Color(0xFFB3AEA5) : const Color(0xFF5D5952);
+  final subtleBorder = isDark
+      ? Colors.white.withValues(alpha: 0.10)
+      : colors.borderSubtle.withValues(alpha: 0.72);
+
+  return switch (tone) {
+    MangrinToastTone.error => (
+        accent: colors.primary,
+        badgeBg: colors.primaryTint,
+        badgeFg: colors.primaryInk,
+        surface: surface,
+        border: colors.primary.withValues(alpha: isDark ? 0.38 : 0.28),
+        fg: fg,
+        muted: muted,
+        actionBg: colors.primary,
+        actionFg: colors.onPrimary,
+        icon: Icons.error_outline_rounded,
+      ),
+    MangrinToastTone.warning => (
+        accent: const Color(0xFFD97706),
+        badgeBg: isDark ? const Color(0xFF362811) : const Color(0xFFFEF3C7),
+        badgeFg: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
+        surface: surface,
+        border: const Color(0xFFD97706).withValues(alpha: isDark ? 0.36 : 0.26),
+        fg: fg,
+        muted: muted,
+        actionBg: isDark ? const Color(0xFF362811) : const Color(0xFFFEF3C7),
+        actionFg: isDark ? const Color(0xFFFCD34D) : const Color(0xFF92400E),
+        icon: Icons.warning_amber_rounded,
+      ),
+    MangrinToastTone.success => (
+        accent: isDark ? colors.secondary : colors.secondaryInk,
+        badgeBg: colors.secondaryTint,
+        badgeFg: colors.secondaryInk,
+        surface: surface,
+        border: subtleBorder,
+        fg: fg,
+        muted: muted,
+        actionBg: colors.secondaryTint,
+        actionFg: colors.secondaryInk,
+        icon: Icons.check_rounded,
+      ),
+    MangrinToastTone.info => (
+        accent: colors.onBackground.withValues(alpha: isDark ? 0.72 : 0.60),
+        badgeBg: colors.surfaceControl,
+        badgeFg: colors.onBackground,
+        surface: surface,
+        border: subtleBorder,
+        fg: fg,
+        muted: muted,
+        actionBg: colors.surfaceControl,
+        actionFg: colors.onBackground,
+        icon: Icons.info_outline_rounded,
+      ),
+  };
 }
 
 void _showFallbackSnackBar(
   BuildContext context,
   String message, {
+  String? title,
   required Duration duration,
   String? actionLabel,
   VoidCallback? onAction,
-  required bool isError,
+  required MangrinToastTone tone,
   double? bottomOffset,
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
   final colors = MangrinColors.of(context);
-  final bg = isError ? colors.primary : const Color(0xFF18181B);
-  const fg = Color(0xFFF9FAFB);
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  final p = _resolveToastPalette(colors, isDark, tone);
 
   messenger
     ..removeCurrentSnackBar()
@@ -171,22 +248,59 @@ void _showFallbackSnackBar(
       behavior: SnackBarBehavior.floating,
       elevation: 0,
       margin: EdgeInsets.fromLTRB(16, 0, 16, bottomOffset ?? 16.0),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      backgroundColor: bg,
+      padding: const EdgeInsets.fromLTRB(12, 11, 14, 11),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: p.border, width: 1),
+      ),
+      backgroundColor: p.surface,
       duration: duration,
-      content: Text(
-        message,
-        style: const TextStyle(
-          fontSize: 13.5,
-          fontWeight: FontWeight.w700,
-          color: fg,
-        ),
+      content: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: p.badgeBg,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(p.icon, size: 16, color: p.badgeFg),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (title != null && title.trim().isNotEmpty)
+                  Text(
+                    title.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: p.muted,
+                    ),
+                  ),
+                Text(
+                  message,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.fg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
       action: (actionLabel != null && onAction != null)
           ? SnackBarAction(
               label: actionLabel,
-              textColor: colors.secondary,
+              textColor: p.actionFg,
+              backgroundColor: p.actionBg,
               onPressed: onAction,
             )
           : null,
@@ -205,7 +319,6 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
     with TickerProviderStateMixin {
   late final AnimationController _visibilityCtrl;
   late final AnimationController _timerCtrl;
-  late final AnimationController _accentCtrl;
   late final Animation<double> _opacity;
   late final Animation<double> _scale;
   late final Animation<Offset> _slide;
@@ -220,7 +333,7 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
     super.initState();
     _visibilityCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
+      duration: const Duration(milliseconds: 280),
       reverseDuration: const Duration(milliseconds: 190),
     );
     _opacity = CurvedAnimation(
@@ -228,7 +341,7 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
       curve: const Interval(0.0, 0.72, curve: Curves.easeOutCubic),
       reverseCurve: Curves.easeInCubic,
     );
-    _scale = Tween<double>(begin: 0.90, end: 1.0).animate(
+    _scale = Tween<double>(begin: 0.93, end: 1.0).animate(
       CurvedAnimation(
         parent: _visibilityCtrl,
         curve: MangrinCurves.spring,
@@ -236,7 +349,7 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
       ),
     );
     _slide = Tween<Offset>(
-      begin: const Offset(0, -0.45),
+      begin: const Offset(0, -0.38),
       end: Offset.zero,
     ).animate(
       CurvedAnimation(
@@ -253,11 +366,6 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
         }
       });
 
-    _accentCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 420),
-    );
-
     _activePayload.addListener(_onPayloadChanged);
     if (_activePayload.value != null) {
       _present(_activePayload.value!);
@@ -268,7 +376,6 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
   void dispose() {
     _activePayload.removeListener(_onPayloadChanged);
     _timerCtrl.dispose();
-    _accentCtrl.dispose();
     _visibilityCtrl.dispose();
     super.dispose();
   }
@@ -298,17 +405,10 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
       ..value = 0.0
       ..forward();
 
-    _accentCtrl
-      ..stop()
-      ..value = 0.0
-      ..forward();
-
-    if (wasVisible) {
-      // Smoothly replay only the subtle bounce without dropping out.
-      _visibilityCtrl.value = 0.72;
-      _visibilityCtrl.forward();
-    } else {
+    if (!wasVisible) {
       _visibilityCtrl.forward(from: 0.0);
+    } else if (_visibilityCtrl.status != AnimationStatus.completed) {
+      _visibilityCtrl.forward();
     }
   }
 
@@ -341,10 +441,10 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
 
   void _onPanUpdate(DragUpdateDetails details) {
     if (_current == null || _exiting) return;
-    final nextX = (_drag.dx + details.delta.dx).clamp(-220.0, 220.0);
+    final nextX = (_drag.dx + details.delta.dx).clamp(-240.0, 240.0);
     final rawY = _drag.dy + details.delta.dy;
-    // Allow natural flick-up; rubber-band downward pulls.
-    final nextY = rawY < 0 ? rawY.clamp(-90.0, 0.0) : (rawY * 0.25).clamp(0.0, 20.0);
+    final nextY =
+        rawY < 0 ? rawY.clamp(-96.0, 0.0) : (rawY * 0.22).clamp(0.0, 18.0);
     setState(() => _drag = Offset(nextX, nextY));
   }
 
@@ -352,10 +452,10 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
     if (_current == null || _exiting) return;
     final vx = details.velocity.pixelsPerSecond.dx;
     final vy = details.velocity.pixelsPerSecond.dy;
-    final shouldDismiss = _drag.dy < -28 ||
-        vy < -320 ||
-        _drag.dx.abs() > 84 ||
-        vx.abs() > 520;
+    final shouldDismiss = _drag.dy < -24 ||
+        vy < -280 ||
+        _drag.dx.abs() > 78 ||
+        vx.abs() > 480;
     if (shouldDismiss) {
       _dismissCurrent();
       return;
@@ -387,43 +487,11 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
     final colors = MangrinColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final topPad = MediaQuery.paddingOf(context).top;
-
-    final ({Color accent, Color surface, Color fg, Color muted, IconData icon})
-        palette = switch (payload.tone) {
-      MangrinToastTone.error => (
-          accent: colors.primary,
-          surface: isDark ? const Color(0xFF231618) : const Color(0xFF221416),
-          fg: const Color(0xFFFDF2F2),
-          muted: const Color(0xFFFCA5A5),
-          icon: Icons.error_outline_rounded,
-        ),
-      MangrinToastTone.warning => (
-          accent: const Color(0xFFF59E0B),
-          surface: isDark ? const Color(0xFF231E14) : const Color(0xFF1F1B14),
-          fg: const Color(0xFFFEFCE8),
-          muted: const Color(0xFFFCD34D),
-          icon: Icons.warning_amber_rounded,
-        ),
-      MangrinToastTone.success => (
-          accent: colors.secondary,
-          surface: isDark ? const Color(0xFF1A1E15) : const Color(0xFF181C14),
-          fg: const Color(0xFFF7FEE7),
-          muted: const Color(0xFFBEF264),
-          icon: Icons.check_rounded,
-        ),
-      MangrinToastTone.info => (
-          accent: colors.secondary,
-          surface: isDark ? const Color(0xFF1C1C20) : const Color(0xFF18181B),
-          fg: const Color(0xFFFAFAFA),
-          muted: const Color(0xFFA1A1AA),
-          icon: Icons.info_outline_rounded,
-        ),
-    };
-
+    final p = _resolveToastPalette(colors, isDark, payload.tone);
     final hasAction =
         payload.actionLabel != null && payload.onAction != null;
     final swipeFade =
-        (1.0 - (_drag.dx.abs() / 220.0) - ((-_drag.dy).clamp(0.0, 90.0) / 140.0))
+        (1.0 - (_drag.dx.abs() / 230.0) - ((-_drag.dy).clamp(0.0, 96.0) / 140.0))
             .clamp(0.35, 1.0);
 
     return Positioned(
@@ -463,7 +531,7 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
                         child: Opacity(
                           opacity: swipeFade,
                           child: AnimatedScale(
-                            scale: _holding ? 1.018 : 1.0,
+                            scale: _holding ? 1.015 : 1.0,
                             duration: const Duration(milliseconds: 140),
                             curve: MangrinCurves.spring,
                             child: Semantics(
@@ -473,166 +541,190 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
                                   : payload.message,
                               child: Container(
                                 key: const ValueKey('mangrin_active_top_toast'),
-                                padding:
-                                    const EdgeInsets.fromLTRB(10, 10, 14, 10),
                                 decoration: BoxDecoration(
-                                  color: palette.surface,
-                                  borderRadius: BorderRadius.circular(24),
-                                  border: Border.all(
-                                    color: palette.accent.withValues(
-                                      alpha: payload.tone ==
-                                              MangrinToastTone.error
-                                          ? 0.45
-                                          : 0.24,
-                                    ),
-                                    width: 1,
-                                  ),
+                                  color: p.surface,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: p.border, width: 1),
                                   boxShadow: [
                                     BoxShadow(
                                       color: Colors.black.withValues(
-                                        alpha: isDark ? 0.34 : 0.18,
+                                        alpha: isDark ? 0.30 : 0.08,
                                       ),
-                                      blurRadius: 20,
-                                      offset: const Offset(0, 8),
+                                      blurRadius: 16,
+                                      offset: const Offset(0, 6),
                                     ),
                                   ],
                                 ),
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 180),
-                                  switchInCurve: MangrinCurves.expressive,
-                                  switchOutCurve: Curves.easeInCubic,
-                                  child: Row(
-                                    key: ValueKey(payload.id),
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      AnimatedBuilder(
-                                        animation: Listenable.merge(
-                                          [_timerCtrl, _accentCtrl],
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    AnimatedSize(
+                                      duration: const Duration(milliseconds: 220),
+                                      curve: MangrinCurves.expressive,
+                                      alignment: Alignment.center,
+                                      child: Padding(
+                                        padding: EdgeInsets.fromLTRB(
+                                          12,
+                                          11,
+                                          hasAction ? 10 : 12,
+                                          10,
                                         ),
-                                        builder: (context, _) {
-                                          final t = _accentCtrl.value;
-                                          final dx = payload.tone ==
-                                                      MangrinToastTone.error ||
-                                                  payload.tone ==
-                                                      MangrinToastTone.warning
-                                              ? math.sin(t * math.pi * 4) *
-                                                  (1.0 - t) *
-                                                  3.5
-                                              : 0.0;
-                                          final scale = payload.tone ==
-                                                      MangrinToastTone
-                                                          .success ||
-                                                  payload.tone ==
-                                                      MangrinToastTone.info
-                                              ? (0.78 +
-                                                  Curves.easeOutBack.transform(
-                                                        t.clamp(0.0, 1.0),
-                                                      ) *
-                                                      0.22)
-                                              : 1.0;
-                                          return Transform.translate(
-                                            offset: Offset(dx, 0),
-                                            child: Transform.scale(
-                                              scale: scale.clamp(0.75, 1.15),
-                                              child: SizedBox(
-                                                width: 34,
-                                                height: 34,
-                                                child: CustomPaint(
-                                                  painter: _CountdownRingPainter(
-                                                    progress: (1.0 -
-                                                            _timerCtrl.value)
-                                                        .clamp(0.0, 1.0),
-                                                    color: palette.accent,
-                                                    trackColor: palette.accent
-                                                        .withValues(alpha: 0.16),
-                                                    dimmed: _holding,
+                                        child: AnimatedSwitcher(
+                                          duration:
+                                              const Duration(milliseconds: 180),
+                                          switchInCurve:
+                                              MangrinCurves.expressive,
+                                          switchOutCurve: Curves.easeInCubic,
+                                          transitionBuilder: (child, anim) =>
+                                              FadeTransition(
+                                            opacity: anim,
+                                            child: SlideTransition(
+                                              position: Tween<Offset>(
+                                                begin: const Offset(0, 0.14),
+                                                end: Offset.zero,
+                                              ).animate(anim),
+                                              child: child,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            key: ValueKey(payload.id),
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Container(
+                                                width: 30,
+                                                height: 30,
+                                                decoration: BoxDecoration(
+                                                  color: p.badgeBg,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: Icon(
+                                                  p.icon,
+                                                  size: 16,
+                                                  color: p.badgeFg,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Flexible(
+                                                child: Column(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    if (payload.title !=
+                                                        null) ...[
+                                                      Text(
+                                                        payload.title!,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: p.muted,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 1),
+                                                    ],
+                                                    Text(
+                                                      payload.message,
+                                                      maxLines: 3,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 13.5,
+                                                        height: 1.24,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: p.fg,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (hasAction) ...[
+                                                const SizedBox(width: 10),
+                                                Material(
+                                                  color: p.actionBg,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                    999,
                                                   ),
-                                                  child: Center(
-                                                    child: Icon(
-                                                      palette.icon,
-                                                      size: 16,
-                                                      color: palette.accent,
+                                                  clipBehavior: Clip.antiAlias,
+                                                  child: InkWell(
+                                                    onTap: () {
+                                                      final cb =
+                                                          payload.onAction;
+                                                      _dismissCurrent();
+                                                      try {
+                                                        cb?.call();
+                                                      } catch (_) {}
+                                                    },
+                                                    child: Padding(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        horizontal: 12,
+                                                        vertical: 6.5,
+                                                      ),
+                                                      child: Text(
+                                                        payload.actionLabel!,
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: p.actionFg,
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                      const SizedBox(width: 11),
-                                      Flexible(
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            if (payload.title != null) ...[
-                                              Text(
-                                                payload.title!,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w800,
-                                                  letterSpacing: 0.1,
-                                                  color: palette.muted,
+                                              ] else ...[
+                                                const SizedBox(width: 6),
+                                                Icon(
+                                                  Icons.close_rounded,
+                                                  size: 15,
+                                                  color: p.muted.withValues(
+                                                    alpha: 0.65,
+                                                  ),
                                                 ),
-                                              ),
-                                              const SizedBox(height: 1),
+                                              ],
                                             ],
-                                            Text(
-                                              payload.message,
-                                              maxLines: 3,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                height: 1.26,
-                                                fontWeight: FontWeight.w700,
-                                                color: palette.fg,
-                                              ),
-                                            ),
-                                          ],
+                                          ),
                                         ),
                                       ),
-                                      if (hasAction) ...[
-                                        const SizedBox(width: 10),
-                                        Material(
-                                          color: palette.accent,
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                          clipBehavior: Clip.antiAlias,
-                                          child: InkWell(
-                                            onTap: () {
-                                              final cb = payload.onAction;
-                                              _dismissCurrent();
-                                              try {
-                                                cb?.call();
-                                              } catch (_) {}
-                                            },
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 12,
-                                                vertical: 6.5,
-                                              ),
-                                              child: Text(
-                                                payload.actionLabel!,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: payload.tone ==
-                                                          MangrinToastTone.error
-                                                      ? Colors.white
-                                                      : const Color(0xFF111310),
+                                    ),
+                                    // Sleek 2px bottom countdown sweep (pauses visibly when held)
+                                    AnimatedBuilder(
+                                      animation: _timerCtrl,
+                                      builder: (context, _) {
+                                        final remaining =
+                                            (1.0 - _timerCtrl.value)
+                                                .clamp(0.0, 1.0);
+                                        return SizedBox(
+                                          height: 2.2,
+                                          width: double.infinity,
+                                          child: Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: FractionallySizedBox(
+                                              widthFactor: remaining,
+                                              child: DecoratedBox(
+                                                decoration: BoxDecoration(
+                                                  color: _holding
+                                                      ? p.accent.withValues(
+                                                          alpha: 0.45,
+                                                        )
+                                                      : p.accent,
                                                 ),
+                                                child: const SizedBox.expand(),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -649,52 +741,4 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
       ),
     );
   }
-}
-
-class _CountdownRingPainter extends CustomPainter {
-  const _CountdownRingPainter({
-    required this.progress,
-    required this.color,
-    required this.trackColor,
-    required this.dimmed,
-  });
-
-  final double progress;
-  final Color color;
-  final Color trackColor;
-  final bool dimmed;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = (math.min(size.width, size.height) - 3) / 2;
-
-    final trackPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4
-      ..color = trackColor;
-    canvas.drawCircle(center, radius, trackPaint);
-
-    final arcPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4
-      ..strokeCap = StrokeCap.round
-      ..color = dimmed ? color.withValues(alpha: 0.45) : color;
-    final sweep = (math.pi * 2) * progress;
-    if (sweep > 0.01) {
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        -math.pi / 2,
-        sweep,
-        false,
-        arcPaint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CountdownRingPainter oldDelegate) =>
-      oldDelegate.progress != progress ||
-      oldDelegate.color != color ||
-      oldDelegate.dimmed != dimmed;
 }

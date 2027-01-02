@@ -325,7 +325,7 @@ class MangrinSegmentGroup<T> extends StatelessWidget {
   }
 }
 
-/// Shared rounded surface card with consistent padding and subtle hairline.
+/// Shared rounded surface card with consistent padding.
 class MangrinSectionCard extends StatelessWidget {
   const MangrinSectionCard({
     super.key,
@@ -346,13 +346,13 @@ class MangrinSectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
         blurSigma: 0,
         tintColor: colors.surfaceElevated,
-        tintOpacity: isDark ? 0.90 : 0.92,
+        tintOpacity: isDark ? 0.92 : 0.96,
         rimWidth: 0.0,
         padding: padding,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.025),
-            blurRadius: 8,
+            color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.025),
+            blurRadius: 6,
             offset: const Offset(0, 2),
           ),
         ],

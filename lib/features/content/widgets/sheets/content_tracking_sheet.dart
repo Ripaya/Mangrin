@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/personalization/on_device_personalization_engine.dart';
 import '../../../../core/theme/mangrin_theme.dart';
 import '../../../../core/utils/chapter_utils.dart';
 import '../../../../core/utils/mangrin_snackbar.dart';
@@ -167,8 +166,6 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
   }
 
   Future<void> _selectStatus(ReadingStatus status) async {
-    final prevStatus = _state?.status;
-    final prevChapters = _state?.chaptersRead ?? 0.0;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     await _persistEdit(
@@ -181,30 +178,6 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
             cur.endDate ?? (status == ReadingStatus.completed ? today : null),
       ),
     );
-    final personalize = _menu.prefs?.personalizationEnabled ?? true;
-    final incognito = _menu.prefs?.incognitoMode ?? false;
-    if (status == ReadingStatus.completed &&
-        prevStatus != ReadingStatus.completed) {
-      unawaited(
-        OnDevicePersonalizationEngine.shared.recordFavoriteOrComplete(
-          _menu.media,
-          enabled: personalize,
-          incognito: incognito,
-          library: _menu.library,
-        ),
-      );
-    } else if (status == ReadingStatus.dropped &&
-        prevStatus != ReadingStatus.dropped) {
-      unawaited(
-        OnDevicePersonalizationEngine.shared.recordEarlyDrop(
-          _menu.media,
-          chaptersRead: prevChapters,
-          enabled: personalize,
-          incognito: incognito,
-          library: _menu.library,
-        ),
-      );
-    }
   }
 
   Future<void> _toggleShelf(String shelf) async {
@@ -281,23 +254,12 @@ class _ContentTrackingSheetState extends State<ContentTrackingSheet> {
   }
 
   Future<void> _commitRating(double? next) async {
-    final prevRating = _state?.rating;
     await _persistEdit(
       (cur) => cur.copyWith(
         rating: next,
         clearRating: next == null,
       ),
     );
-    if (next != null && next >= 8.5 && (prevRating == null || prevRating < 8.5)) {
-      unawaited(
-        OnDevicePersonalizationEngine.shared.recordFavoriteOrComplete(
-          _menu.media,
-          enabled: _menu.prefs?.personalizationEnabled ?? true,
-          incognito: _menu.prefs?.incognitoMode ?? false,
-          library: _menu.library,
-        ),
-      );
-    }
   }
 
   Future<void> _pickDate({required bool isStart}) async {

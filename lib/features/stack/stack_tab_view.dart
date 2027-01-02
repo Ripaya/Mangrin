@@ -342,6 +342,7 @@ class _StackTabViewState extends State<StackTabView> {
     showMangrinSnackBar(
       context,
       'Deleted shelf #$shelf',
+      tone: MangrinToastTone.warning,
       actionLabel: 'Undo',
       onAction: () async {
         final restored = List<String>.from(widget.library.allCustomTags);
@@ -356,6 +357,41 @@ class _StackTabViewState extends State<StackTabView> {
         }
       },
     );
+  }
+
+  Future<bool> _renameShelfSafely(String oldName, String newName) async {
+    final clean = newName.trim();
+    if (clean.isEmpty || clean == oldName) return false;
+    final duplicate = widget.library.allCustomTags.any(
+      (s) => s != oldName && s.toLowerCase() == clean.toLowerCase(),
+    );
+    if (duplicate) {
+      if (mounted) {
+        showMangrinSnackBar(
+          context,
+          'A shelf named "#$clean" already exists.',
+          tone: MangrinToastTone.warning,
+        );
+      }
+      return false;
+    }
+    if (_selectedShelf == oldName) {
+      setState(() => _selectedShelf = clean);
+    }
+    final oldCfgKey = 'shelf:$oldName';
+    final existingCfg = widget.prefs.categoryConfigs[oldCfgKey];
+    if (existingCfg != null) {
+      await widget.prefs.setCategoryConfig('shelf:$clean', existingCfg);
+    }
+    await widget.library.renameCustomCategory(oldName, clean);
+    if (mounted) {
+      showMangrinSnackBar(
+        context,
+        'Renamed #$oldName to #$clean',
+        tone: MangrinToastTone.success,
+      );
+    }
+    return true;
   }
 
   void _rebuild(VoidCallback fn) => setState(fn);
@@ -509,6 +545,7 @@ class _StackTabViewState extends State<StackTabView> {
                                 Padding(
                                   padding: const EdgeInsets.only(top: 8),
                                   child: _StackShelvesBar(
+                                    library: widget.library,
                                     shelves: shelves,
                                     selectedShelf: _selectedShelf,
                                     activeFilterCount: activeFilterCount,
@@ -521,17 +558,7 @@ class _StackTabViewState extends State<StackTabView> {
                                       await widget.library
                                           .addCustomCategory(name);
                                     },
-                                    onRenameShelf: (oldName, newName) async {
-                                      if (_selectedShelf == oldName) {
-                                        setState(
-                                          () => _selectedShelf = newName,
-                                        );
-                                      }
-                                      await widget.library.renameCustomCategory(
-                                        oldName,
-                                        newName,
-                                      );
-                                    },
+                                    onRenameShelf: _renameShelfSafely,
                                     onDeleteShelf: _deleteShelfWithUndo,
                                     onReorderShelves: (order) async {
                                       await widget.library
