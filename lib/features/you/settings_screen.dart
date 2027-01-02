@@ -183,8 +183,11 @@ class _SettingsScreenState extends State<SettingsScreen>
     if (lastResult != null && lastResult.skipped) {
       final staleWifiSkip = lastResult.skipReason == 'wifiRequired' &&
           !widget.prefs.chapterCheckWifiOnly;
-      final staleMahomiSkip = lastResult.skipReason == 'mahomiDisabled' &&
-          widget.prefs.mahomiEnabled;
+      final anySourceEnabled =
+          widget.prefs.mahomiEnabled || widget.prefs.aniyomiEnabled;
+      final staleMahomiSkip = (lastResult.skipReason == 'mahomiDisabled' ||
+              lastResult.skipReason == 'sourcesDisabled') &&
+          anySourceEnabled;
       final message = lastResult.skipMessage;
       if (!staleWifiSkip &&
           !staleMahomiSkip &&
@@ -243,7 +246,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           final canManualCheck = library != null &&
               !_releaseService.isChecking &&
               widget.prefs.chapterNotificationsEnabled &&
-              widget.prefs.mahomiEnabled;
+              (widget.prefs.mahomiEnabled || widget.prefs.aniyomiEnabled);
 
           final items = _buildSettingsItems(
             context: context,

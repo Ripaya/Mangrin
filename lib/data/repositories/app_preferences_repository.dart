@@ -47,6 +47,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool _notificationPrompted = false;
   bool _mahomiEnabled = false;
   bool _aniyomiEnabled = false;
+  PluginPriority _pluginPriority = PluginPriority.mihon;
   String _defaultCategory = initialDefaultCategory;
   bool _isLoaded = false;
   AppBackgroundMode _backgroundMode = AppBackgroundMode.staticColor;
@@ -135,6 +136,7 @@ class AppPreferencesRepository extends ChangeNotifier {
   bool get notificationPrompted => _notificationPrompted;
   bool get mahomiEnabled => _mahomiEnabled;
   bool get aniyomiEnabled => _aniyomiEnabled;
+  PluginPriority get pluginPriority => _pluginPriority;
   String get defaultCategory => _defaultCategory;
   bool get isLoaded => _isLoaded;
   AppBackgroundMode get backgroundMode => _backgroundMode;
@@ -565,6 +567,13 @@ class AppPreferencesRepository extends ChangeNotifier {
   Future<void> setAniyomiEnabled(bool value) async {
     if (_aniyomiEnabled == value) return;
     _aniyomiEnabled = value;
+    notifyListeners();
+    await _persistSettings();
+  }
+
+  Future<void> setPluginPriority(PluginPriority priority) async {
+    if (_pluginPriority == priority) return;
+    _pluginPriority = priority;
     notifyListeners();
     await _persistSettings();
   }

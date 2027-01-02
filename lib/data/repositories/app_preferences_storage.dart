@@ -102,6 +102,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _notificationPrompted = false;
     _mahomiEnabled = false;
     _aniyomiEnabled = false;
+    _pluginPriority = PluginPriority.mihon;
     _defaultCategory = AppPreferencesRepository.initialDefaultCategory;
     _backgroundMode = AppBackgroundMode.staticColor;
     _backgroundHexColor = '#98938B';
@@ -202,6 +203,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
       'readerKeepScreenOn': _readerKeepScreenOn,
       'mahomiEnabled': _mahomiEnabled,
       'aniyomiEnabled': _aniyomiEnabled,
+      'pluginPriority': _pluginPriority.name,
       'defaultCategory': _defaultCategory,
       'notificationPrompted': _notificationPrompted,
       'mahomiSourceMode': _mahomiSourceMode.name,
@@ -295,6 +297,7 @@ extension AppPreferencesStorageX on AppPreferencesRepository {
     _notificationPrompted = boolean(json['notificationPrompted']) ?? false;
     _mahomiEnabled = boolean(json['mahomiEnabled']) ?? false;
     _aniyomiEnabled = boolean(json['aniyomiEnabled']) ?? false;
+    _pluginPriority = PluginPriority.fromKey(str(json['pluginPriority']));
     final rawDefCat = str(json['defaultCategory'])?.trim();
     _defaultCategory = (rawDefCat != null && rawDefCat.isNotEmpty)
         ? rawDefCat

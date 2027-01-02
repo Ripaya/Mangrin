@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/navigation/mangrin_page_route.dart';
 import '../../core/personalization/on_device_personalization_engine.dart';
+import '../../core/services/native_platform_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../core/utils/mangrin_snackbar.dart';
 import '../../core/utils/chapter_utils.dart';
@@ -24,8 +25,6 @@ import '../../data/services/source_router.dart';
 import '../../data/services/personalization_service.dart';
 import '../../data/services/stack_content_cache.dart';
 import '../../data/services/tracking_sync_service.dart';
-import '../../data/services/voting/nostr_vote_service.dart';
-import '../../data/services/voting/vote_models.dart';
 import '../reader/chapters_screen.dart';
 import '../reader/reader_screen.dart';
 import '../reader/services/reading_session_launcher.dart';
@@ -33,10 +32,10 @@ import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/brand_primitives.dart';
 import '../shell/widgets/mangrin_controls.dart';
 import '../shell/widgets/service_brand_icon.dart';
+import 'widgets/content_action_buttons_pill.dart';
 import 'widgets/content_action_pill.dart';
 import 'widgets/content_detail_components.dart';
 import 'widgets/content_menu_launcher.dart';
-import 'widgets/content_vote_pill.dart';
 import 'widgets/sheets/content_source_dialogs.dart';
 
 part 'widgets/content_detail_actions.dart';
@@ -52,7 +51,6 @@ class ContentDetailScreen extends StatefulWidget {
     required this.media,
     required this.library,
     this.openChaptersOnStart = false,
-    this.voteService,
     this.personalization,
     this.metadata,
   });
@@ -60,7 +58,6 @@ class ContentDetailScreen extends StatefulWidget {
   final MediaItem media;
   final LibraryRepository library;
   final bool openChaptersOnStart;
-  final NostrVoteService? voteService;
   final PersonalizationService? personalization;
   final MetadataRepository? metadata;
 
@@ -109,10 +106,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     TrackedEntry? state,
   ) {
     if (cached == null) return false;
-    final stateSource = MahomiService.sourceIdFromExtension(
+    final stateSource = SourceRouter.rawSourceIdFromExtension(
       state?.sourceExtensionId,
     );
-    final cachedSource = MahomiService.sourceIdFromExtension(cached.sourceId);
+    final cachedSource = SourceRouter.rawSourceIdFromExtension(cached.sourceId);
     if (stateSource != null && stateSource != cachedSource) return false;
     final stateMatch = state?.matchedSourceId;
     if (stateMatch != null &&
@@ -134,8 +131,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
 
-  NostrVoteService get _voteService =>
-      widget.voteService ?? NostrVoteService.shared;
+  bool _isFavourite = false;
+  bool _favouriteBusy = false;
+
   PersonalizationService get _personalization =>
       widget.personalization ?? PersonalizationService.shared;
 
@@ -168,7 +166,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           library: widget.library,
         ),
       );
-      unawaited(_voteService.fetchVotes(widget.media));
+      unawaited(_hydrateFavouriteStatus());
       unawaited(_hydrateReadingDatesFromAniList());
       if (widget.openChaptersOnStart) {
         unawaited(_triggerLoadChapters());
@@ -263,8 +261,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     return Color.lerp(colors.primary, colors.tertiary, 0.55) ?? colors.tertiary;
   }
 
-  /// Refreshes content metadata, votes, and AniList reading dates without
-  /// touching chapter lists or chapter caches.
+  /// Refreshes content metadata, AniList favourite state, and reading dates
+  /// without touching chapter lists or chapter caches.
   Future<void> _refreshContentDetails() async {
     final state = widget.library.stateFor(widget.media.id);
     final currentMedia = state?.media ?? _refreshedMedia ?? widget.media;
@@ -287,13 +285,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           metadataError = 'Could not refresh details';
         }
       }(),
-      () async {
-        try {
-          await _voteService.fetchVotes(currentMedia, forceRefresh: true);
-        } catch (_) {
-          // Non-fatal; keep existing tally.
-        }
-      }(),
+      _hydrateFavouriteStatus(),
       _hydrateReadingDatesFromAniList(),
     ]);
 
@@ -302,39 +294,95 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     }
   }
 
-  Future<void> _handleVoteChanged(MediaItem media, TitleVote nextVote) async {
-    final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-    final personalize = prefs?.personalizationEnabled ?? true;
-    final incognito = prefs?.incognitoMode ?? false;
+  String _anilistShareUrl(MediaItem media) {
+    final site = media.siteUrl?.trim();
+    if (site != null && site.isNotEmpty) return site;
+    final anilistId = TrackingSyncService.parseAniListMediaId(media.id);
+    if (anilistId != null) return 'https://anilist.co/manga/$anilistId';
+    return '';
+  }
+
+  Future<void> _hydrateFavouriteStatus() async {
+    if (!mounted) return;
+    final auth = MangrinShellScope.maybeOf(context)?.anilistAuth;
+    if (auth == null || !auth.isLoggedIn) return;
+    final mediaId = TrackingSyncService.parseAniListMediaId(widget.media.id);
+    if (mediaId == null) return;
     try {
-      await _voteService.setVote(media, nextVote);
-      await _personalization.recordVote(
-        media,
-        nextVote,
-        enabled: personalize,
-        incognito: incognito,
-      );
-      unawaited(
-        OnDevicePersonalizationEngine.shared.recordNostrVote(
-          media,
-          nextVote,
-          enabled: personalize,
-          incognito: incognito,
-          library: widget.library,
-        ),
-      );
-    } on VotePublishException catch (e) {
-      if (mounted) {
-        showMangrinSnackBar(context, e.message, isError: true);
+      final fav = await auth.fetchIsFavourite(mediaId);
+      if (fav != null && mounted && fav != _isFavourite) {
+        setState(() => _isFavourite = fav);
       }
+    } catch (_) {}
+  }
+
+  Future<void> _handleShareAniListCard(MediaItem media) async {
+    final url = _anilistShareUrl(media);
+    final text = url.isNotEmpty ? '${media.title}\n$url' : media.title;
+    final ok = await NativePlatformService.instance.shareText(
+      text,
+      subject: media.title,
+    );
+    if (!ok && mounted) {
+      showMangrinSnackBar(
+        context,
+        'Could not open share sheet',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _handleToggleFavourite(MediaItem media) async {
+    if (_favouriteBusy) return;
+    final auth = MangrinShellScope.maybeOf(context)?.anilistAuth;
+    if (auth == null || !auth.isLoggedIn) {
+      showMangrinSnackBar(
+        context,
+        'Sign in to AniList in You → Accounts to add favourites',
+        tone: MangrinToastTone.info,
+      );
+      return;
+    }
+    final mediaId = TrackingSyncService.parseAniListMediaId(media.id);
+    if (mediaId == null) {
+      showMangrinSnackBar(
+        context,
+        'This title is not linked to AniList',
+        tone: MangrinToastTone.warning,
+      );
+      return;
+    }
+
+    final prev = _isFavourite;
+    setState(() {
+      _isFavourite = !prev;
+      _favouriteBusy = true;
+    });
+    try {
+      final next = await auth.toggleFavourite(mediaId);
+      if (!mounted) return;
+      setState(() {
+        _isFavourite = next;
+        _favouriteBusy = false;
+      });
+      showMangrinSnackBar(
+        context,
+        next
+            ? 'Added to AniList favourites'
+            : 'Removed from AniList favourites',
+        tone: next ? MangrinToastTone.success : MangrinToastTone.info,
+      );
     } catch (_) {
-      if (mounted) {
-        showMangrinSnackBar(
-          context,
-          'Could not update vote',
-          isError: true,
-        );
-      }
+      if (!mounted) return;
+      setState(() {
+        _isFavourite = prev;
+        _favouriteBusy = false;
+      });
+      showMangrinSnackBar(
+        context,
+        'Could not update AniList favourites',
+        isError: true,
+      );
     }
   }
 
@@ -1079,24 +1127,16 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                 ),
               ),
 
-              // Top-right broken-pill voting control
+              // Top-right broken-pill Share & AniList Favourite control
               Positioned(
                 top: topPad + 10,
                 right: 16,
-                child: ListenableBuilder(
-                  listenable: _voteService,
-                  builder: (context, _) {
-                    final tally = _voteService.peekTally(media.id);
-                    final activeVote =
-                        tally?.myVote ?? _voteService.localVoteFor(media.id);
-                    return ContentVotePill(
-                      netScore: tally?.net ?? 0,
-                      vote: activeVote,
-                      busy: _voteService.isPublishing(media.id),
-                      onVoteChanged: (next) =>
-                          unawaited(_handleVoteChanged(media, next)),
-                    );
-                  },
+                child: ContentShareFavouritePill(
+                  isFavourite: _isFavourite,
+                  busy: _favouriteBusy,
+                  onShare: () => unawaited(_handleShareAniListCard(media)),
+                  onToggleFavourite: () =>
+                      unawaited(_handleToggleFavourite(media)),
                 ),
               ),
 

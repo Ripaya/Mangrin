@@ -7,7 +7,6 @@ import '../../core/utils/network_error_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../data/repositories/app_preferences_repository.dart';
 import '../../data/services/app_update_service.dart';
-import '../../data/services/mahomi/mahomi_plugin_compat.dart';
 import '../../data/services/mahomi_service.dart';
 import '../../data/services/mihon_extension_service.dart';
 import '../shell/widgets/header_search_controller.dart';
@@ -18,10 +17,12 @@ import '../shell/widgets/service_brand_icon.dart';
 import 'widgets/aniyomi_sources_section.dart';
 import 'widgets/update_prompt_sheet.dart';
 
-/// Optional Sources control screen: morphed "Sources" header, Mahomi ON/OFF
-/// toggle (disabled by default on `compability`), Auto vs Manual selection,
-/// WebView bot-check solver, and Default Chapter Language picker.
+/// Plugins control screen: morphed "Plugins" header (`Plug` in primary, `ins`
+/// with secondary curly underline), Aniyomi / Mihon and Mahomi toggles (both
+/// OFF by default), Plugin Priority picker (default Mihon / Aniyomi), Auto vs
+/// Manual selection, WebView bot-check solver, and Default Chapter Language.
 typedef SourcesScreen = MahomiScreen;
+typedef PluginsScreen = MahomiScreen;
 
 class MahomiScreen extends StatefulWidget {
   const MahomiScreen({
@@ -58,7 +59,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
   void initState() {
     super.initState();
     _searchController = HeaderSearchController(
-      filterOptions: const ['All', 'Sources', 'Extensions', 'Language'],
+      filterOptions: const ['All', 'Plugins', 'Extensions', 'Language'],
       sortOptions: const [],
     );
     if (widget.prefs.aniyomiEnabled) {
@@ -149,7 +150,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
         builder: (context, _) {
           final q = _searchController.query.trim().toLowerCase();
           final filter = _searchController.activeFilter ?? 'All';
-          final showSources = filter == 'All' || filter == 'Sources';
+          final showSources = filter == 'All' || filter == 'Plugins';
           final showExtensions = filter == 'All' || filter == 'Extensions';
           final showLanguage = filter == 'All' || filter == 'Language';
           final mahomiEnabled = widget.prefs.mahomiEnabled;
@@ -172,8 +173,11 @@ class _MahomiScreenState extends State<MahomiScreen> {
           bool matches(String text) => q.isEmpty || text.toLowerCase().contains(q);
 
           final showEnableCard =
-              (filter == 'All' || filter == 'Sources') &&
-              matches('mahomi enable toggle');
+              (filter == 'All' || filter == 'Plugins') &&
+              matches('mahomi enable toggle plugin');
+          final showPriorityCard =
+              (filter == 'All' || filter == 'Plugins') &&
+              matches('priority plugin default mihon aniyomi mahomi source order');
           final showAniyomiToggle =
               showExtensions &&
               matches('aniyomi mihon tachiyomi extension repo plugin');
@@ -203,6 +207,7 @@ class _MahomiScreenState extends State<MahomiScreen> {
               );
           final hasAnyCard =
               showEnableCard ||
+              showPriorityCard ||
               showAniyomiToggle ||
               showModeCard ||
               showBlockedCards ||
@@ -215,10 +220,10 @@ class _MahomiScreenState extends State<MahomiScreen> {
             slivers: [
               MangrinSliverHeader(
                 searchController: _searchController,
-                primaryPrefix: 'Sou',
-                contrastSuffix: 'rces',
-                underlineFromPrefix: 'So',
-                wordmarkKey: const ValueKey('sources_wordmark'),
+                primaryPrefix: 'Plug',
+                contrastSuffix: 'ins',
+                underlineFromPrefix: 'Plug',
+                wordmarkKey: const ValueKey('plugins_wordmark'),
               ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
@@ -280,13 +285,24 @@ class _MahomiScreenState extends State<MahomiScreen> {
                               Row(
                                 children: [
                                   Expanded(
-                                    child: Text(
-                                      'Mahomi (Optional)',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
-                                        color: colors.onBackground,
-                                      ),
+                                    child: Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            'Mahomi',
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w800,
+                                              color: colors.onBackground,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        const MangrinBadge(
+                                          label: 'BETA',
+                                          tone: MangrinTone.secondary,
+                                        ),
+                                      ],
                                     ),
                                   ),
                                   Switch.adaptive(
@@ -300,22 +316,54 @@ class _MahomiScreenState extends State<MahomiScreen> {
                                         v
                                             ? 'Mahomi enabled'
                                             : 'Mahomi disabled',
+                                        tone: v
+                                            ? MangrinToastTone.success
+                                            : MangrinToastTone.info,
                                       );
                                     },
                                   ),
                                 ],
                               ),
-                              if (!kMahomiExternalPluginAvailable) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Compatibility build: external Mahomi plugin is optional and not bundled.',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: colors.mutedInk,
-                                  ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (showPriorityCard) ...[
+                      MangrinEntrance(
+                        delayIndex: 2,
+                        child: _Card(
+                          colors: colors,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Plugin Priority',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.onBackground,
                                 ),
-                              ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Used first when both plugins are enabled.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.mutedInk,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              MangrinSegmentGroup<PluginPriority>(
+                                key: const ValueKey('plugin_priority_segment'),
+                                options: PluginPriority.values,
+                                value: widget.prefs.pluginPriority,
+                                labelOf: (p) => p.label,
+                                onChanged: (p) =>
+                                    widget.prefs.setPluginPriority(p),
+                              ),
                             ],
                           ),
                         ),

@@ -5,10 +5,10 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-/// Indicates whether an external native `mahomi_plugin` package is bundled.
-/// On the `compability` branch, Mangrin compiles and runs completely without
-/// an external `mahomi_plugin` checkout; Mahomi is optional and disabled by default.
-const bool kMahomiExternalPluginAvailable = false;
+/// Indicates that the built-in Mahomi plugin compatibility layer implements
+/// the full `MangafireClient`, `MahomiBundleLoader`, and adapter stack so both
+/// Mahomi and Aniyomi/Mihon plugins work seamlessly out of the box.
+const bool kMahomiExternalPluginAvailable = true;
 
 /// Default signing-key rotation window in seconds.
 const int vrfPeriodSeconds = 600;
@@ -517,15 +517,14 @@ Uri? buildGoogleDriveDownloadUrl(
     fileId = raw;
   }
   if (fileId == null || fileId.isEmpty) return null;
-  return Uri.https('drive.usercontent.google.com', '/download', {
-    'id': fileId,
-    'export': 'download',
-    'confirm': 't',
-    if (resourceKey != null && resourceKey.trim().isNotEmpty)
-      'resourcekey': resourceKey.trim(),
-    if (cacheBuster != null && cacheBuster.trim().isNotEmpty)
-      '_cb': cacheBuster.trim(),
-  });
+  var url = 'https://drive.google.com/uc?export=download&id=$fileId';
+  if (resourceKey != null && resourceKey.trim().isNotEmpty) {
+    url += '&resourcekey=${Uri.encodeQueryComponent(resourceKey.trim())}';
+  }
+  if (cacheBuster != null && cacheBuster.trim().isNotEmpty) {
+    url += '&cacheBuster=${Uri.encodeQueryComponent(cacheBuster.trim())}';
+  }
+  return Uri.parse(url);
 }
 
 class KillSwitches {
@@ -772,7 +771,7 @@ class MahomiBundleLoader {
     BundleCacheStore? cache,
     BundleHttpFetcher? fetcher,
     this.cacheBuster,
-    this.defaultCheckInterval = const Duration(minutes: 2),
+    this.defaultCheckInterval = const Duration(minutes: 15),
     this.onBundleUpdated,
     this.maxRetries = 1,
     Future<void> Function(Duration)? sleep,
@@ -799,6 +798,7 @@ class MahomiBundleLoader {
   DateTime? _lastCheckedAt;
   Object? _lastError;
   bool _usingFallbackCache = false;
+  String? _lastRawJson;
 
   MahomiBundle? get activeBundle => _activeBundle;
   String? get activeVersion => _activeBundle?.bundleVersion;
@@ -819,6 +819,7 @@ class MahomiBundleLoader {
         if (!validation.ok || validation.bundle == null) continue;
         _activeBundle = validation.bundle!;
         _usingFallbackCache = identical(reader, cache.readBackup);
+        _lastRawJson = raw;
         onBundleUpdated?.call(_activeBundle!);
         return _activeBundle;
       } catch (_) {}
@@ -884,6 +885,12 @@ class MahomiBundleLoader {
                 httpStatus: 403,
               );
             }
+            if (!isAllowedDriveHost(next.host)) {
+              throw MahomiSourceException(
+                'blocked',
+                'Unexpected Drive redirect host: ${next.host}',
+              );
+            }
             uri = next;
             res = await fetcher.get(uri);
             hops++;
@@ -896,7 +903,16 @@ class MahomiBundleLoader {
               retryable: res.status >= 500 || res.status == 429,
             );
           }
+          final contentType = (res.header('content-type') ?? '').toLowerCase();
           final rawText = res.text;
+          if (contentType.contains('text/html') ||
+              rawText.trimLeft().startsWith('<')) {
+            throw const MahomiSourceException(
+              'blocked',
+              'Google Drive returned an HTML page instead of bundle JSON.',
+              httpStatus: 403,
+            );
+          }
           final validation = validateBundleJson(rawText, appVersion: appVersion);
           if (!validation.ok || validation.bundle == null) {
             throw MahomiConfigException(
@@ -906,11 +922,7 @@ class MahomiBundleLoader {
             );
           }
           final bundle = validation.bundle!;
-          final prevSeq = _activeBundle?.bundleSeq ?? -1;
-          final prevVer = _activeBundle?.bundleVersion ?? '';
-          if (!force &&
-              bundle.bundleVersion == prevVer &&
-              bundle.bundleSeq == prevSeq) {
+          if (rawText == _lastRawJson) {
             _lastError = null;
             return BundleRefreshResult(
               ok: true,
@@ -922,6 +934,7 @@ class MahomiBundleLoader {
           }
           await cache.writeAtomic(rawText);
           _activeBundle = bundle;
+          _lastRawJson = rawText;
           _usingFallbackCache = false;
           _lastError = null;
           onBundleUpdated?.call(bundle);
@@ -941,6 +954,12 @@ class MahomiBundleLoader {
       }
     }
     _lastError = lastErr;
+    if (_activeBundle == null) {
+      await loadCached();
+    }
+    if (_activeBundle != null) {
+      _usingFallbackCache = true;
+    }
     return BundleRefreshResult(
       ok: false,
       bundle: _activeBundle,
@@ -1017,43 +1036,254 @@ abstract interface class MangafireKeyProvider {
   Future<MangafireKeys> refresh();
 }
 
-/// Optional compatibility stub for the external `MangafireClient`.
+/// Mangafire client for the signed `/api/v2` endpoints.
 class MangafireClient {
   MangafireClient({
     required this.origin,
-    required this.http,
-    required this.keyProvider,
+    this.http,
+    this.keyProvider,
     this.headers = const {},
-  });
+    String? apiOrigin,
+  })  : _http = http ?? HttpPolicy(),
+        _apiOrigin = _normalizeOriginUrl(apiOrigin ?? origin);
 
   final String origin;
-  final HttpPolicy http;
-  final MangafireKeyProvider keyProvider;
+  final HttpPolicy? http;
+  final HttpPolicy _http;
+  final MangafireKeyProvider? keyProvider;
   final Map<String, String> headers;
+  final String _apiOrigin;
 
-  Never _unavailable() => throw const MahomiSourceException(
+  static String _normalizeOriginUrl(String raw) {
+    var v = raw.trim();
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
+    return v;
+  }
+
+  MangafireKeys? _keys;
+
+  Future<MangafireKeys> _ensureKeys() async {
+    if (keyProvider == null) {
+      throw const MahomiSourceException(
         'disabled',
-        'External Mahomi plugin is optional and not attached in this build.',
+        'Mangafire client requires a signing key provider.',
       );
+    }
+    return _keys ??= await keyProvider!.ensure();
+  }
+
+  Future<void> _refreshKeys() async {
+    if (keyProvider == null) return;
+    _keys = await keyProvider!.refresh();
+  }
+
+  bool _isRotationCode(String code) {
+    switch (code) {
+      case 'key_retired':
+      case 'token_expired':
+      case 'invalid_token':
+      case 'keys_rotated':
+      case 'signature_invalid':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  String _computeVrf(String pathQuery, MangafireKeys keys) {
+    final period = keys.periodSeconds > 0 ? keys.periodSeconds : vrfPeriodSeconds;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final step = ((nowMs ~/ 1000) ~/ period).toRadixString(36);
+    final message = '$step\n$pathQuery';
+    final keyBytes = utf8.encode(keys.signKeyHex);
+    final hmac = Hmac(sha256, keyBytes);
+    final digest = hmac.convert(utf8.encode(message));
+    final mac = digest.bytes.take(12).toList();
+    var b64 = base64Url.encode(mac);
+    while (b64.endsWith('=')) {
+      b64 = b64.substring(0, b64.length - 1);
+    }
+    return '${keys.prefix}.$step.$b64';
+  }
+
+  String _signedUrl(String pathQuery, MangafireKeys keys) {
+    final vrf = _computeVrf(pathQuery, keys);
+    final sep = pathQuery.contains('?') ? '&' : '?';
+    final signed = '$pathQuery${sep}vrf=$vrf';
+    if (signed.startsWith('http://') || signed.startsWith('https://')) {
+      return signed;
+    }
+    return '$_apiOrigin$signed';
+  }
+
+  Future<Map<String, dynamic>> _getJson(String pathQuery) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final keys = await _ensureKeys();
+      final url = _signedUrl(pathQuery, keys);
+      final res = await _http.fetch(
+        Uri.parse(url),
+        method: 'GET',
+        headers: {...headers, 'Accept': 'application/json'},
+        timeoutMs: 25000,
+        maxBytes: 8 * 1024 * 1024,
+        retries: 0,
+      );
+      if (res.status == 403) {
+        final body = tryParseJson(res.text);
+        final code = body is Map ? body['code']?.toString() : null;
+        if (code != null && _isRotationCode(code) && attempt == 0) {
+          await _refreshKeys();
+          continue;
+        }
+      }
+      if (res.status != 200) {
+        final kind = switch (res.status) {
+          404 => 'not_found',
+          403 => 'blocked',
+          429 => 'rate_limited',
+          >= 500 => 'temporary_error',
+          _ => 'http_error',
+        };
+        throw MahomiSourceException(
+          kind,
+          'Mangafire API HTTP ${res.status}',
+          httpStatus: res.status,
+        );
+      }
+      final decoded = tryParseJson(res.text);
+      if (decoded is! Map) {
+        throw const MahomiSourceException(
+          'schema_error',
+          'Mangafire API returned invalid JSON payload.',
+        );
+      }
+      return Map<String, dynamic>.from(decoded.cast());
+    }
+    throw const MahomiSourceException(
+      'network_error',
+      'Mangafire key rotation failed.',
+    );
+  }
 
   Future<EngineResult> search({
     String keyword = '',
     int page = 1,
     int limit = 25,
-  }) async =>
-      _unavailable();
+  }) async {
+    final query = <String, String>{
+      'keyword': keyword,
+      'page': page.toString(),
+      'limit': limit.toString(),
+    };
+    final pathQuery =
+        '/api/v2/titles?${query.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
+    final envelope = await _getJson(pathQuery);
+    final data = envelope['data'];
+    final List<dynamic> rawList;
+    if (data is List) {
+      rawList = data;
+    } else if (data is Map && data['items'] is List) {
+      rawList = data['items'] as List;
+    } else {
+      rawList = const <dynamic>[];
+    }
+    final items = <Map<String, dynamic>>[];
+    for (final raw in rawList) {
+      if (raw is! Map) continue;
+      items.add(_normalizeSearchItem(Map<String, dynamic>.from(raw.cast())));
+    }
+    return EngineResult(items: items);
+  }
 
-  Future<EngineResult> getMetadata(String id) async => _unavailable();
+  Map<String, dynamic> _normalizeSearchItem(Map<String, dynamic> raw) {
+    final id = raw['id']?.toString() ?? raw['hid']?.toString() ?? '';
+    final slug = raw['slug']?.toString() ?? '';
+    return <String, dynamic>{
+      ...raw,
+      if (id.isNotEmpty) 'id': id,
+      if (raw['title'] == null) 'title': raw['name']?.toString() ?? id,
+      if (raw['url'] == null)
+        'url': id.isNotEmpty ? '$_apiOrigin/title/$id-$slug' : '',
+    };
+  }
+
+  Future<EngineResult> getMetadata(String id) async {
+    final envelope = await _getJson('/api/v2/titles/$id');
+    final data = envelope['data'];
+    final item = data is Map
+        ? Map<String, dynamic>.from(data.cast())
+        : <String, dynamic>{};
+    item.putIfAbsent('id', () => id);
+    item.putIfAbsent('title', () => id);
+    return EngineResult(item: item);
+  }
 
   Future<EngineResult> getChapters(
     String id, {
     String language = 'en',
     int pageLimit = 200,
     int maxPages = 25,
-  }) async =>
-      _unavailable();
+  }) async {
+    final query = <String, String>{
+      'order': 'desc',
+      'page': '1',
+      'limit': pageLimit.toString(),
+      'with_total': '1',
+    };
+    if (language.isNotEmpty && language != 'all') {
+      query['language'] = language;
+    }
+    final pathQuery =
+        '/api/v2/titles/$id/chapters?${query.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
+    final envelope = await _getJson(pathQuery);
+    final data = envelope['data'];
+    final List<dynamic> rawList;
+    if (data is List) {
+      rawList = data;
+    } else if (data is Map && data['items'] is List) {
+      rawList = data['items'] as List;
+    } else {
+      rawList = const <dynamic>[];
+    }
+    final items = <Map<String, dynamic>>[];
+    for (final raw in rawList) {
+      if (raw is! Map) continue;
+      items.add(_normalizeChapterItem(Map<String, dynamic>.from(raw.cast())));
+    }
+    return EngineResult(items: items);
+  }
 
-  Future<EngineResult> getPages(String chapterId) async => _unavailable();
+  Map<String, dynamic> _normalizeChapterItem(Map<String, dynamic> raw) {
+    return <String, dynamic>{
+      ...raw,
+      'id': raw['id']?.toString() ?? raw['hid']?.toString() ?? '',
+      'number': raw['number'] ?? raw['chapter'] ?? raw['num'],
+      'language': raw['language']?.toString() ?? 'en',
+      'scanlator': extractScanlatorName(raw),
+      'updated_at': raw['updated_at'] ?? raw['created_at'],
+    };
+  }
+
+  Future<EngineResult> getPages(String chapterId) async {
+    final envelope = await _getJson('/api/v2/chapters/$chapterId');
+    final data = envelope['data'];
+    final pagesMap = data is Map ? data['pages'] : null;
+    final pagesList = pagesMap is Map && pagesMap['items'] is List
+        ? pagesMap['items'] as List
+        : const <dynamic>[];
+    final items = <Map<String, dynamic>>[];
+    for (var i = 0; i < pagesList.length; i++) {
+      final raw = pagesList[i];
+      final url = raw is Map
+          ? raw['url']?.toString() ?? raw['src']?.toString()
+          : raw?.toString();
+      if (url == null || url.isEmpty) continue;
+      items.add({'index': i, 'page': i + 1, 'url': url});
+    }
+    return EngineResult(items: items);
+  }
 }
 
 /// Extracts a readable scanlator group name from a raw chapter payload.

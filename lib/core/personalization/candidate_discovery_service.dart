@@ -8,7 +8,6 @@ import '../../data/models/media_format.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/publishing_status.dart';
 import '../../data/services/mahomi_service.dart';
-import '../../data/services/voting/nostr_vote_service.dart';
 import '../constants/app_constants.dart';
 import 'personalization_rulebook.dart';
 import 'personalization_store_models.dart';
@@ -47,7 +46,6 @@ class CandidateDiscoveryService {
   CandidateDiscoveryService({
     http.Client? httpClient,
     this._extensionSearcher,
-    this._voteService,
     DateTime Function()? clock,
     Future<void> Function(Duration)? delay,
   })  : _httpClient = httpClient ?? http.Client(),
@@ -56,7 +54,6 @@ class CandidateDiscoveryService {
 
   final http.Client _httpClient;
   final ExtensionTagSearchFn? _extensionSearcher;
-  final NostrVoteService? _voteService;
   final DateTime Function() _clock;
   final Future<void> Function(Duration) _delay;
 
@@ -179,6 +176,8 @@ class CandidateDiscoveryService {
     final jikanRule = rulebook.sources.jikanMal;
     final extRule = rulebook.sources.extensionSearch;
     final nostrRule = rulebook.sources.nostrVotes;
+    // Note: Nostr voting removed; keep rule reference harmlessly unused.
+    nostrRule.enabled;
 
     final seeds = _pickTopSeeds(
       libraryRecords: libraryRecords,
@@ -300,26 +299,6 @@ class CandidateDiscoveryService {
           nextLastRefresh['extension_search'] = _clock().millisecondsSinceEpoch;
           fetchedFrom.add('extension_search');
         }
-      }
-    }
-
-    // (c) Lazy Nostr kind 31700 / kind 17 vote count lookup ONLY for items
-    // currently in candidate_pool.
-    if (nostrRule.enabled && nostrRule.lazyFetchOnly) {
-      final mergedPool = <String, CandidateItem>{...existingCandidates};
-      for (final c in discovered) {
-        mergedPool.putIfAbsent(c.titleId, () => c);
-      }
-      final targets = mergedPool.values
-          .where((c) => !c.dismissed)
-          .toList()
-        ..sort((a, b) => b.fetchedAtMs.compareTo(a.fetchedAtMs));
-      final votes = await _fetchLazyNostrVotes(
-        targets.take(12).toList(growable: false),
-      );
-      if (votes.isNotEmpty) {
-        updatedVotes.addAll(votes);
-        fetchedFrom.add('nostr_votes');
       }
     }
 
@@ -638,29 +617,6 @@ class CandidateDiscoveryService {
           siteUrl: hit.url,
         ),
     ];
-  }
-
-  Future<Map<String, ({int upvotes, int downvotes})>> _fetchLazyNostrVotes(
-    List<CandidateItem> candidates,
-  ) async {
-    final voteService = _voteService;
-    if (voteService == null || candidates.isEmpty) return const {};
-    final out = <String, ({int upvotes, int downvotes})>{};
-    for (final cand in candidates) {
-      try {
-        final tally = await voteService.fetchVotes(
-          cand.toMediaItem(),
-          allowNetworkEnrichment: false,
-        );
-        out[cand.titleId] = (
-          upvotes: tally.upvotes,
-          downvotes: tally.downvotes,
-        );
-      } catch (_) {
-        // Never fail candidate refresh on relay timeouts.
-      }
-    }
-    return out;
   }
 
   CandidateItem? _candidateFromAniListMedia(

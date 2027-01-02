@@ -4,19 +4,25 @@ import '../repositories/app_preferences_repository.dart';
 import 'mahomi_service.dart';
 import 'mihon_extension_service.dart';
 
-/// Unified router across optional Mahomi sources and optional Aniyomi / Mihon
-/// extensions (`dartotsu_extension_bridge`).
+/// Unified router across optional Aniyomi / Mihon extensions
+/// (`dartotsu_extension_bridge`) and optional Mahomi sources.
 ///
 /// Routing rules:
 /// - If a source ID starts with `aniyomi:`, always route to [MihonExtensionService].
-/// - If Mahomi is OFF and Aniyomi / Mihon is ON, route default loads to
-///   [MihonExtensionService].
-/// - When searching across "All" sources, combine whichever backends are enabled.
+/// - If a source ID specifies a Mahomi source, always route to [MahomiService].
+/// - When both plugins are enabled and no source is forced, prioritize
+///   `prefs.pluginPriority` (defaults to [PluginPriority.mihon]) and fall back
+///   to the other enabled plugin when needed.
+/// - When searching across "All" sources, combine whichever plugins are enabled,
+///   ranking the prioritized plugin ahead on ties.
 class SourceRouter {
   SourceRouter._();
 
   static bool isAniyomiSourceId(String? sourceId) =>
       MihonExtensionService.isAniyomiSourceId(sourceId);
+
+  static PluginPriority priorityFor(AppPreferencesRepository? prefs) =>
+      prefs?.pluginPriority ?? PluginPriority.mihon;
 
   /// Extracts a routing source ID from a persisted `TrackedEntry.sourceExtensionId`.
   /// Preserves the `aniyomi:` prefix for Mihon/Aniyomi extensions and strips
@@ -47,16 +53,29 @@ class SourceRouter {
   }) {
     final mahomiOn = prefs?.mahomiEnabled ?? false;
     final aniyomiOn = prefs?.aniyomiEnabled ?? false;
+    final priority = priorityFor(prefs);
     final out = <MahomiSourceStatus>[];
-    if (aniyomiOn) {
+
+    void addAniyomi() {
+      if (!aniyomiOn) return;
       out.addAll(
         MihonExtensionService.shared
             .sourceStatusesFor(prefs: prefs)
             .where((s) => !s.disabled && s.capabilities.contains(capability)),
       );
     }
-    if (mahomiOn) {
+
+    void addMahomi() {
+      if (!mahomiOn) return;
       out.addAll(MahomiService.shared.sourcesSupporting(capability));
+    }
+
+    if (priority == PluginPriority.mahomi) {
+      addMahomi();
+      addAniyomi();
+    } else {
+      addAniyomi();
+      addMahomi();
     }
     return out;
   }
@@ -87,10 +106,11 @@ class SourceRouter {
   }) async {
     final mahomiOn = prefs?.mahomiEnabled ?? false;
     final aniyomiOn = prefs?.aniyomiEnabled ?? false;
+    final priority = priorityFor(prefs);
 
     if (isAniyomiSourceId(forcedSourceId)) {
       if (!aniyomiOn) {
-        throw StateError('Enable Aniyomi / Mihon in You → Sources.');
+        throw StateError('Enable Aniyomi / Mihon in You → Plugins.');
       }
       return MihonExtensionService.shared.searchCandidatesForMedia(
         media,
@@ -102,7 +122,7 @@ class SourceRouter {
 
     if (forcedSourceId != null && forcedSourceId.isNotEmpty) {
       if (!mahomiOn) {
-        throw StateError('Enable Mahomi in You → Sources.');
+        throw StateError('Enable Mahomi in You → Plugins.');
       }
       return MahomiService.shared.searchCandidatesForMedia(
         media,
@@ -115,10 +135,15 @@ class SourceRouter {
       );
     }
 
+    if (!mahomiOn && !aniyomiOn) {
+      throw StateError('Enable a plugin in You → Plugins.');
+    }
+
     final results = <MahomiSearchCandidate>[];
     Object? lastErr;
 
-    if (aniyomiOn) {
+    Future<void> runAniyomi() async {
+      if (!aniyomiOn) return;
       try {
         results.addAll(
           await MihonExtensionService.shared.searchCandidatesForMedia(
@@ -133,7 +158,8 @@ class SourceRouter {
       }
     }
 
-    if (mahomiOn) {
+    Future<void> runMahomi() async {
+      if (!mahomiOn) return;
       try {
         results.addAll(
           await MahomiService.shared.searchCandidatesForMedia(
@@ -149,14 +175,29 @@ class SourceRouter {
       }
     }
 
-    if (results.isEmpty && lastErr != null) {
-      throw lastErr;
-    }
-    if (!mahomiOn && !aniyomiOn) {
-      throw StateError('Enable a source in You → Sources.');
+    if (priority == PluginPriority.mahomi) {
+      await runMahomi();
+      await runAniyomi();
+    } else {
+      await runAniyomi();
+      await runMahomi();
     }
 
-    results.sort((a, b) => b.score.compareTo(a.score));
+    if (results.isEmpty && lastErr != null) {
+      throw lastErr!;
+    }
+
+    results.sort((a, b) {
+      final scoreCmp = b.score.compareTo(a.score);
+      if (scoreCmp != 0) return scoreCmp;
+      final aAniyomi = isAniyomiSourceId(a.sourceId);
+      final bAniyomi = isAniyomiSourceId(b.sourceId);
+      if (aAniyomi == bAniyomi) return 0;
+      if (priority == PluginPriority.mihon) {
+        return aAniyomi ? -1 : 1;
+      }
+      return aAniyomi ? 1 : -1;
+    });
     return results;
   }
 
@@ -176,17 +217,15 @@ class SourceRouter {
   }) async {
     final mahomiOn = prefs?.mahomiEnabled ?? false;
     final aniyomiOn = prefs?.aniyomiEnabled ?? false;
+    final priority = priorityFor(prefs);
 
-    final useAniyomi = isAniyomiSourceId(forcedSourceId) ||
-        (forcedSourceId == null && aniyomiOn && !mahomiOn);
-
-    if (useAniyomi) {
+    if (isAniyomiSourceId(forcedSourceId)) {
       if (!aniyomiOn) {
-        throw StateError('Enable Aniyomi / Mihon in You → Sources.');
+        throw StateError('Enable Aniyomi / Mihon in You → Plugins.');
       }
       return MihonExtensionService.shared.loadChaptersForMedia(
         media,
-        forcedSourceId: isAniyomiSourceId(forcedSourceId) ? forcedSourceId : null,
+        forcedSourceId: forcedSourceId,
         strictSource: strictSource,
         overrideLanguage: overrideLanguage,
         preferredScanlator: preferredScanlator,
@@ -198,34 +237,75 @@ class SourceRouter {
       );
     }
 
-    if (!mahomiOn) {
-      if (aniyomiOn) {
-        return MihonExtensionService.shared.loadChaptersForMedia(
-          media,
-          strictSource: false,
-          overrideLanguage: overrideLanguage,
-          preferredScanlator: preferredScanlator,
-          stickToScanlator: stickToScanlator,
-          prefs: prefs,
-        );
+    if (forcedSourceId != null && forcedSourceId.isNotEmpty) {
+      if (!mahomiOn) {
+        throw StateError('Enable Mahomi in You → Plugins.');
       }
-      throw StateError('Enable a source in You → Sources.');
+      return MahomiService.shared.loadChaptersForMedia(
+        media,
+        forcedSourceId: forcedSourceId,
+        strictSource: strictSource,
+        overrideLanguage: overrideLanguage,
+        preferredScanlator: preferredScanlator,
+        stickToScanlator: stickToScanlator,
+        forcedMatchedId: forcedMatchedId,
+        forcedMatchedUrl: forcedMatchedUrl,
+        forcedMatchedSlug: forcedMatchedSlug,
+        forcedMatchedTitle: forcedMatchedTitle,
+        prefs: prefs,
+        forceRefresh: forceRefresh,
+      );
     }
 
-    return MahomiService.shared.loadChaptersForMedia(
-      media,
-      forcedSourceId: forcedSourceId,
-      strictSource: strictSource,
-      overrideLanguage: overrideLanguage,
-      preferredScanlator: preferredScanlator,
-      stickToScanlator: stickToScanlator,
-      forcedMatchedId: forcedMatchedId,
-      forcedMatchedUrl: forcedMatchedUrl,
-      forcedMatchedSlug: forcedMatchedSlug,
-      forcedMatchedTitle: forcedMatchedTitle,
-      prefs: prefs,
-      forceRefresh: forceRefresh,
-    );
+    if (!mahomiOn && !aniyomiOn) {
+      throw StateError('Enable a plugin in You → Plugins.');
+    }
+
+    final order = <PluginPriority>[
+      if (priority == PluginPriority.mahomi) ...[
+        if (mahomiOn) PluginPriority.mahomi,
+        if (aniyomiOn) PluginPriority.mihon,
+      ] else ...[
+        if (aniyomiOn) PluginPriority.mihon,
+        if (mahomiOn) PluginPriority.mahomi,
+      ],
+    ];
+
+    Object? lastErr;
+    for (final backend in order) {
+      try {
+        if (backend == PluginPriority.mihon) {
+          return await MihonExtensionService.shared.loadChaptersForMedia(
+            media,
+            strictSource: strictSource,
+            overrideLanguage: overrideLanguage,
+            preferredScanlator: preferredScanlator,
+            stickToScanlator: stickToScanlator,
+            forcedMatchedId: forcedMatchedId,
+            forcedMatchedUrl: forcedMatchedUrl,
+            forcedMatchedTitle: forcedMatchedTitle,
+            prefs: prefs,
+          );
+        } else {
+          return await MahomiService.shared.loadChaptersForMedia(
+            media,
+            strictSource: strictSource,
+            overrideLanguage: overrideLanguage,
+            preferredScanlator: preferredScanlator,
+            stickToScanlator: stickToScanlator,
+            forcedMatchedId: forcedMatchedId,
+            forcedMatchedUrl: forcedMatchedUrl,
+            forcedMatchedSlug: forcedMatchedSlug,
+            forcedMatchedTitle: forcedMatchedTitle,
+            prefs: prefs,
+            forceRefresh: forceRefresh,
+          );
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr ?? StateError('Enable a plugin in You → Plugins.');
   }
 
   static Future<List<PageUrl>> getChapterPages(
@@ -239,7 +319,17 @@ class SourceRouter {
         sourceId: sourceId,
       );
     }
-    if (prefs != null && !prefs.mahomiEnabled && prefs.aniyomiEnabled) {
+    if (sourceId != null && sourceId.isNotEmpty) {
+      return MahomiService.shared.getChapterPages(
+        episode,
+        prefs: prefs,
+        sourceId: MahomiService.sourceIdFromExtension(sourceId),
+      );
+    }
+    final mahomiOn = prefs?.mahomiEnabled ?? false;
+    final aniyomiOn = prefs?.aniyomiEnabled ?? false;
+    final priority = priorityFor(prefs);
+    if (aniyomiOn && (priority == PluginPriority.mihon || !mahomiOn)) {
       return MihonExtensionService.shared.getChapterPages(
         episode,
         sourceId: sourceId,

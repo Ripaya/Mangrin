@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dartotsu_extension_bridge/dartotsu_extension_bridge.dart' as deb;
 import 'package:material_ui/material_ui.dart';
 
@@ -282,25 +284,17 @@ class _AniyomiSourcesSectionState extends State<AniyomiSourcesSection> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              MangrinBadge(
-                                label: !enabled
-                                    ? 'OFF'
-                                    : svc.isPluginDownloading
-                                        ? 'INSTALLING'
-                                        : svc.isInitialized &&
-                                                svc.isPluginInstalled
-                                            ? 'READY'
-                                            : svc.isInitializing
-                                                ? 'STARTING'
-                                                : 'SETUP',
-                                tone: !enabled
-                                    ? MangrinTone.neutral
-                                    : (svc.isInitialized &&
-                                            svc.isPluginInstalled)
-                                        ? MangrinTone.secondary
-                                        : MangrinTone.primary,
-                              ),
+                              if (enabled &&
+                                  (svc.isPluginDownloading ||
+                                      svc.isInitializing)) ...[
+                                const SizedBox(width: 8),
+                                MangrinBadge(
+                                  label: svc.isPluginDownloading
+                                      ? 'INSTALLING'
+                                      : 'STARTING',
+                                  tone: MangrinTone.primary,
+                                ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 3),
@@ -861,6 +855,7 @@ class _InstalledGroupRow extends StatelessWidget {
             children: [
               _ExtensionAvatar(
                 name: group.displayName,
+                iconUrl: group.iconUrl,
                 colors: colors,
                 muted: disabled,
               ),
@@ -1058,7 +1053,11 @@ class _AvailableGroupRow extends StatelessWidget {
             : '');
     return Row(
       children: [
-        _ExtensionAvatar(name: group.displayName, colors: colors),
+        _ExtensionAvatar(
+          name: group.displayName,
+          iconUrl: group.iconUrl,
+          colors: colors,
+        ),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -1116,26 +1115,19 @@ class _ExtensionAvatar extends StatelessWidget {
   const _ExtensionAvatar({
     required this.name,
     required this.colors,
+    this.iconUrl,
     this.muted = false,
   });
 
   final String name;
+  final String? iconUrl;
   final MangrinColors colors;
   final bool muted;
 
   @override
   Widget build(BuildContext context) {
     final ch = name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : '?';
-    return Container(
-      width: 34,
-      height: 34,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: muted
-            ? colors.tertiary.withValues(alpha: 0.12)
-            : colors.primary.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(11),
-      ),
+    final fallback = Center(
       child: Text(
         ch,
         style: TextStyle(
@@ -1143,6 +1135,42 @@ class _ExtensionAvatar extends StatelessWidget {
           fontWeight: FontWeight.w900,
           color: muted ? colors.mutedInk : colors.primaryInk,
         ),
+      ),
+    );
+    final raw = iconUrl?.trim();
+    Widget child = fallback;
+    if (raw != null && raw.isNotEmpty) {
+      if (raw.startsWith('http://') || raw.startsWith('https://')) {
+        child = Image.network(
+          raw,
+          width: 36,
+          height: 36,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => fallback,
+        );
+      } else if (File(raw).existsSync()) {
+        child = Image.file(
+          File(raw),
+          width: 36,
+          height: 36,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => fallback,
+        );
+      }
+    }
+    return Opacity(
+      opacity: muted ? 0.55 : 1.0,
+      child: Container(
+        width: 36,
+        height: 36,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: muted
+              ? colors.tertiary.withValues(alpha: 0.12)
+              : colors.primary.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: child,
       ),
     );
   }

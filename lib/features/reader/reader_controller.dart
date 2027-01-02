@@ -8,7 +8,7 @@ import '../../../core/utils/chapter_utils.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/chapter_download_service.dart';
-import '../../../data/services/mahomi_service.dart';
+import '../../../data/services/mahomi/mahomi_models.dart';
 import '../../../data/services/source_router.dart';
 import 'models/reader_settings.dart';
 import 'services/reader_chapter_cache.dart';
@@ -553,7 +553,7 @@ class ReaderController extends ChangeNotifier {
     void persistNow() {
       final ch = currentChapter;
       if (ch == null || _pages.isEmpty) return;
-      final sourceId = MahomiService.sourceIdFromExtension(source.id) ?? source.id;
+      final sourceId = SourceRouter.rawSourceIdFromExtension(source.id) ?? source.id;
       unawaited(
         library!.saveReadingPageProgress(
           mediaId: mediaId!,
@@ -660,7 +660,7 @@ class ReaderController extends ChangeNotifier {
         prefs?.incognitoMode != true) {
       final ch = currentChapter!;
       final sourceId =
-          MahomiService.sourceIdFromExtension(source.id) ?? source.id;
+          SourceRouter.rawSourceIdFromExtension(source.id) ?? source.id;
       unawaited(
         library!.saveReadingPageProgress(
           mediaId: mediaId!,

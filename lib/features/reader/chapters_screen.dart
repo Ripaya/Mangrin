@@ -734,8 +734,8 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
                                           title: widget.media.title,
                                         ),
                                         sourceId: _activeSource != null
-                                            ? (MahomiService
-                                                    .sourceIdFromExtension(
+                                            ? (SourceRouter
+                                                    .rawSourceIdFromExtension(
                                                   _activeSource!.id,
                                                 ) ??
                                                 _activeSource!.id)

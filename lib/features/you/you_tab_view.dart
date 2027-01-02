@@ -52,7 +52,7 @@ class _YouTabViewState extends State<YouTabView> {
       filterOptions: const [
         'All',
         'Accounts',
-        'Sources',
+        'Plugins',
         'Mahomi',
         'History',
         'Settings',
@@ -212,22 +212,28 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openAccounts,
       ),
       _YouSearchItem(
-        title: 'Sources',
-        section: 'Sources',
-        icon: Icons.auto_awesome_mosaic_outlined,
-        onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
+        title: 'Plugins',
+        section: 'Plugins',
+        icon: Icons.extension_outlined,
+        onTap: () => PluginsScreen.open(context, prefs: widget.prefs),
       ),
       _YouSearchItem(
         title: 'Aniyomi / Mihon Extensions',
-        section: 'Sources',
+        section: 'Plugins',
         icon: Icons.extension_rounded,
-        onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
+        onTap: () => PluginsScreen.open(context, prefs: widget.prefs),
+      ),
+      _YouSearchItem(
+        title: 'Plugin Priority',
+        section: 'Plugins',
+        icon: Icons.low_priority_rounded,
+        onTap: () => PluginsScreen.open(context, prefs: widget.prefs),
       ),
       _YouSearchItem(
         title: 'Repositories',
-        section: 'Sources',
+        section: 'Plugins',
         icon: Icons.source_rounded,
-        onTap: () => MahomiScreen.open(context, prefs: widget.prefs),
+        onTap: () => PluginsScreen.open(context, prefs: widget.prefs),
       ),
       _YouSearchItem(
         title: 'History',
@@ -343,10 +349,10 @@ class _YouTabViewState extends State<YouTabView> {
         onTap: openAbout,
       ),
       _YouSearchItem(
-        title: 'Sources (Optional Mahomi)',
-        section: 'About',
-        icon: Icons.info_outline_rounded,
-        onTap: openAbout,
+        title: 'Mahomi Beta',
+        section: 'Plugins',
+        icon: Icons.auto_awesome_mosaic_outlined,
+        onTap: () => PluginsScreen.open(context, prefs: widget.prefs),
       ),
     ];
   }
@@ -528,10 +534,10 @@ class _YouTabViewState extends State<YouTabView> {
                             delayIndex: 2,
                             child: _YouMenuButton(
                               colors: colors,
-                              icon: Icons.auto_awesome_mosaic_outlined,
-                              title: 'Sources',
+                              icon: Icons.extension_outlined,
+                              title: 'Plugins',
                               enabled: true,
-                              onTap: () => MahomiScreen.open(
+                              onTap: () => PluginsScreen.open(
                                 context,
                                 prefs: widget.prefs,
                               ),

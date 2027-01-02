@@ -17,6 +17,7 @@ import '../models/tracked_entry.dart';
 import '../repositories/app_preferences_repository.dart';
 import '../repositories/library_repository.dart';
 import 'mahomi_service.dart';
+import 'source_router.dart';
 import 'update_events_service.dart';
 
 /// Loads chapter lists for a title using the same preference-aware Mahomi path
@@ -167,7 +168,7 @@ class ChapterReleaseService extends ChangeNotifier {
     this.maxEntriesPerCheck,
     this.maxConsecutiveFailures = 5,
     this.failureRetryDelay = const Duration(minutes: 15),
-  })  : _loader = loader ?? MahomiService.shared.loadChaptersForMedia,
+  })  : _loader = loader ?? SourceRouter.loadChaptersForMedia,
         _notifier =
             notifier ?? NotificationService.shared.notifyChapterReleases,
         _wifiChecker =
@@ -220,8 +221,8 @@ class ChapterReleaseService extends ChangeNotifier {
     if (!prefs.chapterNotificationsEnabled) {
       return _skipped('disabled', 'Chapter notifications are off.');
     }
-    if (!prefs.mahomiEnabled) {
-      return _skipped('mahomiDisabled', 'Mahomi is turned off in Settings.');
+    if (!prefs.mahomiEnabled && !prefs.aniyomiEnabled) {
+      return _skipped('sourcesDisabled', 'Enable a plugin in You → Plugins.');
     }
     final now = _now();
     final last = prefs.lastChapterCheckAt;
@@ -248,10 +249,10 @@ class ChapterReleaseService extends ChangeNotifier {
     if (_checking) {
       return _skipped('alreadyRunning', 'A chapter check is already running.');
     }
-    if (!prefs.mahomiEnabled) {
+    if (!prefs.mahomiEnabled && !prefs.aniyomiEnabled) {
       final result = _skipped(
-        'mahomiDisabled',
-        'Mahomi is turned off in Settings.',
+        'sourcesDisabled',
+        'Enable a plugin in You → Plugins.',
       );
       _lastResult = result;
       notifyListeners();
@@ -410,7 +411,7 @@ class ChapterReleaseService extends ChangeNotifier {
           if (outcome.alert != null) alerts.add(outcome.alert!);
           consecutiveFailures = 0;
         } catch (e) {
-          final reason = mahomiErrorMessage(e);
+          final reason = SourceRouter.errorMessage(e);
           failed++;
           consecutiveFailures++;
           firstError ??= reason;
@@ -706,13 +707,8 @@ class ChapterReleaseService extends ChangeNotifier {
     ].join('|');
   }
 
-  String? _sourceIdOf(String? raw) {
-    final trimmed = raw?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    if (!trimmed.startsWith('mahomi:')) return null;
-    final id = trimmed.substring('mahomi:'.length).trim();
-    return id.isEmpty ? null : id;
-  }
+  String? _sourceIdOf(String? raw) =>
+      SourceRouter.rawSourceIdFromExtension(raw);
 
   void _pruneBaselines(
     Map<String, _EntryBaseline> baselines,

@@ -12,7 +12,6 @@ import '../models/reading_status.dart';
 import '../models/tracked_entry.dart';
 import '../repositories/library_repository.dart';
 import 'history_service.dart';
-import 'voting/vote_models.dart';
 
 part 'personalization_models.dart';
 
@@ -87,12 +86,6 @@ class PersonalizationService extends ChangeNotifier {
   Map<String, int> _recentBannerShownAt = {};
   Map<String, int> _dismissedIds = {};
   Map<String, int> _eventCooldowns = {};
-  Map<String, _TitleVoteRecord> _titleVotes = {};
-
-  static const double voteGenreWeight = 0.95;
-  static const double votePairWeight = 0.75;
-  static const double voteTagWeight = 0.68;
-  static const double voteFormatWeight = 0.50;
 
   /// Loads persisted behavioral taste weights from local storage.
   Future<void> load() {
@@ -150,17 +143,6 @@ class PersonalizationService extends ChangeNotifier {
               }
             }
           }
-
-          final rawVotes = decoded['votes'];
-          if (rawVotes is Map) {
-            _titleVotes = {};
-            for (final entry in rawVotes.entries) {
-              final rec = _TitleVoteRecord.fromJson(entry.value);
-              if (rec != null) {
-                _titleVotes[entry.key.toString()] = rec;
-              }
-            }
-          }
         }
       }
     } catch (_) {
@@ -215,9 +197,6 @@ class PersonalizationService extends ChangeNotifier {
           'recentBanners': _recentBannerShownAt,
           'dismissed': _dismissedIds,
           'cooldowns': _eventCooldowns,
-          'votes': {
-            for (final e in _titleVotes.entries) e.key: e.value.toJson(),
-          },
         }),
       );
     } catch (_) {}
@@ -382,87 +361,11 @@ class PersonalizationService extends ChangeNotifier {
     _recentBannerShownAt.clear();
     _dismissedIds.clear();
     _eventCooldowns.clear();
-    _titleVotes.clear();
     notifyListeners();
     try {
       _prefs ??= await SharedPreferences.getInstance();
       await _prefs!.remove(AppConstants.personalizationStorageKey);
     } catch (_) {}
-  }
-
-  /// Returns the locally persisted personalization vote for [mediaId].
-  TitleVote voteFor(String mediaId) {
-    final rec = _titleVotes[mediaId];
-    if (rec == null) return TitleVote.none;
-    return rec.direction > 0 ? TitleVote.up : TitleVote.down;
-  }
-
-  /// Applies or reverses an explicit upvote/downvote on [media] using exact
-  /// per-title state replacement (no decay drift or repeated-toggle inflation).
-  ///
-  /// - Upvote increases affinity weights for genres, genre pairs, tags, and
-  ///   content format ([MediaFormat]).
-  /// - Downvote decreases those affinity weights symmetrically.
-  /// - Unvoting (`TitleVote.none`) removes the title's record completely,
-  ///   restoring raw weights to their exact pre-vote values.
-  /// - Flipping (`up <-> down`) atomically reverses the prior vote and applies
-  ///   the opposite sign.
-  Future<void> recordVote(
-    MediaItem media,
-    TitleVote vote, {
-    bool enabled = true,
-    bool incognito = false,
-  }) async {
-    if (!enabled || incognito || media.id.isEmpty) return;
-    if (!_loaded) await load();
-
-    final prev = _titleVotes[media.id];
-    if (vote == TitleVote.none) {
-      if (prev == null) return;
-      _titleVotes.remove(media.id);
-      notifyListeners();
-      await _persist();
-      return;
-    }
-
-    if (prev != null && prev.direction == vote.direction) {
-      // Idempotent repeat of the same vote: never double-count.
-      return;
-    }
-
-    final genreKeys = <String>[];
-    final genreLabels = <String, String>{};
-    for (final raw in media.genres) {
-      final trimmed = raw.trim();
-      final key = trimmed.toLowerCase();
-      if (key.isNotEmpty && !genreKeys.contains(key)) {
-        genreKeys.add(key);
-        genreLabels[key] = trimmed;
-      }
-    }
-    final tagKeys = <String>[];
-    final tagLabels = <String, String>{};
-    for (final raw in media.tags) {
-      final trimmed = raw.trim();
-      final key = trimmed.toLowerCase();
-      if (key.isNotEmpty && !tagKeys.contains(key)) {
-        tagKeys.add(key);
-        tagLabels[key] = trimmed;
-      }
-    }
-
-    _titleVotes[media.id] = _TitleVoteRecord(
-      direction: vote.direction,
-      genres: List.unmodifiable(genreKeys),
-      genreLabels: Map.unmodifiable(genreLabels),
-      pairs: List.unmodifiable(_genrePairs(media.genres)),
-      tags: List.unmodifiable(tagKeys),
-      tagLabels: Map.unmodifiable(tagLabels),
-      format: media.format,
-      updatedAtMs: _clock().millisecondsSinceEpoch,
-    );
-    notifyListeners();
-    await _persist();
   }
 
   /// Explicitly marks [media] as "Not interested", excluding it from
@@ -804,39 +707,6 @@ class PersonalizationService extends ChangeNotifier {
       if (weight > 0 && media.averageScore != null && media.averageScore! > 0) {
         weightedScoreSum += media.averageScore! * weight;
         weightedScoreDenom += weight;
-      }
-    }
-
-    // 1b. Explicit per-title upvote/downvote signals (non-decaying exact deltas).
-    for (final rec in _titleVotes.values) {
-      final sign = rec.direction.toDouble();
-      totalAbsSignal += voteGenreWeight;
-      for (final g in rec.genres) {
-        addFeature(
-          rawGenres,
-          g,
-          sign * voteGenreWeight,
-          labels: genreLabels,
-          label: rec.genreLabels[g],
-        );
-      }
-      for (final p in rec.pairs) {
-        addFeature(rawPairs, p, sign * votePairWeight);
-      }
-      for (final t in rec.tags) {
-        addFeature(
-          rawTags,
-          t,
-          sign * voteTagWeight,
-          labels: tagLabels,
-          label: rec.tagLabels[t],
-        );
-      }
-      rawFormats[rec.format] =
-          (rawFormats[rec.format] ?? 0.0) + (sign * voteFormatWeight);
-      if (rec.direction > 0) {
-        posFormats[rec.format] =
-            (posFormats[rec.format] ?? 0.0) + voteFormatWeight;
       }
     }
 

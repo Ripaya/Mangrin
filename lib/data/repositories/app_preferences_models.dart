@@ -42,6 +42,21 @@ enum ContentViewLayout {
   }
 }
 
+enum PluginPriority {
+  mihon('Mihon / Aniyomi'),
+  mahomi('Mahomi');
+
+  const PluginPriority(this.label);
+  final String label;
+
+  static PluginPriority fromKey(String? key) {
+    return PluginPriority.values.firstWhere(
+      (v) => v.name == key,
+      orElse: () => PluginPriority.mihon,
+    );
+  }
+}
+
 enum MahomiSourceMode {
   auto('Auto'),
   manual('Manual');

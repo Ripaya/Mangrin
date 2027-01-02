@@ -17,7 +17,6 @@ import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
-import 'package:mangrin/data/services/voting/vote_models.dart';
 import 'package:mangrin/features/home/widgets/personalized_shelves_section.dart';
 import 'package:mangrin/features/you/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -622,51 +621,6 @@ void main() {
         engine.events.where((e) => e.eventType == PersonalizationSignals.bingeSession),
         hasLength(1),
       );
-    });
-
-    test('Nostr upvote/downvote toggle-off and flip cleanly reverse exact prior tag delta', () async {
-      final now = DateTime(2026, 12, 28, 12);
-      final engine = OnDevicePersonalizationEngine(clock: () => now);
-      await engine.load();
-
-      final target = _media(
-        id: 'anilist:77',
-        title: 'Voted Manga',
-        genres: ['Thriller'],
-        tags: ['Psychological'],
-      );
-      await engine.upsertCandidatesFromMedia([target], recompute: false);
-
-      // Upvote adds positive delta.
-      await engine.recordNostrVote(target, TitleVote.up);
-      final upShort = engine.modelState.shortTermTags['thriller']!;
-      expect(upShort, greaterThan(0.0));
-      expect(
-        engine.events.where((e) => e.eventType == PersonalizationSignals.nostrUpvote),
-        hasLength(1),
-      );
-
-      // Flipping to downvote reverses prior +delta cleanly and applies -delta.
-      await engine.recordNostrVote(target, TitleVote.down);
-      await engine.recomputeFeed(useIsolate: false);
-      final downShort = engine.modelState.shortTermTags['thriller']!;
-      expect(downShort, lessThan(0.0));
-      expect(downShort, closeTo(-upShort, 1e-5));
-      expect(
-        engine.events.where((e) => e.eventType == PersonalizationSignals.nostrUpvote),
-        isEmpty,
-      );
-      expect(
-        engine.events.where((e) => e.eventType == PersonalizationSignals.nostrDownvote),
-        hasLength(1),
-      );
-
-      // Toggling off restores exact zero vector and removes the vote event.
-      await engine.recordNostrVote(target, TitleVote.none);
-      await engine.recomputeFeed(useIsolate: false);
-      expect(engine.modelState.shortTermTags['thriller'] ?? 0.0, closeTo(0.0, 1e-9));
-      expect(engine.modelState.longTermTags['thriller'] ?? 0.0, closeTo(0.0, 1e-9));
-      expect(engine.events, isEmpty);
     });
 
     test('resetTasteProfile clears user_model_state and interaction_events cleanly', () async {

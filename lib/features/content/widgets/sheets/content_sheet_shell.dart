@@ -7,7 +7,8 @@ import '../../../../data/models/tracked_entry.dart';
 import '../../../../data/repositories/app_preferences_repository.dart';
 import '../../../../data/repositories/library_repository.dart';
 import '../../../../data/services/anilist_auth_service.dart';
-import '../../../../data/services/mahomi_service.dart';
+import '../../../../data/services/mahomi/mahomi_models.dart';
+import '../../../../data/services/source_router.dart';
 import '../../../../data/services/stack_content_cache.dart';
 import '../../../shell/widgets/mangrin_controls.dart';
 import '../../../shell/widgets/mangrin_glass.dart';
@@ -69,10 +70,10 @@ class ContentMenuContext {
 
   bool cacheMatchesBinding(CachedStackChapters? cache, TrackedEntry? state) {
     if (cache == null) return false;
-    final wantedSource = MahomiService.sourceIdFromExtension(
+    final wantedSource = SourceRouter.rawSourceIdFromExtension(
       state?.sourceExtensionId,
     );
-    final cachedSource = MahomiService.sourceIdFromExtension(cache.sourceId);
+    final cachedSource = SourceRouter.rawSourceIdFromExtension(cache.sourceId);
     if (wantedSource != null && wantedSource != cachedSource) return false;
     final wantedMatch = state?.matchedSourceId;
     if (wantedMatch != null &&

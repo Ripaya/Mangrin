@@ -53,7 +53,7 @@ class StoryBundle {
   int get activityCount => panels.length;
 
   static const Duration updateExpiry = Duration(hours: 36);
-  static const Duration newsExpiry = Duration(hours: 50);
+  static const Duration newsExpiry = Duration(days: 5);
 
   /// Builds ranked bundles: AniList metadata diff updates (<=36h) first, then MAL RSS news (<=50h).
   /// Never emits obvious local app actions; entries with zero unexpired panels are omitted.
@@ -154,9 +154,12 @@ class StoryBundle {
   /// which caused unrelated series like Jujutsu Kaisen to leak onto Chainsaw Man).
   static bool matchesNewsItem(MediaItem media, NewsItem news) {
     final url = news.url.toLowerCase();
-    if (media.idMal != null &&
-        RegExp('(?:/manga/|id=)${media.idMal}\\b').hasMatch(url)) {
-      return true;
+    final summaryRaw = news.summary.toLowerCase();
+    if (media.idMal != null) {
+      final malIdRe = RegExp('(?:/manga/|id=)${media.idMal}\\b');
+      if (malIdRe.hasMatch(url) || malIdRe.hasMatch(summaryRaw)) {
+        return true;
+      }
     }
 
     final headline = _normalizeText(news.title);
@@ -167,6 +170,15 @@ class StoryBundle {
       if (media.subtitle != null) media.subtitle!,
       ...media.synonyms,
     };
+    // Also match main franchise prefix before ":" / " - " when long enough.
+    for (final raw in candidates.toList()) {
+      for (final sep in const [':', ' - ']) {
+        if (raw.contains(sep)) {
+          final prefix = raw.split(sep).first.trim();
+          if (prefix.length >= 6) candidates.add(prefix);
+        }
+      }
+    }
 
     for (final raw in candidates) {
       final phrase = _normalizeText(raw);

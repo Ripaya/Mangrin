@@ -626,7 +626,7 @@ extension MahomiServiceBundleX on MahomiService {
 
   String _friendlyKeyRotationMessage(String sourceId) {
     return '${_sourceDisplayName(sourceId)} signing keys expired or rotated. '
-        'Refresh the Mahomi bundle in You → Sources, generate new keys, or choose another source.';
+        'Refresh the Mahomi bundle in You → Plugins, generate new keys, or choose another source.';
   }
 
   /// Maps provider errors to either a WebView challenge or a friendly

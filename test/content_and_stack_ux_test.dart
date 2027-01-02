@@ -7,8 +7,6 @@ import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/repositories/app_preferences_repository.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/repositories/metadata_repository.dart';
-import 'package:mangrin/data/services/voting/nostr_vote_service.dart';
-import 'package:mangrin/data/services/voting/vote_models.dart';
 import 'package:mangrin/features/content/content_detail_screen.dart';
 import 'package:mangrin/features/stack/stack_tab_view.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,27 +22,6 @@ class _FakeMetadataRepository extends MetadataRepository {
   Future<MediaItem?> refreshMedia(MediaItem media) async {
     refreshCalls++;
     return onRefresh(media);
-  }
-}
-
-class _FakeVoteService extends NostrVoteService {
-  int fetchCalls = 0;
-  bool? lastForceRefresh;
-
-  @override
-  Future<VoteTally> fetchVotes(
-    MediaItem media, {
-    bool forceRefresh = false,
-    bool allowNetworkEnrichment = true,
-  }) async {
-    fetchCalls++;
-    lastForceRefresh = forceRefresh;
-    return VoteTally(
-      upvotes: 1,
-      downvotes: 0,
-      myVote: TitleVote.none,
-      fetchedAt: DateTime.now(),
-    );
   }
 }
 
@@ -106,7 +83,6 @@ void main() {
         averageScore: 9.1,
       ),
     );
-    final fakeVotes = _FakeVoteService();
 
     await tester.pumpWidget(
       MaterialApp(
@@ -115,7 +91,6 @@ void main() {
           media: initialMedia,
           library: library,
           metadata: fakeMetadata,
-          voteService: fakeVotes,
         ),
       ),
     );
@@ -178,7 +153,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(fakeMetadata.refreshCalls, 1);
-    expect(fakeVotes.lastForceRefresh, isTrue);
+    expect(fakeMetadata.refreshCalls, 1);
     expect(library.entryFor('anilist:42')?.media.synopsis,
         'Fresh synopsis from refresh');
     expect(library.entryFor('anilist:42')?.media.averageScore, 9.1);

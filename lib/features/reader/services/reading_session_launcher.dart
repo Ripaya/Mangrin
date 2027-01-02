@@ -9,7 +9,7 @@ import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/anilist_auth_service.dart';
 import '../../../data/services/chapter_download_service.dart';
 import '../../../data/services/history_service.dart';
-import '../../../data/services/mahomi_service.dart';
+import '../../../data/services/source_router.dart';
 import '../../../data/services/personalization_service.dart';
 import '../../../data/services/tracking_sync_service.dart';
 import '../models/reader_settings.dart';
@@ -52,7 +52,7 @@ class ReadingSessionLauncher {
           )
         : baseSettings;
 
-    final sourceId = MahomiService.sourceIdFromExtension(source.id) ?? source.id;
+    final sourceId = SourceRouter.rawSourceIdFromExtension(source.id) ?? source.id;
     final safeIdx = initialChapterIndex.clamp(
       0,
       orderedChapters.isEmpty ? 0 : orderedChapters.length - 1,
@@ -103,7 +103,7 @@ class ReadingSessionLauncher {
         anilistAuth: anilistAuth,
         downloads: downloadService,
         downloadPageLoader: downloadPageLoader ?? pageLoader,
-        sourceId: MahomiService.sourceIdFromExtension(source.id),
+        sourceId: SourceRouter.rawSourceIdFromExtension(source.id),
         sessionId: sessionId,
       ),
     );

@@ -16,7 +16,6 @@ import 'package:mangrin/data/repositories/news_repository.dart';
 import 'package:mangrin/data/services/anilist_auth_service.dart';
 import 'package:mangrin/data/services/app_lock_service.dart';
 import 'package:mangrin/data/services/binary_backup_codec.dart';
-import 'package:mangrin/data/services/voting/nostr_vote_service.dart';
 import 'package:mangrin/data/sources/mal_rss_source.dart';
 import 'package:mangrin/data/sources/metadata_source.dart';
 import 'package:mangrin/features/content/widgets/content_menu_launcher.dart';
@@ -167,16 +166,6 @@ final Uint8List _valid1x1Png = Uint8List.fromList([
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-
-  setUp(() {
-    NostrVoteService.setSharedForTesting(
-      NostrVoteService(transport: const InertVoteRelayTransport()),
-    );
-  });
-
-  tearDown(() {
-    NostrVoteService.setSharedForTesting(null);
-  });
 
   test('BinaryBackupCodec roundtrip preserves profile, pfp, stack, and settings',
       () async {

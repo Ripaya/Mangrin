@@ -1259,6 +1259,95 @@ class AniListAuthService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Fetches whether [mediaId] is in the signed-in user's AniList favourites.
+  Future<bool?> fetchIsFavourite(int mediaId) async {
+    if (!isLoggedIn || _accessToken == null) return null;
+    const query = r'''
+      query ($id: Int) {
+        Media(id: $id, type: MANGA) {
+          id
+          isFavourite
+        }
+      }
+    ''';
+    final response = await _engine.executeHttp(
+      () => _client
+          .post(
+            Uri.parse(AppConstants.anilistGraphqlUrl),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'User-Agent': AppConstants.userAgent,
+              'Authorization': 'Bearer $_accessToken',
+            },
+            body: jsonEncode({
+              'query': query,
+              'variables': {'id': mediaId},
+            }),
+          )
+          .timeout(const Duration(seconds: 12)),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) return null;
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    final data = decoded is Map ? decoded['data'] as Map? : null;
+    final media = data?['Media'];
+    if (media is Map && media['isFavourite'] is bool) {
+      return media['isFavourite'] as bool;
+    }
+    return null;
+  }
+
+  /// Toggles [mediaId] in the signed-in user's AniList manga favourites.
+  /// Returns the updated `isFavourite` state.
+  Future<bool> toggleFavourite(int mediaId) async {
+    if (!isLoggedIn || _accessToken == null) {
+      throw StateError('Sign in to AniList first');
+    }
+    const mutation = r'''
+      mutation ($id: Int) {
+        ToggleFavourite(mangaId: $id) {
+          manga {
+            nodes {
+              id
+            }
+          }
+        }
+      }
+    ''';
+    final response = await _engine.executeHttp(
+      () => _client
+          .post(
+            Uri.parse(AppConstants.anilistGraphqlUrl),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'User-Agent': AppConstants.userAgent,
+              'Authorization': 'Bearer $_accessToken',
+            },
+            body: jsonEncode({
+              'query': mutation,
+              'variables': {'id': mediaId},
+            }),
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError('Could not update AniList favourites');
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is Map && decoded['errors'] is List && (decoded['errors'] as List).isNotEmpty) {
+      throw StateError('AniList rejected favourite update');
+    }
+    final data = decoded is Map ? decoded['data'] as Map? : null;
+    final toggle = data?['ToggleFavourite'] as Map?;
+    final manga = toggle?['manga'] as Map?;
+    final nodes = manga?['nodes'];
+    if (nodes is List) {
+      return nodes.any((n) => n is Map && (n['id'] as num?)?.toInt() == mediaId);
+    }
+    return false;
+  }
+
   Map<String, dynamic> exportBackupMap() {
     return {
       'accessToken': _accessToken,

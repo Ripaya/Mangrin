@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/chapter_utils.dart';
 import '../../../data/services/chapter_download_service.dart';
-import '../../../data/services/mahomi_service.dart';
+import '../../../data/services/source_router.dart';
 import 'sheets/content_downloads_sheet.dart';
 import 'sheets/content_extras_sheet.dart';
 import 'sheets/content_sheet_shell.dart';
@@ -319,13 +319,13 @@ class _ExpandingCapsuleMenuOverlayState
 
   List<_CapsuleEntrySpec> _buildSpecs(MangrinColors colors) {
     final record = widget.menu.library.stateFor(widget.menu.media.id);
-    final rawSourceId = MahomiService.sourceIdFromExtension(
+    final rawSourceId = SourceRouter.rawSourceIdFromExtension(
       record?.sourceExtensionId,
     );
     final sourceSubtitle = rawSourceId != null
         ? (record?.sourcePinned == true
-              ? MahomiService.shared.sourceDisplayName(rawSourceId)
-              : 'Auto · ${MahomiService.shared.sourceDisplayName(rawSourceId)}')
+              ? SourceRouter.sourceDisplayName(rawSourceId)
+              : 'Auto · ${SourceRouter.sourceDisplayName(rawSourceId)}')
         : 'Auto';
     final offlineCount = countOfflineChapters(
       record?.downloadedChapterKeys ?? const {},

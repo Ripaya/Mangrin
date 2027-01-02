@@ -89,7 +89,7 @@ String mahomiErrorMessage(Object error) {
         return msg;
       }
       return 'Mahomi source signing keys expired or rotated. '
-          'Refresh the Mahomi bundle in You → Sources, or choose another source.';
+          'Refresh the Mahomi bundle in You → Plugins, or choose another source.';
     }
     if (error.kind == 'network_error' ||
         error.kind == 'timeout' ||

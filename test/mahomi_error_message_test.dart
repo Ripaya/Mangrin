@@ -14,7 +14,7 @@ void main() {
     );
     final message = mahomiErrorMessage(error);
     expect(message, contains('signing keys expired or rotated'));
-    expect(message, contains('Refresh the Mahomi bundle in You → Sources'));
+    expect(message, contains('Refresh the Mahomi bundle in You → Plugins'));
     expect(message, isNot(contains('MahomiSourceException')));
     expect(message, isNot(contains('keys_rotated')));
     expect(message, isNot(contains('HTTP 403')));

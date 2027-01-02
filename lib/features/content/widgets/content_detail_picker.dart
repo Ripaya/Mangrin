@@ -338,7 +338,7 @@ class _ManualMatchPickerSheetState extends State<_ManualMatchPickerSheet> {
                         subtitle: Text(
                           [
                             if (c.sourceId != null && c.sourceId!.isNotEmpty)
-                              MahomiService.shared.sourceDisplayName(
+                              SourceRouter.sourceDisplayName(
                                 c.sourceId!,
                               ),
                             'Match ${c.score}%',

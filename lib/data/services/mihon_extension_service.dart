@@ -357,6 +357,17 @@ class MihonExtensionService extends ChangeNotifier {
   final Set<String> _disabledExtensionIds = {};
   String? _defaultExtensionId;
 
+  // Performance caches: skip redundant search() round-trips, dedupe
+  // concurrent chapter fetches, and make flipping between recent chapters
+  // instantaneous.
+  final Map<String, ({deb.DMedia media, DateTime cachedAt})> _matchCache = {};
+  final Map<String, Future<MahomiLoadResult>> _inFlightLoads = {};
+  final Map<String, ({List<PageUrl> pages, DateTime cachedAt})> _pageListCache =
+      {};
+  static const Duration _matchCacheTtl = Duration(hours: 24);
+  static const Duration _pageCacheTtl = Duration(minutes: 5);
+  static const int _maxPageCacheEntries = 24;
+
   // Exposed read-only state
   bool get isInitialized => _bridgeInitialized;
   bool get isInitializing => _initializing;
@@ -630,7 +641,7 @@ class MihonExtensionService extends ChangeNotifier {
         _ext != null &&
         _ext!.isReady &&
         _pluginInstalled) {
-      await _loadMeta();
+      if (!_metaLoaded) await _loadMeta();
       return true;
     }
     return enableAndInstallPlugin(allowDownload: allowDownload);
@@ -997,7 +1008,7 @@ class MihonExtensionService extends ChangeNotifier {
   }) async {
     final ok = await ensureReady(allowDownload: false);
     if (!ok) {
-      throw StateError(_lastError ?? 'Enable Aniyomi / Mihon in You → Sources.');
+      throw StateError(_lastError ?? 'Enable Aniyomi / Mihon in You → Plugins.');
     }
 
     final targetLang = resolveTargetLanguage(
@@ -1013,7 +1024,7 @@ class MihonExtensionService extends ChangeNotifier {
       throw StateError(
         forcedSourceId != null
             ? 'Selected Aniyomi / Mihon extension is not installed or is disabled.'
-            : 'No Aniyomi / Mihon extensions installed. Add a repo in You → Sources.',
+            : 'No Aniyomi / Mihon extensions installed. Add a repo in You → Plugins.',
       );
     }
 
@@ -1025,31 +1036,48 @@ class MihonExtensionService extends ChangeNotifier {
         ? targets
         : targets.take(4).toList();
 
-    for (final entry in pool) {
-      final src = entry.source;
-      try {
-        final pages = await src.methods
-            .search(query, 1, const [])
-            .timeout(const Duration(seconds: 20));
-        for (final item in pages.list) {
-          final title = item.title?.trim() ?? '';
-          final url = item.url?.trim() ?? '';
-          if (title.isEmpty || url.isEmpty) continue;
-          final score = _scoreTitleMatch(media, title);
-          candidates.add(
-            MahomiSearchCandidate(
-              id: url,
-              title: title,
-              score: score,
-              sourceId: qualifiedSourceId(src.id ?? ''),
-              url: url,
-              posterUrl: item.cover,
-            ),
-          );
+    // Run searches concurrently so multi-extension lookups finish in ~1 RTT
+    // instead of summing every extension's latency sequentially.
+    final perSource = await Future.wait<List<MahomiSearchCandidate>>(
+      pool.map((entry) async {
+        final src = entry.source;
+        final srcId = src.id ?? '';
+        final out = <MahomiSearchCandidate>[];
+        try {
+          final pages = await src.methods
+              .search(query, 1, const [])
+              .timeout(const Duration(seconds: 15));
+          for (final item in pages.list) {
+            final title = item.title?.trim() ?? '';
+            final url = item.url?.trim() ?? '';
+            if (title.isEmpty || url.isEmpty) continue;
+            final score = _scoreTitleMatch(media, title);
+            if (score >= 70 && srcId.isNotEmpty) {
+              _matchCache['$srcId|${_norm(media.title)}'] = (
+                media: item,
+                cachedAt: DateTime.now(),
+              );
+            }
+            out.add(
+              MahomiSearchCandidate(
+                id: url,
+                title: title,
+                score: score,
+                sourceId: qualifiedSourceId(srcId),
+                url: url,
+                posterUrl: item.cover,
+              ),
+            );
+          }
+        } catch (_) {
+          // One slow/failing extension must not block the rest.
         }
-      } catch (_) {
-        // Keep trying remaining installed extensions.
-      }
+        return out;
+      }),
+    );
+
+    for (final list in perSource) {
+      candidates.addAll(list);
     }
 
     candidates.sort((a, b) => b.score.compareTo(a.score));
@@ -1068,15 +1096,61 @@ class MihonExtensionService extends ChangeNotifier {
     bool stickToScanlator = false,
     AppPreferencesRepository? prefs,
   }) async {
-    final ok = await ensureReady(allowDownload: false);
-    if (!ok) {
-      throw StateError(_lastError ?? 'Enable Aniyomi / Mihon in You → Sources.');
-    }
-
     final targetLang = resolveTargetLanguage(
       overrideLanguage: overrideLanguage,
       prefs: prefs,
     );
+    final inflightKey = [
+      media.id,
+      forcedSourceId ?? 'auto',
+      targetLang,
+      forcedMatchedId ?? '',
+      forcedMatchedUrl ?? '',
+      preferredScanlator ?? '',
+      stickToScanlator ? '1' : '0',
+    ].join('|');
+    final existing = _inFlightLoads[inflightKey];
+    if (existing != null) return existing;
+
+    final future = _loadChaptersForMediaImpl(
+      media,
+      targetLang: targetLang,
+      forcedSourceId: forcedSourceId,
+      strictSource: strictSource,
+      forcedMatchedId: forcedMatchedId,
+      forcedMatchedUrl: forcedMatchedUrl,
+      forcedMatchedTitle: forcedMatchedTitle,
+      preferredScanlator: preferredScanlator,
+      stickToScanlator: stickToScanlator,
+      prefs: prefs,
+    );
+    _inFlightLoads[inflightKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightLoads[inflightKey], future)) {
+        _inFlightLoads.remove(inflightKey);
+      }
+    }
+  }
+
+  Future<MahomiLoadResult> _loadChaptersForMediaImpl(
+    MediaItem media, {
+    required String targetLang,
+    String? forcedSourceId,
+    bool strictSource = false,
+    String? forcedMatchedId,
+    String? forcedMatchedUrl,
+    String? forcedMatchedTitle,
+    String? preferredScanlator,
+    bool stickToScanlator = false,
+    AppPreferencesRepository? prefs,
+  }) async {
+    final ok = await ensureReady(allowDownload: false);
+    if (!ok) {
+      throw StateError(_lastError ?? 'Enable Aniyomi / Mihon in You → Plugins.');
+    }
+
     final targets = _orderedGroupSources(
       targetLang: targetLang,
       forcedSourceId: forcedSourceId,
@@ -1086,7 +1160,7 @@ class MihonExtensionService extends ChangeNotifier {
       throw StateError(
         forcedSourceId != null
             ? 'Selected Aniyomi / Mihon extension is not installed or is disabled.'
-            : 'No Aniyomi / Mihon extensions installed. Add a repo in You → Sources.',
+            : 'No Aniyomi / Mihon extensions installed. Add a repo in You → Plugins.',
       );
     }
 
@@ -1104,26 +1178,43 @@ class MihonExtensionService extends ChangeNotifier {
         deb.DMedia? matchedMedia;
 
         if (matchUrl == null || matchUrl.isEmpty) {
-          final pages = await src.methods
-              .search(media.title, 1, const [])
-              .timeout(const Duration(seconds: 20));
-          final ranked = pages.list
-              .where(
-                (d) =>
-                    (d.url?.trim().isNotEmpty == true) &&
-                    (d.title?.trim().isNotEmpty == true),
-              )
-              .map((d) => (media: d, score: _scoreTitleMatch(media, d.title!)))
-              .toList()
-            ..sort((a, b) => b.score.compareTo(a.score));
-          if (ranked.isEmpty) {
-            throw StateError(
-              'No results on ${group.displayName} (${(src.lang ?? targetLang).toUpperCase()}) for "${media.title}".',
-            );
+          final cacheKey = '${src.id ?? ''}|${_norm(media.title)}';
+          final cachedMatch = _matchCache[cacheKey];
+          if (cachedMatch != null &&
+              DateTime.now().difference(cachedMatch.cachedAt) <=
+                  _matchCacheTtl &&
+              (cachedMatch.media.url?.trim().isNotEmpty == true)) {
+            matchedMedia = cachedMatch.media;
+            matchUrl = matchedMedia.url!.trim();
+            matchTitle = matchedMedia.title?.trim() ?? media.title;
+          } else {
+            final pages = await src.methods
+                .search(media.title, 1, const [])
+                .timeout(const Duration(seconds: 20));
+            final ranked = pages.list
+                .where(
+                  (d) =>
+                      (d.url?.trim().isNotEmpty == true) &&
+                      (d.title?.trim().isNotEmpty == true),
+                )
+                .map((d) => (media: d, score: _scoreTitleMatch(media, d.title!)))
+                .toList()
+              ..sort((a, b) => b.score.compareTo(a.score));
+            if (ranked.isEmpty) {
+              throw StateError(
+                'No results on ${group.displayName} (${(src.lang ?? targetLang).toUpperCase()}) for "${media.title}".',
+              );
+            }
+            matchedMedia = ranked.first.media;
+            matchUrl = matchedMedia.url!.trim();
+            matchTitle = matchedMedia.title!.trim();
+            if ((src.id ?? '').isNotEmpty) {
+              _matchCache[cacheKey] = (
+                media: matchedMedia,
+                cachedAt: DateTime.now(),
+              );
+            }
           }
-          matchedMedia = ranked.first.media;
-          matchUrl = matchedMedia.url!.trim();
-          matchTitle = matchedMedia.title!.trim();
         }
 
         final detailInput = matchedMedia ??
@@ -1242,7 +1333,7 @@ class MihonExtensionService extends ChangeNotifier {
   }) async {
     final ok = await ensureReady(allowDownload: false);
     if (!ok) {
-      throw StateError(_lastError ?? 'Enable Aniyomi / Mihon in You → Sources.');
+      throw StateError(_lastError ?? 'Enable Aniyomi / Mihon in You → Plugins.');
     }
     final src = _findInstalledSource(sourceId) ??
         (enabledInstalledExtensions.isNotEmpty
@@ -1250,6 +1341,13 @@ class MihonExtensionService extends ChangeNotifier {
             : null);
     if (src == null) {
       throw StateError('Aniyomi / Mihon extension is not installed.');
+    }
+
+    final pageCacheKey = '${src.id ?? ''}|${episode.url ?? ''}';
+    final cachedPages = _pageListCache[pageCacheKey];
+    if (cachedPages != null &&
+        DateTime.now().difference(cachedPages.cachedAt) <= _pageCacheTtl) {
+      return cachedPages.pages;
     }
 
     final rawPages = await src.methods
@@ -1282,6 +1380,15 @@ class MihonExtensionService extends ChangeNotifier {
         headers['Referer'] = src.baseUrl!.trim();
       }
       out.add(PageUrl(url, headers: headers, process: p.process));
+    }
+    if (out.isNotEmpty) {
+      if (_pageListCache.length >= _maxPageCacheEntries) {
+        _pageListCache.remove(_pageListCache.keys.first);
+      }
+      _pageListCache[pageCacheKey] = (
+        pages: List.unmodifiable(out),
+        cachedAt: DateTime.now(),
+      );
     }
     return out;
   }

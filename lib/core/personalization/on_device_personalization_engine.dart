@@ -9,8 +9,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/media_item.dart';
 import '../../data/models/reading_status.dart';
 import '../../data/repositories/library_repository.dart';
-import '../../data/services/voting/nostr_vote_service.dart';
-import '../../data/services/voting/vote_models.dart';
 import 'candidate_discovery_service.dart';
 import 'personalization_math.dart';
 import 'personalization_rulebook.dart';
@@ -37,7 +35,6 @@ class OnDevicePersonalizationEngine extends ChangeNotifier {
   })  : _storage = storage ?? PersonalizationStorage(prefs: prefs),
         _discovery = discovery ??
             CandidateDiscoveryService(
-              voteService: NostrVoteService.shared,
               clock: clock,
             ),
         _rulebook = rulebook,
@@ -509,102 +506,6 @@ class OnDevicePersonalizationEngine extends ChangeNotifier {
       markDismissed: true,
       library: library,
     );
-  }
-
-  /// Applies a Nostr upvote/downvote or unvote, cleanly reversing the exact
-  /// previous tag delta (and removing the previous vote event) before applying
-  /// the new vote so toggling off or flipping never drifts.
-  Future<void> recordNostrVote(
-    MediaItem media,
-    TitleVote vote, {
-    bool enabled = true,
-    bool incognito = false,
-    LibraryRepository? library,
-  }) async {
-    if (!enabled || incognito || media.id.isEmpty) return;
-    if (!_loaded) await load();
-
-    final prev = _activeVoteDeltas[media.id];
-    if (prev != null && prev.direction == vote.direction) {
-      // Idempotent duplicate vote.
-      return;
-    }
-
-    // 1. Cleanly reverse previous vote delta and drop previous active vote event.
-    if (prev != null) {
-      final shortTags = Map<String, double>.from(_modelState.shortTermTags);
-      final longTags = Map<String, double>.from(_modelState.longTermTags);
-      for (final e in prev.shortDeltas.entries) {
-        final next = (shortTags[e.key] ?? 0.0) - e.value;
-        if (next.abs() < 1e-12) {
-          shortTags.remove(e.key);
-        } else {
-          shortTags[e.key] = next;
-        }
-      }
-      for (final e in prev.longDeltas.entries) {
-        final next = (longTags[e.key] ?? 0.0) - e.value;
-        if (next.abs() < 1e-12) {
-          longTags.remove(e.key);
-        } else {
-          longTags[e.key] = next;
-        }
-      }
-      _events.removeWhere((e) => e.id == prev.eventId);
-      _activeVoteDeltas.remove(media.id);
-      _modelState = _modelState.copyWith(
-        shortTermTagsJson: jsonEncode(shortTags),
-        longTermTagsJson: jsonEncode(longTags),
-        totalEvents: _events.length,
-        updatedAtMs: _clock().millisecondsSinceEpoch,
-      );
-    }
-
-    // 2. Apply new vote if not unvoting.
-    if (vote != TitleVote.none) {
-      final nowMs = _clock().millisecondsSinceEpoch;
-      final candidate = _ensureCandidate(media, nowMs);
-      final eventType = vote == TitleVote.up
-          ? PersonalizationSignals.nostrUpvote
-          : PersonalizationSignals.nostrDownvote;
-      final targetY = _rulebook.decayAndLearning.targetFor(eventType);
-      final tags = _normalizedTagsFor(media);
-      final eventId = _nextEventId(nowMs);
-      _events.add(
-        InteractionEvent(
-          id: eventId,
-          titleId: media.id,
-          eventType: eventType,
-          value: targetY,
-          timestampMs: nowMs,
-          metadataJson: jsonEncode({'tags': tags}),
-        ),
-      );
-      final applied = _applyIncrementalEvent(
-        candidate: candidate,
-        eventType: eventType,
-        targetY: targetY,
-        nowMs: nowMs,
-        updateSgd: true,
-      );
-      _activeVoteDeltas[media.id] = ActiveNostrVoteDelta(
-        eventId: eventId,
-        direction: vote.direction,
-        shortDeltas: applied.shortApplied,
-        longDeltas: applied.longApplied,
-        tags: tags,
-        timestampMs: nowMs,
-      );
-    }
-
-    if (library != null) _lastLibrary = library;
-    notifyListeners();
-    await Future.wait([
-      _storage.saveEvents(_events),
-      _storage.saveModelState(_modelState),
-      _persistMeta(),
-    ]);
-    unawaited(recomputeFeed(library: _lastLibrary));
   }
 
   /// Controls `exploration_scale` in `[0.2, 2.0]` (Safe to Adventurous).

@@ -14,12 +14,13 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('aniyomiEnabled defaults to false and bridge stays lazy', () async {
+  test('aniyomiEnabled and mahomiEnabled default to false and priority defaults to mihon', () async {
     final prefs = AppPreferencesRepository();
     await prefs.load();
 
     expect(prefs.mahomiEnabled, isFalse);
     expect(prefs.aniyomiEnabled, isFalse);
+    expect(prefs.pluginPriority, PluginPriority.mihon);
 
     final svc = MihonExtensionService();
     expect(svc.isInitialized, isFalse);
@@ -27,11 +28,14 @@ void main() {
     expect(svc.isPluginDownloading, isFalse);
 
     await prefs.setAniyomiEnabled(true);
+    await prefs.setPluginPriority(PluginPriority.mahomi);
     expect(prefs.aniyomiEnabled, isTrue);
+    expect(prefs.pluginPriority, PluginPriority.mahomi);
 
     final reloaded = AppPreferencesRepository();
     await reloaded.load();
     expect(reloaded.aniyomiEnabled, isTrue);
+    expect(reloaded.pluginPriority, PluginPriority.mahomi);
   });
 
   test('groups multi-language extensions under one main extension and picks right language', () {
@@ -87,7 +91,7 @@ void main() {
     );
   });
 
-  testWidgets('SourcesScreen hides Mahomi and Aniyomi settings when off', (
+  testWidgets('PluginsScreen shows Plug/ins wordmark, priority, and hides settings when off', (
     tester,
   ) async {
     final prefs = AppPreferencesRepository();
@@ -96,15 +100,35 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: MangrinTheme.dark(),
-        home: SourcesScreen(prefs: prefs),
+        home: PluginsScreen(prefs: prefs),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
 
+    expect(find.byKey(const ValueKey('plugins_wordmark')), findsOneWidget);
     expect(find.text('Aniyomi / Mihon'), findsOneWidget);
-    expect(find.text('Mahomi (Optional)'), findsOneWidget);
-    expect(find.text('OFF'), findsOneWidget);
+    expect(find.text('Mahomi'), findsNWidgets(2));
+    expect(find.text('Plugin Priority'), findsOneWidget);
+    expect(find.byKey(const ValueKey('plugin_priority_segment')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('plugin_priority_segment')),
+        matching: find.text('Mihon / Aniyomi'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('plugin_priority_segment')),
+        matching: find.text('Mahomi'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('BETA'), findsOneWidget);
+    expect(find.text('OFF'), findsNothing);
+    expect(find.text('ON'), findsNothing);
+    expect(find.text('Mahomi (Optional)'), findsNothing);
 
     expect(find.text('Source Selection'), findsNothing);
     expect(find.text('Sources & Health'), findsNothing);

@@ -159,7 +159,7 @@ extension _ContentDetailActionsX on _ContentDetailScreenState {
         openReaderDirectly: openReaderDirectly,
       );
       if (!openedOffline && mounted) {
-        showMangrinSnackBar(context, 'Enable a source in You → Sources');
+        showMangrinSnackBar(context, 'Enable a plugin in You → Plugins');
       }
       return;
     }

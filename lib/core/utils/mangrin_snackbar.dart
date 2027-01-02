@@ -472,6 +472,7 @@ class _MangrinToastHostState extends State<_MangrinToastHost>
                                   ? '${payload.title}: ${payload.message}'
                                   : payload.message,
                               child: Container(
+                                key: const ValueKey('mangrin_active_top_toast'),
                                 padding:
                                     const EdgeInsets.fromLTRB(10, 10, 14, 10),
                                 decoration: BoxDecoration(
