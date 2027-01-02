@@ -33,6 +33,8 @@ class _FakeMetadataSource implements MetadataSource {
       publishingStatus: PublishingStatus.releasing,
       totalChapters: 50 + idx,
       averageScore: 8.5,
+      coverUrl: 'https://example.com/cover_$idx.jpg',
+      bannerUrl: 'https://example.com/banner_$idx.jpg',
       synopsis:
           'A long enough synopsis for Banner Series $idx so that Show more appears on the carousel card for interaction testing.',
     );
@@ -246,16 +248,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(StackCategorySheet), findsOneWidget);
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    // Verify long-press opens the frosted taste feedback sheet.
-    await tester.longPress(find.byType(HomeBannerCarousel));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('More like this'), findsOneWidget);
-    expect(find.text('Not interested'), findsOneWidget);
-    await tester.tap(find.text('Not interested'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 

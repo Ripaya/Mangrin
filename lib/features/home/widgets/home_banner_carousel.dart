@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/navigation/mangrin_page_route.dart';
-import '../../../core/personalization/on_device_personalization_engine.dart';
 import '../../../core/theme/mangrin_theme.dart';
 import '../../../core/utils/mangrin_snackbar.dart';
 import '../../../data/models/media_item.dart';
@@ -14,14 +13,11 @@ import '../../../data/models/publishing_status.dart';
 import '../../../data/repositories/library_repository.dart';
 import '../../../data/services/history_service.dart';
 import '../../../data/services/mahomi_service.dart';
-import '../../../data/services/personalization_service.dart';
 import '../../../data/services/tracking_sync_service.dart';
 import '../../content/content_detail_screen.dart';
 import '../../content/stack_category_sheet.dart';
 import '../../content/widgets/trailer_banner_player.dart';
 import '../../shell/mangrin_shell_scope.dart';
-import '../../shell/widgets/mangrin_controls.dart';
-import '../../shell/widgets/mangrin_glass.dart';
 import '../../shell/widgets/mangrin_image.dart';
 import '../../shell/widgets/mangrin_motion.dart';
 import '../../you/mahomi_screen.dart';
@@ -33,14 +29,12 @@ class HomeBannerCarousel extends StatefulWidget {
     super.key,
     required this.items,
     required this.library,
-    this.personalization,
     this.seasonalIds = const {},
     this.seasonLabel,
   });
 
   final List<MediaItem> items;
   final LibraryRepository library;
-  final PersonalizationService? personalization;
   final Set<String> seasonalIds;
   final String? seasonLabel;
 
@@ -54,10 +48,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
   int _activeIndex = 0;
   String? _activeKey;
   final Set<String> _trailerPlayingIds = {};
-  final Set<String> _recordedImpressionIds = {};
-
-  PersonalizationService get _personalization =>
-      widget.personalization ?? PersonalizationService.shared;
 
   GlobalKey _keyForSlot(String slotKey) =>
       _cardKeys.putIfAbsent(slotKey, GlobalKey.new);
@@ -75,30 +65,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
       _repoBannerKey(repoBanners[i], i),
     for (final item in widget.items) 'media:${item.id}',
   ];
-
-  void _recordActiveImpressionIfNeeded(int activeIdx) {
-    final repoCount = _activeRepoBanners().length;
-    final mediaIdx = activeIdx - repoCount;
-    if (mediaIdx < 0 || mediaIdx >= widget.items.length) return;
-    final item = widget.items[mediaIdx];
-    if (!_recordedImpressionIds.add(item.id)) return;
-    final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-    unawaited(
-      _personalization.recordCarouselImpression(
-        item,
-        enabled: prefs?.personalizationEnabled ?? true,
-        incognito: prefs?.incognitoMode ?? false,
-      ),
-    );
-    unawaited(
-      OnDevicePersonalizationEngine.shared.recordImpression(
-        item,
-        enabled: prefs?.personalizationEnabled ?? true,
-        incognito: prefs?.incognitoMode ?? false,
-        library: widget.library,
-      ),
-    );
-  }
 
   void _syncActiveToCurrentItems({bool scheduleJump = false}) {
     final repoBanners = _activeRepoBanners();
@@ -152,31 +118,12 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
     super.initState();
     MahomiService.shared.addListener(_onMahomiChanged);
     _syncActiveToCurrentItems();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final total = _activeRepoBanners().length + widget.items.length;
-      if (total > 0) {
-        _recordActiveImpressionIfNeeded(_activeIndex.clamp(0, total - 1));
-      }
-    });
   }
 
   @override
   void didUpdateWidget(covariant HomeBannerCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncActiveToCurrentItems(scheduleJump: true);
-    final total = _activeRepoBanners().length + widget.items.length;
-    if (!identical(oldWidget.items, widget.items) && total > 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final currentTotal = _activeRepoBanners().length + widget.items.length;
-        if (currentTotal > 0) {
-          _recordActiveImpressionIfNeeded(
-            _activeIndex.clamp(0, currentTotal - 1),
-          );
-        }
-      });
-    }
   }
 
   @override
@@ -187,14 +134,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
   }
 
   void _openMediaDetail(MediaItem item, {bool openChaptersOnStart = false}) {
-    final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-    unawaited(
-      _personalization.recordCarouselTap(
-        item,
-        enabled: prefs?.personalizationEnabled ?? true,
-        incognito: prefs?.incognitoMode ?? false,
-      ),
-    );
     ContentDetailScreen.open(
       context,
       media: item,
@@ -282,14 +221,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
             animation: animation,
             library: widget.library,
             onOpenDetail: () {
-              final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-              unawaited(
-                _personalization.recordCarouselTap(
-                  item,
-                  enabled: prefs?.personalizationEnabled ?? true,
-                  incognito: prefs?.incognitoMode ?? false,
-                ),
-              );
               Navigator.of(routeContext).pushReplacement<void, void>(
                 MangrinPageRoute<void>(
                   builder: (_) => ContentDetailScreen(
@@ -300,14 +231,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
               );
             },
             onRead: () {
-              final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-              unawaited(
-                _personalization.recordCarouselTap(
-                  item,
-                  enabled: prefs?.personalizationEnabled ?? true,
-                  incognito: prefs?.incognitoMode ?? false,
-                ),
-              );
               Navigator.of(routeContext).pushReplacement<void, void>(
                 MangrinPageRoute<void>(
                   builder: (_) => ContentDetailScreen(
@@ -335,100 +258,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
             },
           );
         },
-      ),
-    );
-  }
-
-  void _showTasteFeedbackSheet(MediaItem item) {
-    final colors = MangrinColors.of(context);
-    final prefs = MangrinShellScope.maybeOf(context)?.prefs;
-    final enabled = prefs?.personalizationEnabled ?? true;
-    final incognito = prefs?.incognitoMode ?? false;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      useSafeArea: true,
-      builder: (sheetCtx) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-        child: MangrinGlassSurface(
-          borderRadius: BorderRadius.circular(28),
-          blurSigma: 12,
-          tintColor: colors.background,
-          tintOpacity: 0.88,
-          rimWidth: 0.0,
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const MangrinSheetHandle(),
-              const SizedBox(height: 10),
-              Text(
-                item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: colors.onBackground,
-                ),
-              ),
-              const SizedBox(height: 10),
-              ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                leading: Icon(
-                  Icons.thumb_up_rounded,
-                  color: colors.secondaryInk,
-                ),
-                title: const Text('More like this'),
-                onTap: () async {
-                  Navigator.of(sheetCtx).pop();
-                  await _personalization.boostItem(
-                    item,
-                    enabled: enabled,
-                    incognito: incognito,
-                  );
-                  if (!mounted) return;
-                  showMangrinSnackBar(
-                    context,
-                    'Showing more titles like ${item.title}',
-                  );
-                },
-              ),
-              ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                leading: Icon(
-                  Icons.visibility_off_rounded,
-                  color: colors.primaryInk,
-                ),
-                title: const Text('Not interested'),
-                onTap: () async {
-                  Navigator.of(sheetCtx).pop();
-                  await _personalization.dismissItem(
-                    item,
-                    enabled: enabled,
-                    incognito: incognito,
-                  );
-                  await OnDevicePersonalizationEngine.shared.recordNotInterested(
-                    item,
-                    enabled: enabled,
-                    incognito: incognito,
-                    library: widget.library,
-                  );
-                  if (!mounted) return;
-                  showMangrinSnackBar(
-                    context,
-                    'Hidden from your recommendations',
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -554,7 +383,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                   }
                 });
               }
-              _recordActiveImpressionIfNeeded(i);
             },
             itemBuilder: (context, index) {
               final slotKey = keys[index];
@@ -806,8 +634,6 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                                           key: ValueKey(
                                             'banner_tap_${item.id}',
                                           ),
-                                          onLongPress: () =>
-                                              _showTasteFeedbackSheet(item),
                                           onTap: () => _openMediaDetail(item),
                                         ),
                                       ),

@@ -8,7 +8,7 @@ import 'package:mangrin/data/models/media_item.dart';
 import 'package:mangrin/data/models/publishing_status.dart';
 import 'package:mangrin/data/repositories/library_repository.dart';
 import 'package:mangrin/data/repositories/metadata_repository.dart';
-import 'package:mangrin/data/services/personalization_service.dart';
+import 'package:mangrin/data/services/banner_curator.dart';
 import 'package:mangrin/data/services/request_engine.dart';
 import 'package:mangrin/data/services/trailer_service.dart';
 import 'package:mangrin/data/sources/anilist_source.dart';
@@ -303,14 +303,11 @@ void main() {
     });
   });
 
-  group('Non-repetitive seasonal banner selection', () {
-    test('prefers current season and avoids repeating recently shown banners even with personalization off', () async {
+  group('Seasonal banner curation', () {
+    test('prefers current season ongoing picks via BannerCurator', () async {
       final now = DateTime.utc(2027, 1, 2, 12);
       final library = LibraryRepository();
       await library.load();
-      final sp = await SharedPreferences.getInstance();
-      final pers = PersonalizationService(prefs: sp, clock: () => now);
-      await pers.load();
 
       final seasonal = [
         for (var i = 1; i <= 6; i++)
@@ -329,32 +326,15 @@ void main() {
       final all = [...olderClassic, ...seasonal];
       final seasonIds = {for (final e in seasonal) e.id};
 
-      final first = pers.selectBannerItems(
+      final first = BannerCurator.selectBannerItems(
         candidates: all,
         library: library,
-        enabled: false,
         limit: 3,
         seasonalIds: seasonIds,
+        now: now,
       );
+      expect(first.length, 3);
       expect(first.map((e) => e.id).every(seasonIds.contains), isTrue);
-
-      // Record impressions for the first batch (personalization OFF still tracks rotation).
-      for (final item in first) {
-        await pers.recordCarouselImpression(item, enabled: false);
-      }
-
-      final second = pers.selectBannerItems(
-        candidates: all,
-        library: library,
-        enabled: false,
-        limit: 3,
-        seasonalIds: seasonIds,
-      );
-      expect(
-        second.map((e) => e.id).toSet().intersection(first.map((e) => e.id).toSet()),
-        isEmpty,
-      );
-      expect(second.map((e) => e.id).every(seasonIds.contains), isTrue);
     });
   });
 }

@@ -38,13 +38,58 @@ class RankingsStrip extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Text(
-            'Top 10',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: colors.onBackground,
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Top 10',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onBackground,
+                  ),
+                ),
+              ),
+              Material(
+                color: colors.surfaceControl,
+                shape: const StadiumBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => RankingsScreen.open(
+                    context,
+                    top50: top50,
+                    library: library,
+                    prefs: prefs,
+                  ),
+                  customBorder: const StadiumBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Top 50',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: colors.mutedInk,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 15,
+                          color: colors.mutedInk,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 10),
@@ -63,13 +108,13 @@ class RankingsStrip extends StatelessWidget {
                       borderRadius: BorderRadius.circular(999),
                       blurSigma: 0,
                       tintColor: colors.surfaceElevated,
-                      tintOpacity: 0.94,
+                      tintOpacity: 0.96,
                       rimWidth: 0.0,
                       shadows: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.07),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
+                          color: Colors.black.withValues(alpha: 0.05),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
                         ),
                       ],
                       child: Material(

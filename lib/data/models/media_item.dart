@@ -68,6 +68,9 @@ class MediaItem {
     this.staff = const [],
     this.externalLinks = const [],
     this.averageScore,
+    this.popularity,
+    this.endYear,
+    this.endMonth,
     this.synopsis,
     this.siteUrl,
   });
@@ -93,6 +96,9 @@ class MediaItem {
   final List<MediaStaffMember> staff;
   final List<MediaExternalLink> externalLinks;
   final double? averageScore;
+  final int? popularity;
+  final int? endYear;
+  final int? endMonth;
   final String? synopsis;
   final String? siteUrl;
 
@@ -167,6 +173,19 @@ class MediaItem {
         : double.tryParse(json['averageScore']?.toString() ?? '');
     final rawChapters = (json['chapters'] as num?)?.toInt();
 
+    final endDate = json['endDate'] is Map
+        ? Map<String, dynamic>.from(json['endDate'] as Map)
+        : null;
+    final rawPopularity = json['popularity'] is num
+        ? (json['popularity'] as num).toInt()
+        : int.tryParse(json['popularity']?.toString() ?? '');
+    final rawEndYear = endDate?['year'] is num
+        ? (endDate!['year'] as num).toInt()
+        : null;
+    final rawEndMonth = endDate?['month'] is num
+        ? (endDate!['month'] as num).toInt()
+        : null;
+
     return MediaItem(
       id: 'anilist:${json['id']}',
       source: 'anilist',
@@ -193,6 +212,11 @@ class MediaItem {
       staff: staff,
       externalLinks: links,
       averageScore: (rawScore != null && rawScore > 0) ? rawScore / 10.0 : null,
+      popularity: (rawPopularity != null && rawPopularity > 0)
+          ? rawPopularity
+          : null,
+      endYear: (rawEndYear != null && rawEndYear > 0) ? rawEndYear : null,
+      endMonth: (rawEndMonth != null && rawEndMonth > 0) ? rawEndMonth : null,
       synopsis: json['description']?.toString().trim(),
       siteUrl: json['siteUrl']?.toString(),
     );
@@ -233,6 +257,9 @@ class MediaItem {
           .where((l) => l.url.isNotEmpty)
           .toList(),
       averageScore: (json['averageScore'] as num?)?.toDouble(),
+      popularity: (json['popularity'] as num?)?.toInt(),
+      endYear: (json['endYear'] as num?)?.toInt(),
+      endMonth: (json['endMonth'] as num?)?.toInt(),
       synopsis: json['synopsis']?.toString(),
       siteUrl: json['siteUrl']?.toString(),
     );
@@ -258,6 +285,9 @@ class MediaItem {
       'staff': staff.map((s) => s.toJson()).toList(),
       'externalLinks': externalLinks.map((l) => l.toJson()).toList(),
       'averageScore': averageScore,
+      if (popularity != null) 'popularity': popularity,
+      if (endYear != null) 'endYear': endYear,
+      if (endMonth != null) 'endMonth': endMonth,
       'synopsis': synopsis,
       'siteUrl': siteUrl,
     };
@@ -281,6 +311,9 @@ class MediaItem {
     List<MediaStaffMember>? staff,
     List<MediaExternalLink>? externalLinks,
     double? averageScore,
+    int? popularity,
+    int? endYear,
+    int? endMonth,
     String? synopsis,
     String? siteUrl,
   }) {
@@ -306,6 +339,9 @@ class MediaItem {
       staff: staff ?? this.staff,
       externalLinks: externalLinks ?? this.externalLinks,
       averageScore: averageScore ?? this.averageScore,
+      popularity: popularity ?? this.popularity,
+      endYear: endYear ?? this.endYear,
+      endMonth: endMonth ?? this.endMonth,
       synopsis: synopsis ?? this.synopsis,
       siteUrl: siteUrl ?? this.siteUrl,
     );

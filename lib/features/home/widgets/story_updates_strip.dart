@@ -29,13 +29,38 @@ class StoryUpdatesStrip extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Text(
-            'Updates & News',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: colors.onBackground,
-            ),
+          child: Row(
+            children: [
+              Text(
+                'Updates & News',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: colors.onBackground,
+                ),
+              ),
+              if (bundles.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceControl,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${bundles.length}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: colors.mutedInk,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         const SizedBox(height: 10),
@@ -228,13 +253,13 @@ class _StoryEmptyPrompt extends StatelessWidget {
         borderRadius: BorderRadius.circular(MangrinSpecs.cardRadius),
         blurSigma: 0,
         tintColor: colors.surfaceElevated,
-        tintOpacity: isDark ? 0.90 : 0.92,
+        tintOpacity: isDark ? 0.92 : 0.96,
         rimWidth: 0.0,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.025),
-            blurRadius: 8,
+            color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.025),
+            blurRadius: 6,
             offset: const Offset(0, 2),
           ),
         ],

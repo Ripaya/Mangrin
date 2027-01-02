@@ -14,6 +14,7 @@ import '../../../data/models/media_update_event.dart';
 import '../../../data/models/news_item.dart';
 import '../../../data/models/tracked_entry.dart';
 import '../../../data/repositories/app_preferences_repository.dart';
+import '../../../data/services/news_identity_verifier.dart';
 import '../../../data/services/permission_control_service.dart';
 import '../../shell/widgets/brand_primitives.dart';
 import '../../../data/models/media_format.dart';
@@ -61,6 +62,7 @@ class StoryBundle {
     required List<TrackedEntry> stackEntries,
     required List<NewsItem> newsFeed,
     List<MediaUpdateEvent> updateEvents = const [],
+    Map<String, bool> verifiedMatches = const {},
     bool expireUpdates = true,
     DateTime? now,
   }) {
@@ -83,7 +85,8 @@ class StoryBundle {
         panels.add(StoryPanel.update(updateText: event.message));
       }
 
-      // 2. MAL RSS news items strictly matching this title / MAL ID (expire after 50 hours).
+      // 2. MAL RSS news items strictly matching this title / MAL ID / verified
+      // AniList ID (expire after 5 days).
       // Items without a valid publish timestamp are excluded so stale/undated
       // entries never masquerade as fresh news.
       final matchedNews = newsFeed.where((n) {
@@ -92,6 +95,10 @@ class StoryBundle {
         final newsAge = reference.difference(pub);
         if (newsAge > newsExpiry || newsAge < -const Duration(hours: 12)) {
           return false;
+        }
+        final vKey = NewsIdentityVerifier.matchKey(media.id, n);
+        if (verifiedMatches.containsKey(vKey)) {
+          return verifiedMatches[vKey]!;
         }
         return matchesNewsItem(media, n);
       }).toList()
@@ -148,18 +155,26 @@ class StoryBundle {
     'series',
   };
 
-  /// Strictly matches a MAL RSS news item to [media] using either the exact
-  /// MAL ID in the article URL or a full normalized title/synonym phrase in
-  /// the **headline** (never loose word-bag matching against the summary body,
-  /// which caused unrelated series like Jujutsu Kaisen to leak onto Chainsaw Man).
+  /// Strictly matches a MAL RSS news item to [media] using:
+  /// 1. Explicit AniList ID (`anilist.co/manga/<id>`) when present — conflicts
+  ///    are immediately rejected so wrong titles never leak across.
+  /// 2. Explicit MAL manga ID (`myanimelist.net/manga/<id>`) — conflicts are
+  ///    immediately rejected against headline matches.
+  /// 3. Full normalized title/synonym phrase in the **headline** (never loose
+  ///    word-bag matching against the summary body).
   static bool matchesNewsItem(MediaItem media, NewsItem news) {
-    final url = news.url.toLowerCase();
-    final summaryRaw = news.summary.toLowerCase();
-    if (media.idMal != null) {
-      final malIdRe = RegExp('(?:/manga/|id=)${media.idMal}\\b');
-      if (malIdRe.hasMatch(url) || malIdRe.hasMatch(summaryRaw)) {
-        return true;
+    final mediaAniId = NewsIdentityVerifier.extractAniListId(media);
+    final newsAniIds = NewsIdentityVerifier.extractAniListIdsFromNews(news);
+    if (newsAniIds.isNotEmpty) {
+      if (mediaAniId != null) {
+        return newsAniIds.contains(mediaAniId);
       }
+      return false;
+    }
+
+    final newsMalIds = NewsIdentityVerifier.extractMalIdsFromNews(news);
+    if (media.idMal != null && newsMalIds.isNotEmpty) {
+      return newsMalIds.contains(media.idMal);
     }
 
     final headline = _normalizeText(news.title);

@@ -79,6 +79,11 @@ class AniListSource implements MetadataSource {
     status
     chapters
     averageScore
+    popularity
+    endDate {
+      year
+      month
+    }
     genres
     description(asHtml: false)
     siteUrl
@@ -161,6 +166,11 @@ class AniListSource implements MetadataSource {
     status
     chapters
     averageScore
+    popularity
+    endDate {
+      year
+      month
+    }
     genres
     tags {
       name

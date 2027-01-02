@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/personalization/for_you_feed_controller.dart';
-import '../../core/personalization/on_device_personalization_engine.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/mangrin_theme.dart';
 import '../../data/models/media_format.dart';
@@ -15,8 +13,8 @@ import '../../data/repositories/library_repository.dart';
 import '../../data/repositories/metadata_repository.dart';
 import '../../data/repositories/news_repository.dart';
 import '../../data/services/anilist_auth_service.dart';
-import '../../data/services/history_service.dart';
-import '../../data/services/personalization_service.dart';
+import '../../data/services/banner_curator.dart';
+import '../../data/services/news_identity_verifier.dart';
 import '../../data/services/update_events_service.dart';
 import '../../data/sources/anilist_source.dart';
 import '../content/content_detail_screen.dart';
@@ -25,6 +23,7 @@ import '../shell/mangrin_shell_scope.dart';
 import '../shell/widgets/header_search_controller.dart';
 import '../shell/widgets/mangrin_header.dart';
 import '../shell/widgets/mangrin_motion.dart';
+import 'for_you_feed_controller.dart';
 import 'widgets/expandable_media_section.dart';
 import 'widgets/for_you_feed_section.dart';
 import 'widgets/home_banner_carousel.dart';
@@ -33,8 +32,8 @@ import 'widgets/story_updates_strip.dart';
 import 'widgets/story_viewer_screen.dart';
 
 /// Home tab with disk-cached feeds, expandable Universal Search header,
-/// recommendation carousel, `Updates & News` squircle strip, personalized
-/// two-layer `For You` section, `Top 10` strip, and compact `Famous` and `New` lists.
+/// curated banner carousel, `Updates & News` squircle strip, tag-weighted
+/// random two-layer `For You` section, `Top 10` strip, and compact `Famous` and `New` lists.
 class HomeTabView extends StatefulWidget {
   const HomeTabView({
     super.key,
@@ -44,10 +43,7 @@ class HomeTabView extends StatefulWidget {
     this.prefs,
     this.anilistAuth,
     this.externalSearchController,
-    this.personalization,
-    this.personalizationEngine,
     this.forYouController,
-    this.history,
   });
 
   final LibraryRepository library;
@@ -56,10 +52,7 @@ class HomeTabView extends StatefulWidget {
   final MetadataRepository metadata;
   final NewsRepository newsRepository;
   final HeaderSearchController? externalSearchController;
-  final PersonalizationService? personalization;
-  final OnDevicePersonalizationEngine? personalizationEngine;
   final ForYouFeedController? forYouController;
-  final HistoryService? history;
 
   @override
   State<HomeTabView> createState() => _HomeTabViewState();
@@ -77,32 +70,20 @@ class _HomeTabViewState extends State<HomeTabView> {
   List<MediaItem> _seasonalBest = const [];
   List<MediaItem> _top50 = const [];
   List<MediaItem> _famous = const [];
-  List<MediaItem> _personalizedPool = const [];
+  List<MediaItem> _featuredScorePool = const [];
   List<MediaItem> _newItems = const [];
   List<NewsItem> _newsFeed = const [];
+  Map<String, bool> _verifiedNewsMatches = const {};
   int _refreshCycle = 0;
   int _loadGeneration = 0;
   int _carouselSeed = 0;
-  String? _fetchedProfileSignature;
-  int _lastPersonalizedFetchMs = 0;
-  bool _personalizationEnabledCache = true;
-  Timer? _profileRefreshDebounce;
-  Timer? _idleCandidateRefreshTimer;
   final UpdateEventsService _updateEvents = UpdateEventsService.shared;
   late final ForYouFeedController _forYouFeed =
       widget.forYouController ?? ForYouFeedController();
 
-  PersonalizationService get _personalization =>
-      widget.personalization ?? PersonalizationService.shared;
-  OnDevicePersonalizationEngine get _engine =>
-      widget.personalizationEngine ?? OnDevicePersonalizationEngine.shared;
-  HistoryService get _history => widget.history ?? HistoryService.shared;
-  bool get _personalizationEnabled =>
-      widget.prefs?.personalizationEnabled ?? true;
-
   List<MediaItem> _mergedCandidatePool({
     List<MediaItem>? seasonal,
-    List<MediaItem>? personalized,
+    List<MediaItem>? featured,
     List<MediaItem>? top50,
     List<MediaItem>? famous,
     List<MediaItem>? newItems,
@@ -111,7 +92,7 @@ class _HomeTabViewState extends State<HomeTabView> {
     final out = <MediaItem>[];
     for (final list in [
       seasonal ?? _seasonalBest,
-      personalized ?? _personalizedPool,
+      featured ?? _featuredScorePool,
       top50 ?? _top50,
       famous ?? _famous,
       newItems ?? _newItems,
@@ -125,18 +106,19 @@ class _HomeTabViewState extends State<HomeTabView> {
     return out;
   }
 
-  void _recomputePersonalizedFeeds({
+  void _recomputeBannerItems({
     bool updateCarousel = true,
     List<MediaItem>? seasonalPool,
-    List<MediaItem>? personalizedPool,
+    List<MediaItem>? featuredPool,
     List<MediaItem>? top50,
     List<MediaItem>? famous,
     List<MediaItem>? newItems,
+    List<NewsItem>? newsFeed,
   }) {
     final activeSeasonal = seasonalPool ?? _seasonalBest;
     final candidates = _mergedCandidatePool(
       seasonal: activeSeasonal,
-      personalized: personalizedPool,
+      featured: featuredPool,
       top50: top50,
       famous: famous,
       newItems: newItems,
@@ -145,105 +127,25 @@ class _HomeTabViewState extends State<HomeTabView> {
       if (updateCarousel) _carouselItems = const [];
       return;
     }
-    final enabled = _personalizationEnabled;
     if (updateCarousel) {
-      _carouselItems = _personalization.selectBannerItems(
+      _carouselItems = BannerCurator.selectBannerItems(
         candidates: candidates,
         library: widget.library,
-        history: _history,
-        enabled: enabled,
+        newsFeed: newsFeed ?? _newsFeed,
+        seasonalIds: {for (final item in activeSeasonal) item.id},
         limit: 8,
         rotationSeed: _carouselSeed,
-        seasonalIds: {for (final item in activeSeasonal) item.id},
       );
     }
   }
 
-  void _onTasteInputsChanged() {
+  void _onLibraryChanged() {
     if (!mounted) return;
     setState(() {
-      // Keep the visible carousel stable during in-session taps and tracking
-      // so the `+` button can smoothly morph into `✓` instead of evicting the
-      // card under the user's finger. Newly dismissed items are dropped right
-      // away (and refilled if too few remain).
-      _recomputePersonalizedFeeds(updateCarousel: _carouselItems.isEmpty);
-      if (_carouselItems.isNotEmpty) {
-        final filtered = _carouselItems
-            .where((item) => !_personalization.isDismissed(item.id))
-            .toList(growable: false);
-        if (filtered.length != _carouselItems.length) {
-          if (filtered.length >= 4) {
-            _carouselItems = filtered;
-          } else {
-            _recomputePersonalizedFeeds(updateCarousel: true);
-          }
-        }
+      if (_carouselItems.isEmpty) {
+        _recomputeBannerItems(updateCarousel: true);
       }
     });
-    _scheduleTargetedRefreshIfShifted();
-  }
-
-  void _onPrefsChanged() {
-    if (!mounted) return;
-    final enabled = _personalizationEnabled;
-    if (enabled != _personalizationEnabledCache) {
-      _personalizationEnabledCache = enabled;
-      setState(() {
-        _recomputePersonalizedFeeds(updateCarousel: true);
-      });
-      if (enabled) _scheduleTargetedRefreshIfShifted();
-    }
-  }
-
-  void _scheduleTargetedRefreshIfShifted() {
-    if (!_personalizationEnabled || !_hasMediaContent) return;
-    final profile = _personalization.buildProfile(
-      library: widget.library,
-      history: _history,
-    );
-    if (profile.isEmpty || profile.signature == _fetchedProfileSignature) {
-      return;
-    }
-    _profileRefreshDebounce?.cancel();
-    _profileRefreshDebounce = Timer(const Duration(milliseconds: 1200), () {
-      if (!mounted || !_personalizationEnabled) return;
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (nowMs - _lastPersonalizedFetchMs <
-          const Duration(seconds: 30).inMilliseconds) {
-        return;
-      }
-      unawaited(_refreshPersonalizedPool(forceRefresh: false));
-    });
-  }
-
-  Future<void> _refreshPersonalizedPool({bool forceRefresh = false}) async {
-    if (!_personalizationEnabled) return;
-    final profile = _personalization.buildProfile(
-      library: widget.library,
-      history: _history,
-    );
-    final queries = _personalization.buildTargetedQueries(
-      profile,
-      rotationOffset: _refreshCycle,
-    );
-    if (queries.isEmpty) return;
-    _lastPersonalizedFetchMs = DateTime.now().millisecondsSinceEpoch;
-    final fetched = await widget.metadata
-        .fetchPersonalizedPool(
-          query: queries.first,
-          profileSignature: profile.signature,
-          forceRefresh: forceRefresh,
-        )
-        .catchError((_) => _personalizedPool);
-    if (!mounted) return;
-    _fetchedProfileSignature = profile.signature;
-    if (fetched.isNotEmpty) {
-      setState(() {
-        _personalizedPool = fetched;
-        _recomputePersonalizedFeeds(updateCarousel: true);
-      });
-      _collectMetadataDiffs(fetched);
-    }
   }
 
   void _collectMetadataDiffs(List<MediaItem> fetchedItems) {
@@ -279,9 +181,32 @@ class _HomeTabViewState extends State<HomeTabView> {
     }
   }
 
+  Future<void> _verifyAndDispatchNews(
+    List<NewsItem> newsFeed, {
+    required bool isInitialSeed,
+  }) async {
+    if (!(widget.prefs?.enableMalNews ?? true) || newsFeed.isEmpty) return;
+    final stack = widget.library.entries;
+    if (stack.isEmpty) return;
+    final verified = await NewsIdentityVerifier.shared.verifyFeedForMedia(
+      mediaItems: [for (final e in stack) e.media],
+      newsFeed: newsFeed,
+    );
+    if (!mounted) return;
+    if (verified.isNotEmpty) {
+      setState(() => _verifiedNewsMatches = verified);
+    }
+    _dispatchMatchingNewsNotifications(
+      newsFeed,
+      isInitialSeed: isInitialSeed,
+      verifiedMatches: verified,
+    );
+  }
+
   void _dispatchMatchingNewsNotifications(
     List<NewsItem> newsFeed, {
     required bool isInitialSeed,
+    Map<String, bool> verifiedMatches = const {},
   }) {
     if (!(widget.prefs?.enableMalNews ?? true) || newsFeed.isEmpty) return;
     final stack = widget.library.entries;
@@ -298,7 +223,11 @@ class _HomeTabViewState extends State<HomeTabView> {
         continue;
       }
       for (final entry in stack) {
-        if (StoryBundle.matchesNewsItem(entry.media, item)) {
+        final vKey = NewsIdentityVerifier.matchKey(entry.media.id, item);
+        final isMatch = verifiedMatches.containsKey(vKey)
+            ? verifiedMatches[vKey]!
+            : StoryBundle.matchesNewsItem(entry.media, item);
+        if (isMatch) {
           final key = item.url.isNotEmpty ? item.url : item.title;
           matched.add(item);
           mediaIdByNewsKey[key] = entry.media.id;
@@ -326,7 +255,6 @@ class _HomeTabViewState extends State<HomeTabView> {
   @override
   void initState() {
     super.initState();
-    _personalizationEnabledCache = _personalizationEnabled;
     _searchController =
         widget.externalSearchController ??
         HeaderSearchController(
@@ -344,65 +272,24 @@ class _HomeTabViewState extends State<HomeTabView> {
       tags: widget.metadata.tags,
     );
     _searchController.addListener(_onSearchStateChanged);
-    widget.library.addListener(_onTasteInputsChanged);
-    _personalization.addListener(_onTasteInputsChanged);
-    _history.addListener(_onTasteInputsChanged);
-    _engine.addListener(_onEngineChanged);
-    widget.prefs?.addListener(_onPrefsChanged);
+    widget.library.addListener(_onLibraryChanged);
     _bootstrapAndLoad();
-  }
-
-  void _onEngineChanged() {
-    if (!mounted) return;
-    _forYouFeed.syncEngineState(
-      _engine,
-      library: widget.library,
-      localSeedPool: _mergedCandidatePool(),
-      enabled: _personalizationEnabled,
-    );
   }
 
   @override
   void didUpdateWidget(covariant HomeTabView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.library != widget.library) {
-      oldWidget.library.removeListener(_onTasteInputsChanged);
-      widget.library.addListener(_onTasteInputsChanged);
-    }
-    final oldPers = oldWidget.personalization ?? PersonalizationService.shared;
-    if (oldPers != _personalization) {
-      oldPers.removeListener(_onTasteInputsChanged);
-      _personalization.addListener(_onTasteInputsChanged);
-    }
-    final oldHist = oldWidget.history ?? HistoryService.shared;
-    if (oldHist != _history) {
-      oldHist.removeListener(_onTasteInputsChanged);
-      _history.addListener(_onTasteInputsChanged);
-    }
-    final oldEngine =
-        oldWidget.personalizationEngine ?? OnDevicePersonalizationEngine.shared;
-    if (oldEngine != _engine) {
-      oldEngine.removeListener(_onEngineChanged);
-      _engine.addListener(_onEngineChanged);
-    }
-    if (oldWidget.prefs != widget.prefs) {
-      oldWidget.prefs?.removeListener(_onPrefsChanged);
-      widget.prefs?.addListener(_onPrefsChanged);
-      _personalizationEnabledCache = _personalizationEnabled;
+      oldWidget.library.removeListener(_onLibraryChanged);
+      widget.library.addListener(_onLibraryChanged);
     }
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
-    _profileRefreshDebounce?.cancel();
-    _idleCandidateRefreshTimer?.cancel();
     _searchController.removeListener(_onSearchStateChanged);
-    widget.library.removeListener(_onTasteInputsChanged);
-    _personalization.removeListener(_onTasteInputsChanged);
-    _history.removeListener(_onTasteInputsChanged);
-    _engine.removeListener(_onEngineChanged);
-    widget.prefs?.removeListener(_onPrefsChanged);
+    widget.library.removeListener(_onLibraryChanged);
     _scrollController.dispose();
     if (widget.forYouController == null) {
       _forYouFeed.dispose();
@@ -499,22 +386,6 @@ class _HomeTabViewState extends State<HomeTabView> {
     final selectedTags = _searchController.selectedTags.toList();
     final sortOption = _searchController.activeSort;
     final sortList = _sortListForOption(sortOption);
-    final hasExplicitSort = sortOption != null && sortOption != 'Default';
-    final personalize = _personalizationEnabled;
-    final incognito = widget.prefs?.incognitoMode ?? false;
-
-    unawaited(
-      _personalization.recordSearch(
-        query: query,
-        genres: selectedGenres,
-        tags: selectedTags,
-        formatFilter: formatFilter,
-        knownGenres: widget.metadata.genres,
-        knownTags: widget.metadata.tags,
-        enabled: personalize,
-        incognito: incognito,
-      ),
-    );
 
     try {
       List<MediaItem> results;
@@ -540,15 +411,6 @@ class _HomeTabViewState extends State<HomeTabView> {
         results = [
           ...results,
         ]..sort((a, b) => (b.averageScore ?? 0).compareTo(a.averageScore ?? 0));
-      } else {
-        results = _personalization.rankSearchResults(
-          results: results,
-          query: query,
-          library: widget.library,
-          history: _history,
-          enabled: personalize,
-          hasActiveSort: hasExplicitSort,
-        );
       }
 
       if (!mounted || gen != _searchGeneration) return;
@@ -564,7 +426,7 @@ class _HomeTabViewState extends State<HomeTabView> {
         localPool[item.id] = item;
       }
       final q = query.toLowerCase();
-      var fallback = localPool.values.where((item) {
+      final fallback = localPool.values.where((item) {
         if (formatFilter != null && item.format != formatFilter) return false;
         if (selectedGenres.isNotEmpty &&
             !selectedGenres.every((g) => item.genres.contains(g))) {
@@ -584,15 +446,6 @@ class _HomeTabViewState extends State<HomeTabView> {
       if (sortOption == 'Score') {
         fallback.sort(
           (a, b) => (b.averageScore ?? 0).compareTo(a.averageScore ?? 0),
-        );
-      } else {
-        fallback = _personalization.rankSearchResults(
-          results: fallback,
-          query: query,
-          library: widget.library,
-          history: _history,
-          enabled: personalize,
-          hasActiveSort: hasExplicitSort,
         );
       }
       if (!mounted || gen != _searchGeneration) return;
@@ -620,18 +473,12 @@ class _HomeTabViewState extends State<HomeTabView> {
 
     await Future.wait([
       _updateEvents.load(),
-      _personalization.load(),
-      _engine.load(),
       _forYouFeed.load(),
       widget.metadata.loadDiskCache(),
       widget.newsRepository.loadDiskCache(),
     ]);
 
     // Populate immediately from disk cache if available (zero flicker / offline ready).
-    final profile = _personalization.buildProfile(
-      library: widget.library,
-      history: _history,
-    );
     final cachedSeasonal = widget.metadata.getCachedSeasonalBest();
     final cachedTop50 = widget.metadata.getCachedSorted(
       sort: const ['TRENDING_DESC', 'SCORE_DESC'],
@@ -647,9 +494,7 @@ class _HomeTabViewState extends State<HomeTabView> {
           sort: const ['POPULARITY_DESC'],
           perPage: 12,
         );
-    final cachedPersonalized = widget.metadata.getCachedPersonalizedPool(
-          profile.signature,
-        ) ??
+    final cachedFeatured =
         widget.metadata.getCachedDaily(
           sort: const ['SCORE_DESC'],
           perPage: 20,
@@ -674,31 +519,31 @@ class _HomeTabViewState extends State<HomeTabView> {
         cachedTrending != null ||
         cachedTop50 != null ||
         cachedFamous != null ||
-        cachedPersonalized != null ||
+        cachedFeatured != null ||
         cachedNew != null;
     if (mounted && (hasCachedMedia || cachedNews != null)) {
       setState(() {
         if (cachedSeasonal != null) _seasonalBest = cachedSeasonal;
         if (cachedTop50 != null) _top50 = cachedTop50;
         if (cachedFamous != null) _famous = cachedFamous;
-        if (cachedPersonalized != null) {
-          _personalizedPool = cachedPersonalized;
+        if (cachedFeatured != null) {
+          _featuredScorePool = cachedFeatured;
         }
         if (cachedNew != null) _newItems = cachedNew;
         if (cachedNews != null) _newsFeed = cachedNews;
-        _recomputePersonalizedFeeds(
+        _recomputeBannerItems(
           updateCarousel: true,
           seasonalPool: cachedSeasonal ?? _seasonalBest,
-          personalizedPool: _personalizedPool,
+          featuredPool: _featuredScorePool,
           top50: cachedTrending ?? cachedTop50,
           famous: cachedFamous,
           newItems: cachedNew,
+          newsFeed: cachedNews ?? _newsFeed,
         );
         if (hasCachedMedia) _loading = false;
       });
       unawaited(
         _forYouFeed.seedIfEmpty(
-          engine: _engine,
           library: widget.library,
           localSeedPool: _mergedCandidatePool(),
         ),
@@ -734,7 +579,6 @@ class _HomeTabViewState extends State<HomeTabView> {
 
   Future<void> _loadHomeData({
     bool forceRefresh = false,
-    bool refreshPersonalizedCandidates = false,
   }) async {
     if (!mounted) return;
     final loadGen = ++_loadGeneration;
@@ -794,10 +638,11 @@ class _HomeTabViewState extends State<HomeTabView> {
       if (newsFeed.isNotEmpty) {
         _newsFeed = newsFeed;
       }
-      _recomputePersonalizedFeeds(
+      _recomputeBannerItems(
         updateCarousel: _carouselItems.isEmpty || forceRefresh,
         seasonalPool: seasonalBest.isNotEmpty ? seasonalBest : _seasonalBest,
         top50: top50.isNotEmpty ? top50 : _top50,
+        newsFeed: newsFeed.isNotEmpty ? newsFeed : _newsFeed,
       );
       _loading = false;
       _error = loadError;
@@ -806,43 +651,12 @@ class _HomeTabViewState extends State<HomeTabView> {
       _collectMetadataDiffs([...seasonalBest, ...top50]);
     }
     if (loadError != null) return;
-    _dispatchMatchingNewsNotifications(
-      _newsFeed,
-      isInitialSeed: wasNewsEmpty,
+    unawaited(
+      _verifyAndDispatchNews(
+        _newsFeed,
+        isInitialSeed: wasNewsEmpty,
+      ),
     );
-
-    final profile = _personalization.buildProfile(
-      library: widget.library,
-      history: _history,
-    );
-    final targetedQueries = _personalizationEnabled
-        ? _personalization.buildTargetedQueries(
-            profile,
-            rotationOffset: _refreshCycle,
-          )
-        : const <PersonalizedQuery>[];
-
-    // Wave 2 replaces the legacy Best SCORE_DESC slot with a real targeted
-    // personalized AniList query when the user has a taste profile.
-    final personalizedFuture = targetedQueries.isNotEmpty
-        ? widget.metadata
-            .fetchPersonalizedPool(
-              query: targetedQueries.first,
-              profileSignature: profile.signature,
-              forceRefresh: forceRefresh,
-            )
-            .catchError((_) => _personalizedPool)
-        : widget.metadata
-            .fetchDailyRotated(
-              sort: const ['SCORE_DESC'],
-              perPage: 20,
-              rotationOffset: _refreshCycle,
-              forceRefresh: forceRefresh,
-            )
-            .catchError((_) => _personalizedPool);
-    if (targetedQueries.isNotEmpty) {
-      _lastPersonalizedFetchMs = DateTime.now().millisecondsSinceEpoch;
-    }
 
     final wave2 = await Future.wait([
       widget.metadata
@@ -853,7 +667,14 @@ class _HomeTabViewState extends State<HomeTabView> {
             forceRefresh: forceRefresh,
           )
           .catchError((_) => _famous),
-      personalizedFuture,
+      widget.metadata
+          .fetchDailyRotated(
+            sort: const ['SCORE_DESC'],
+            perPage: 20,
+            rotationOffset: _refreshCycle,
+            forceRefresh: forceRefresh,
+          )
+          .catchError((_) => _featuredScorePool),
       widget.metadata
           .fetchDailyRotated(
             sort: const ['START_DATE_DESC', 'POPULARITY_DESC'],
@@ -865,24 +686,18 @@ class _HomeTabViewState extends State<HomeTabView> {
     ]);
 
     if (!mounted || loadGen != _loadGeneration) return;
-    if (targetedQueries.isNotEmpty) {
-      _fetchedProfileSignature = profile.signature;
-    }
     setState(() {
       _famous = wave2[0];
-      _personalizedPool = wave2[1];
+      _featuredScorePool = wave2[1];
       _newItems = wave2[2];
-      _recomputePersonalizedFeeds(updateCarousel: true);
+      _recomputeBannerItems(updateCarousel: true);
     });
-    _collectMetadataDiffs([..._famous, ..._personalizedPool, ..._newItems]);
-    // Seed local candidate pool immediately and schedule cooldown-aware idle
-    // discovery so startup stays 60fps and never opens eager sockets.
+    _collectMetadataDiffs([..._famous, ..._featuredScorePool, ..._newItems]);
     final localCandidates = _mergedCandidatePool();
     if (localCandidates.isNotEmpty) {
       if (forceRefresh) {
         unawaited(
           _forYouFeed.refresh(
-            engine: _engine,
             library: widget.library,
             localSeedPool: localCandidates,
             metadata: widget.metadata,
@@ -892,45 +707,10 @@ class _HomeTabViewState extends State<HomeTabView> {
       } else {
         unawaited(
           _forYouFeed.seedIfEmpty(
-            engine: _engine,
             library: widget.library,
             localSeedPool: localCandidates,
           ),
         );
-      }
-    }
-    if (_personalizationEnabled && !(widget.prefs?.incognitoMode ?? false)) {
-      if (localCandidates.isNotEmpty) {
-        unawaited(
-          _engine.upsertCandidatesFromMedia(
-            localCandidates,
-            library: widget.library,
-            recompute: _engine.rankedShelves.isEmpty || forceRefresh,
-          ),
-        );
-      }
-      _idleCandidateRefreshTimer?.cancel();
-      if (refreshPersonalizedCandidates) {
-        unawaited(
-          _engine.refreshCandidatesAndRank(
-            library: widget.library,
-            forceRefresh: true,
-          ),
-        );
-      } else {
-        _idleCandidateRefreshTimer = Timer(const Duration(seconds: 5), () {
-          if (!mounted ||
-              !_personalizationEnabled ||
-              (widget.prefs?.incognitoMode ?? false)) {
-            return;
-          }
-          unawaited(
-            _engine.refreshCandidatesAndRank(
-              library: widget.library,
-              forceRefresh: false,
-            ),
-          );
-        });
       }
     }
   }
@@ -946,7 +726,6 @@ class _HomeTabViewState extends State<HomeTabView> {
         _searchController,
         widget.library,
         _updateEvents,
-        _engine,
         _forYouFeed,
         ?widget.prefs,
         ?anilistAuth,
@@ -965,10 +744,7 @@ class _HomeTabViewState extends State<HomeTabView> {
 
         return RefreshIndicator(
           color: colors.primary,
-          onRefresh: () => _loadHomeData(
-            forceRefresh: true,
-            refreshPersonalizedCandidates: true,
-          ),
+          onRefresh: () => _loadHomeData(forceRefresh: true),
           child: CustomScrollView(
             controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(
@@ -1091,7 +867,6 @@ class _HomeTabViewState extends State<HomeTabView> {
                         key: const ValueKey('home_carousel'),
                         items: _carouselItems,
                         library: widget.library,
-                        personalization: _personalization,
                         seasonalIds: {for (final item in _seasonalBest) item.id},
                         seasonLabel: AniListSource.currentSeasonWindow().label,
                       ),
@@ -1107,6 +882,7 @@ class _HomeTabViewState extends State<HomeTabView> {
                             stackEntries: widget.library.entries,
                             newsFeed: enableNews ? _newsFeed : const [],
                             updateEvents: _updateEvents.events,
+                            verifiedMatches: _verifiedNewsMatches,
                             expireUpdates: expireUpdates,
                           ),
                           hasStackContent: widget.library.entries.isNotEmpty,
@@ -1135,7 +911,6 @@ class _HomeTabViewState extends State<HomeTabView> {
                         refreshSeed: _forYouFeed.refreshSeed,
                         onRefresh: () => unawaited(
                           _forYouFeed.refresh(
-                            engine: _engine,
                             library: widget.library,
                             localSeedPool: _mergedCandidatePool(),
                             metadata: widget.metadata,
@@ -1144,7 +919,6 @@ class _HomeTabViewState extends State<HomeTabView> {
                         ),
                         onLoadMoreUpper: () => unawaited(
                           _forYouFeed.loadMoreUpper(
-                            engine: _engine,
                             library: widget.library,
                             localSeedPool: _mergedCandidatePool(),
                             metadata: widget.metadata,
@@ -1152,18 +926,9 @@ class _HomeTabViewState extends State<HomeTabView> {
                         ),
                         onLoadMoreLower: () => unawaited(
                           _forYouFeed.loadMoreLower(
-                            engine: _engine,
                             library: widget.library,
                             localSeedPool: _mergedCandidatePool(),
                             metadata: widget.metadata,
-                          ),
-                        ),
-                        onTapItem: (item) => unawaited(
-                          _engine.recordDetailTap(
-                            item,
-                            enabled: _personalizationEnabled,
-                            incognito: widget.prefs?.incognitoMode ?? false,
-                            library: widget.library,
                           ),
                         ),
                       ),
